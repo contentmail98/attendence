@@ -240,6 +240,123 @@ export function HomeTabIcon({ size = 20, color = '#4F46E5' }) {
   );
 }
 
+/**
+ * 12. Menu / Hamburger Icon (For opening the Left Sidebar Drawer)
+ */
+export function MenuIcon({ size = 20, color = '#FFFFFF' }) {
+  const barHeight = Math.max(2, Math.round(size * 0.1));
+  const barRadius = barHeight / 2;
+  const gap = Math.max(3, Math.round(size * 0.18));
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ width: size * 0.85, height: barHeight, backgroundColor: color, borderRadius: barRadius, marginBottom: gap }} />
+      <View style={{ width: size * 0.85, height: barHeight, backgroundColor: color, borderRadius: barRadius, marginBottom: gap }} />
+      <View style={{ width: size * 0.85, height: barHeight, backgroundColor: color, borderRadius: barRadius }} />
+    </View>
+  );
+}
+
+/**
+ * 13. Chevron Down Icon (For Dropdown Pickers)
+ */
+export function ChevronDownIcon({ size = 16, color = '#64748B' }) {
+  const armWidth = size * 0.35;
+  const armThickness = Math.max(2, Math.round(size * 0.12));
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: -size * 0.08 }}>
+        <View
+          style={{
+            width: armWidth,
+            height: armThickness,
+            backgroundColor: color,
+            borderRadius: armThickness / 2,
+            transform: [{ rotate: '45deg' }],
+            marginRight: -armThickness / 2,
+          }}
+        />
+        <View
+          style={{
+            width: armWidth,
+            height: armThickness,
+            backgroundColor: color,
+            borderRadius: armThickness / 2,
+            transform: [{ rotate: '-45deg' }],
+            marginLeft: -armThickness / 2,
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 14. Close / Dismiss Icon (✕)
+ */
+export function CloseIcon({ size = 18, color = '#64748B' }) {
+  const barLength = size * 0.75;
+  const barThickness = Math.max(2, Math.round(size * 0.12));
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <View
+        style={{
+          position: 'absolute',
+          width: barLength,
+          height: barThickness,
+          backgroundColor: color,
+          borderRadius: barThickness / 2,
+          transform: [{ rotate: '45deg' }],
+        }}
+      />
+      <View
+        style={{
+          position: 'absolute',
+          width: barLength,
+          height: barThickness,
+          backgroundColor: color,
+          borderRadius: barThickness / 2,
+          transform: [{ rotate: '-45deg' }],
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * 15. Checkmark Icon (✓)
+ */
+export function CheckIcon({ size = 16, color = '#4F46E5' }) {
+  const shortLen = size * 0.3;
+  const longLen = size * 0.6;
+  const thickness = Math.max(2, Math.round(size * 0.14));
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', marginTop: -size * 0.1 }}>
+        <View
+          style={{
+            width: thickness,
+            height: shortLen,
+            backgroundColor: color,
+            borderRadius: thickness / 2,
+            transform: [{ rotate: '-45deg' }],
+            marginRight: -thickness / 3,
+          }}
+        />
+        <View
+          style={{
+            width: thickness,
+            height: longLen,
+            backgroundColor: color,
+            borderRadius: thickness / 2,
+            transform: [{ rotate: '45deg' }],
+            marginLeft: -thickness / 3,
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   // 1. Academy Emblem
   emblemContainer: {

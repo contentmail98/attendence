@@ -15,6 +15,7 @@ import {
   ScrollView,
   Linking,
   Vibration,
+  Modal,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
@@ -33,6 +34,10 @@ import {
   EmptyAttendanceGraphic,
   BackArrowIcon,
   HomeTabIcon,
+  MenuIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  CheckIcon,
 } from './components/CustomIcons';
 
 Notifications.setNotificationHandler({
@@ -73,6 +78,538 @@ function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
 
 const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+/**
+ * 1. Reusable Dropdown Picker Component
+ */
+function DropdownPicker({
+  label,
+  value,
+  options = [],
+  onSelect,
+  placeholder = 'Select an option...',
+  searchable = false,
+  containerStyle,
+  triggerStyle,
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Normalize options to [{ value, label, subLabel, icon, badge }]
+  const normalizedOptions = options.map((opt) => {
+    if (typeof opt === 'string' || typeof opt === 'number') {
+      return { value: opt, label: String(opt), subLabel: '', icon: null, badge: null };
+    }
+    return {
+      value: opt.value !== undefined ? opt.value : opt.key || opt.id,
+      label: opt.label || opt.name || String(opt.value),
+      subLabel: opt.subLabel || opt.description || '',
+      icon: opt.icon || null,
+      badge: opt.badge || null,
+    };
+  });
+
+  const selectedOpt = normalizedOptions.find((o) => String(o.value) === String(value));
+
+  const filteredOptions = normalizedOptions.filter((o) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      o.label.toLowerCase().includes(q) ||
+      (o.subLabel && o.subLabel.toLowerCase().includes(q))
+    );
+  });
+
+  const handleSelect = (val) => {
+    onSelect(val);
+    setIsOpen(false);
+    setSearchQuery('');
+  };
+
+  return (
+    <View style={[{ marginBottom: 14 }, containerStyle]}>
+      {label && <Text style={styles.dropdownLabel}>{label}</Text>}
+      <TouchableOpacity
+        style={[styles.dropdownTrigger, triggerStyle, isOpen && styles.dropdownTriggerActive]}
+        onPress={() => setIsOpen(true)}
+        activeOpacity={0.8}
+      >
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+          {selectedOpt?.icon && <Text style={{ fontSize: 16, marginRight: 8 }}>{selectedOpt.icon}</Text>}
+          <View style={{ flex: 1 }}>
+            <Text
+              style={[
+                styles.dropdownTriggerText,
+                !selectedOpt && styles.dropdownPlaceholderText,
+              ]}
+              numberOfLines={1}
+            >
+              {selectedOpt ? selectedOpt.label : placeholder}
+            </Text>
+            {selectedOpt?.subLabel ? (
+              <Text style={styles.dropdownTriggerSubText} numberOfLines={1}>
+                {selectedOpt.subLabel}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+        <View style={styles.dropdownChevronBox}>
+          <ChevronDownIcon size={14} color="#6366F1" />
+        </View>
+      </TouchableOpacity>
+
+      {/* Modal Dropdown Menu */}
+      <Modal
+        visible={isOpen}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => {
+          setIsOpen(false);
+          setSearchQuery('');
+        }}
+      >
+        <TouchableOpacity
+          style={styles.dropdownModalBackdrop}
+          activeOpacity={1}
+          onPress={() => {
+            setIsOpen(false);
+            setSearchQuery('');
+          }}
+        >
+          <View
+            style={styles.dropdownModalContent}
+            onStartShouldSetResponder={() => true}
+          >
+            {/* Modal Header */}
+            <View style={styles.dropdownModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dropdownModalTitle}>{label || 'Select Option'}</Text>
+                <Text style={styles.dropdownModalSub}>Tap an item below to select</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.dropdownModalCloseBtn}
+                onPress={() => {
+                  setIsOpen(false);
+                  setSearchQuery('');
+                }}
+              >
+                <CloseIcon size={16} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            {/* Search Input (if searchable or > 6 items) */}
+            {(searchable || normalizedOptions.length > 6) && (
+              <View style={styles.dropdownSearchBox}>
+                <Text style={{ fontSize: 14, marginRight: 6 }}>🔍</Text>
+                <TextInput
+                  style={styles.dropdownSearchInput}
+                  placeholder="Type to filter..."
+                  placeholderTextColor="#94A3B8"
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  autoCorrect={false}
+                />
+                {searchQuery ? (
+                  <TouchableOpacity onPress={() => setSearchQuery('')}>
+                    <Text style={{ color: '#94A3B8', fontSize: 14, paddingHorizontal: 4 }}>✕</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )}
+
+            {/* Options List */}
+            <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
+              {filteredOptions.length === 0 ? (
+                <View style={styles.dropdownEmptyBox}>
+                  <Text style={{ fontSize: 14, color: '#94A3B8', textAlign: 'center' }}>
+                    No matching options found
+                  </Text>
+                </View>
+              ) : (
+                filteredOptions.map((opt) => {
+                  const isSelected = String(opt.value) === String(value);
+                  return (
+                    <TouchableOpacity
+                      key={String(opt.value)}
+                      style={[
+                        styles.dropdownOptionItem,
+                        isSelected && styles.dropdownOptionItemSelected,
+                      ]}
+                      onPress={() => handleSelect(opt.value)}
+                      activeOpacity={0.7}
+                    >
+                      {opt.icon ? (
+                        <Text style={{ fontSize: 18, marginRight: 10 }}>{opt.icon}</Text>
+                      ) : null}
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[
+                            styles.dropdownOptionText,
+                            isSelected && styles.dropdownOptionTextSelected,
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                        {opt.subLabel ? (
+                          <Text
+                            style={[
+                              styles.dropdownOptionSubText,
+                              isSelected && styles.dropdownOptionSubTextSelected,
+                            ]}
+                          >
+                            {opt.subLabel}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {opt.badge ? (
+                        <View style={styles.dropdownBadge}>
+                          <Text style={styles.dropdownBadgeText}>{opt.badge}</Text>
+                        </View>
+                      ) : null}
+                      {isSelected ? (
+                        <View style={styles.dropdownCheckCircle}>
+                          <CheckIcon size={12} color="#FFFFFF" />
+                        </View>
+                      ) : (
+                        <View style={styles.dropdownRadioEmpty} />
+                      )}
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+    </View>
+  );
+}
+
+/**
+ * 2. Reusable Left Sidebar Drawer Component
+ */
+function SidebarDrawer({
+  isOpen,
+  onClose,
+  role = 'parent',
+  userProfile = {},
+  activeTab,
+  onNavigate,
+  onLogout,
+  onTestSound,
+  onRefresh,
+  counts = {},
+  studentsList = [],
+  selectedStudentId,
+  onSelectStudent,
+}) {
+  if (!isOpen) return null;
+
+  const isParent = role === 'parent';
+
+  return (
+    <Modal visible={isOpen} transparent={true} animationType="fade" onRequestClose={onClose}>
+      <View style={styles.drawerOverlay}>
+        {/* Backdrop (tap to close) */}
+        <TouchableOpacity
+          style={styles.drawerBackdrop}
+          activeOpacity={1}
+          onPress={onClose}
+        />
+
+        {/* Drawer Content Panel (Slides from left) */}
+        <View style={styles.drawerContainer}>
+          {/* Drawer Header */}
+          <View style={styles.drawerHeader}>
+            <View style={styles.drawerHeaderTop}>
+              <View style={styles.drawerRoleBadge}>
+                <Text style={styles.drawerRoleBadgeText}>
+                  {isParent ? '🎓 PARENT PORTAL' : '👨‍🏫 FACULTY PORTAL'}
+                </Text>
+              </View>
+              <TouchableOpacity style={styles.drawerCloseBtn} onPress={onClose} activeOpacity={0.7}>
+                <CloseIcon size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.drawerProfileRow}>
+              <View style={styles.drawerAvatar}>
+                <Text style={styles.drawerAvatarText}>
+                  {userProfile.name ? userProfile.name.charAt(0).toUpperCase() : (isParent ? 'S' : 'T')}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.drawerProfileName} numberOfLines={1}>
+                  {userProfile.name || (isParent ? 'Student' : 'Faculty Member')}
+                </Text>
+                <Text style={styles.drawerProfileSub} numberOfLines={1}>
+                  {userProfile.instituteName || 'Institute'}
+                  {userProfile.id ? ` • ID: #${userProfile.id}` : ''}
+                  {userProfile.subject ? ` • ${userProfile.subject}` : ''}
+                </Text>
+                {userProfile.phone ? (
+                  <Text style={styles.drawerProfilePhone}>📱 {userProfile.phone}</Text>
+                ) : null}
+              </View>
+            </View>
+          </View>
+
+          {/* Drawer Navigation Items */}
+          <ScrollView style={styles.drawerBody} showsVerticalScrollIndicator={false}>
+            {/* Multi-student selector in drawer for parents */}
+            {isParent && studentsList.length > 1 && (
+              <View style={styles.drawerStudentSelector}>
+                <Text style={styles.drawerSectionLabel}>SWITCH ACTIVE STUDENT</Text>
+                {studentsList.map((st) => {
+                  const isCur = String(st.student_id) === String(selectedStudentId);
+                  return (
+                    <TouchableOpacity
+                      key={st.student_id}
+                      style={[styles.drawerStudentItem, isCur && styles.drawerStudentItemActive]}
+                      onPress={() => {
+                        onSelectStudent && onSelectStudent(st);
+                        onClose();
+                      }}
+                    >
+                      <Text style={[styles.drawerStudentItemText, isCur && styles.drawerStudentItemTextActive]}>
+                        #{st.student_id} {st.name}
+                      </Text>
+                      {isCur && <Text style={{ color: '#4F46E5', fontWeight: '800' }}>✓</Text>}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+
+            <Text style={styles.drawerSectionLabel}>NAVIGATION MENU</Text>
+
+            {isParent ? (
+              // PARENT NAVIGATION
+              <>
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'home' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('home'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
+                    <Text style={{ fontSize: 16 }}>🏠</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'home' && styles.drawerNavTextActive]}>
+                      Dashboard Home
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Overview & biometric status</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'attendance' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('attendance'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EDE9FE' }]}>
+                    <Text style={{ fontSize: 16 }}>📅</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'attendance' && styles.drawerNavTextActive]}>
+                      Attendance Logs
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Live punches & history</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'announcements' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('announcements'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#FEF3C7' }]}>
+                    <Text style={{ fontSize: 16 }}>📢</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'announcements' && styles.drawerNavTextActive]}>
+                      Notices & Holidays
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Broadcast updates & circulars</Text>
+                  </View>
+                  {counts.announcements !== undefined && (
+                    <View style={styles.drawerBadgeAmber}>
+                      <Text style={styles.drawerBadgeAmberText}>{counts.announcements}</Text>
+                    </View>
+                  )}
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'timetable' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('timetable'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#E0F2FE' }]}>
+                    <Text style={{ fontSize: 16 }}>🗓️</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'timetable' && styles.drawerNavTextActive]}>
+                      Class Timetable
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Weekly routine Mon–Sun</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'tests' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('tests'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#DCFCE7' }]}>
+                    <Text style={{ fontSize: 16 }}>📈</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'tests' && styles.drawerNavTextActive]}>
+                      Tests & Growth
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Cumulative progress tracking</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              // TEACHER NAVIGATION WITH LIVE COUNT BADGES
+              <>
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'home' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('home'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
+                    <Text style={{ fontSize: 16 }}>🏠</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'home' && styles.drawerNavTextActive]}>
+                      Faculty Dashboard
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Overview & quick stats</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'early_out' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('early_out'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#FEE2E2' }]}>
+                    <Text style={{ fontSize: 16 }}>🚨</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'early_out' && styles.drawerNavTextActive]}>
+                      Early Exit Log
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Record exit & alert parent</Text>
+                  </View>
+                  <View style={styles.drawerBadgeRed}>
+                    <Text style={styles.drawerBadgeRedText}>Alert</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'notices' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('notices'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#FEF3C7' }]}>
+                    <Text style={{ fontSize: 16 }}>📢</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'notices' && styles.drawerNavTextActive]}>
+                      Broadcast Notice
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Declare holiday or change</Text>
+                  </View>
+                  <View style={styles.drawerBadgeAmber}>
+                    <Text style={styles.drawerBadgeAmberText}>{counts.announcements || 0}</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'timetable_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('timetable_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#E0F2FE' }]}>
+                    <Text style={{ fontSize: 16 }}>🗓️</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'timetable_mgmt' && styles.drawerNavTextActive]}>
+                      Timetable Manager
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Configure weekly routine</Text>
+                  </View>
+                  <View style={styles.drawerBadgeBlue}>
+                    <Text style={styles.drawerBadgeBlueText}>{counts.classes || 0}</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'tests_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('tests_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EDE9FE' }]}>
+                    <Text style={{ fontSize: 16 }}>📝</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'tests_mgmt' && styles.drawerNavTextActive]}>
+                      Grade Tests
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Marksheet & push notify</Text>
+                  </View>
+                  <View style={styles.drawerBadgePurple}>
+                    <Text style={styles.drawerBadgePurpleText}>{counts.tests || 0}</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+              </>
+            )}
+
+            <View style={styles.drawerDivider} />
+
+            <Text style={styles.drawerSectionLabel}>SYSTEM ACTIONS</Text>
+
+            <TouchableOpacity
+              style={styles.drawerActionItem}
+              onPress={() => { onTestSound && onTestSound(); }}
+            >
+              <Text style={{ fontSize: 16, marginRight: 12 }}>🔔</Text>
+              <Text style={styles.drawerActionText}>Test Notification Sound</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.drawerActionItem}
+              onPress={() => { onRefresh && onRefresh(); onClose(); }}
+            >
+              <Text style={{ fontSize: 16, marginRight: 12 }}>🔄</Text>
+              <Text style={styles.drawerActionText}>Sync & Refresh Data</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.drawerActionItem, { marginTop: 6 }]}
+              onPress={() => { onClose(); onLogout && onLogout(); }}
+            >
+              <Text style={{ fontSize: 16, marginRight: 12 }}>🚪</Text>
+              <Text style={[styles.drawerActionText, { color: '#EF4444', fontWeight: '700' }]}>Logout</Text>
+            </TouchableOpacity>
+          </ScrollView>
+
+          {/* Drawer Footer */}
+          <View style={styles.drawerFooter}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View style={styles.drawerStatusDot} />
+              <Text style={styles.drawerFooterText}>Biometric Gateway Online</Text>
+            </View>
+            <Text style={styles.drawerVersionText}>v1.0.0 • OTA Enabled</Text>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 export default function App() {
   // Login form state
   const [instituteCode, setInstituteCode] = useState('');
@@ -80,6 +617,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   // User session state
   const [roles, setRoles] = useState([]); // ['teacher'] or ['parent']
@@ -1067,9 +1605,19 @@ export default function App() {
           {/* ============================================================ */}
           {activeRole === 'parent' && (
             <View style={{ flex: 1 }}>
-              {/* TOP HEADER */}
+              {/* TOP HEADER WITH LEFT SIDEBAR MENU */}
               <View style={styles.dashboardHeader}>
                 <View style={styles.headerLeft}>
+                  {/* Left Sidebar Hamburger Button */}
+                  <TouchableOpacity
+                    style={styles.hamburgerBtn}
+                    onPress={() => setIsSidebarOpen(true)}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Open Navigation Menu"
+                  >
+                    <MenuIcon size={18} color="#FFFFFF" />
+                  </TouchableOpacity>
+
                   <View style={styles.avatarCircle}>
                     <Text style={styles.avatarInitial}>
                       {selectedStudent?.name ? selectedStudent.name.charAt(0).toUpperCase() : 'S'}
@@ -1096,24 +1644,28 @@ export default function App() {
                 </View>
               </View>
 
-              {/* Multi-student selector tabs */}
+              {/* Multi-student dropdown selector */}
               {students.length > 1 && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll}>
-                  {students.map((s) => (
-                    <TouchableOpacity
-                      key={s.student_id}
-                      style={[styles.tabItem, selectedStudent?.student_id === s.student_id && styles.activeTabItem]}
-                      onPress={() => {
-                        setSelectedStudent(s);
-                        loadStudentData(s.student_id, instituteCode);
-                      }}
-                    >
-                      <Text style={[styles.tabText, selectedStudent?.student_id === s.student_id && styles.activeTabText]}>
-                        {s.name}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <View style={{ backgroundColor: '#3730A3', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 }}>
+                  <DropdownPicker
+                    label="SELECT ACTIVE STUDENT"
+                    value={selectedStudent?.student_id}
+                    options={students.map((s) => ({
+                      value: s.student_id,
+                      label: s.name,
+                      subLabel: `ID #${s.student_id} • Grade: ${s.grade || 'All'}`,
+                      icon: '🎓',
+                    }))}
+                    onSelect={(val) => {
+                      const found = students.find((x) => x.student_id === val);
+                      if (found) {
+                        setSelectedStudent(found);
+                        loadStudentData(found.student_id, instituteCode);
+                      }
+                    }}
+                    triggerStyle={{ backgroundColor: 'rgba(255,255,255,0.15)', borderColor: 'rgba(255,255,255,0.3)' }}
+                  />
+                </View>
               )}
 
               {/* FEATURE SCREEN SUB-HEADER (When inside a specific feature view) */}
@@ -1133,7 +1685,14 @@ export default function App() {
                     {parentTab === 'timetable' && 'Class Timetable'}
                     {parentTab === 'tests' && 'Tests & Cumulative'}
                   </Text>
-                  <View style={{ width: 60 }} />
+                  <TouchableOpacity
+                    style={styles.navMenuBtnSmall}
+                    onPress={() => setIsSidebarOpen(true)}
+                    activeOpacity={0.75}
+                    accessibilityLabel="Open Navigation Menu"
+                  >
+                    <MenuIcon size={16} color="#4338CA" />
+                  </TouchableOpacity>
                 </View>
               )}
 
@@ -1354,19 +1913,24 @@ export default function App() {
               {/* ================= PARENT TAB: WEEKLY TIMETABLE ================= */}
               {parentTab === 'timetable' && (
                 <View style={{ flex: 1 }}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.daySelectorScroll}>
-                    {DAYS_OF_WEEK.map((d) => (
-                      <TouchableOpacity
-                        key={d}
-                        style={[styles.dayPill, selectedTimetableDay === d && styles.dayPillActive]}
-                        onPress={() => setSelectedTimetableDay(d)}
-                      >
-                        <Text style={[styles.dayPillText, selectedTimetableDay === d && styles.dayPillTextActive]}>
-                          {d.slice(0, 3)}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
+                  {/* Timetable Day Dropdown Selector */}
+                  <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
+                    <DropdownPicker
+                      label="SELECT TIMETABLE DAY"
+                      value={selectedTimetableDay}
+                      options={DAYS_OF_WEEK.map((d) => {
+                        const isToday = d === DAYS_OF_WEEK[new Date().getDay() === 0 ? 6 : new Date().getDay() - 1];
+                        return {
+                          value: d,
+                          label: `${d} Schedule`,
+                          subLabel: isToday ? 'Current Day (Today)' : '',
+                          badge: isToday ? 'Today' : null,
+                          icon: '🗓️',
+                        };
+                      })}
+                      onSelect={setSelectedTimetableDay}
+                    />
+                  </View>
 
                   <FlatList
                     data={timetableSlots.filter((s) => s.day.toLowerCase() === selectedTimetableDay.toLowerCase())}
@@ -1559,6 +2123,35 @@ export default function App() {
                   <Text style={[styles.navText, parentTab === 'tests' && styles.navTextActive]}>Tests</Text>
                 </TouchableOpacity>
               </View>
+
+              {/* Left Sidebar Drawer for Parent */}
+              <SidebarDrawer
+                isOpen={isSidebarOpen}
+                onClose={() => setIsSidebarOpen(false)}
+                role="parent"
+                userProfile={{
+                  name: selectedStudent?.name,
+                  id: selectedStudent?.student_id,
+                  instituteName: instituteMeta?.name || instituteCode.toUpperCase(),
+                  phone: phone,
+                }}
+                activeTab={parentTab}
+                onNavigate={(t) => setParentTab(t)}
+                onLogout={handleLogout}
+                onTestSound={handleTestSound}
+                onRefresh={onRefresh}
+                counts={{
+                  announcements: announcements.length,
+                  classes: timetableSlots.length,
+                  tests: cumulativeTests?.total_tests || 0,
+                }}
+                studentsList={students}
+                selectedStudentId={selectedStudent?.student_id}
+                onSelectStudent={(st) => {
+                  setSelectedStudent(st);
+                  loadStudentData(st.student_id, instituteCode);
+                }}
+              />
             </View>
           )}
 
@@ -1567,9 +2160,19 @@ export default function App() {
           {/* ============================================================ */}
           {activeRole === 'teacher' && (
             <View style={{ flex: 1 }}>
-              {/* TOP HEADER (NO PARENT VIEW SWITCHER) */}
+              {/* TOP HEADER WITH LEFT SIDEBAR MENU (NO PARENT VIEW SWITCHER) */}
               <View style={styles.dashboardHeader}>
                 <View style={styles.headerLeft}>
+                  {/* Left Sidebar Hamburger Button */}
+                  <TouchableOpacity
+                    style={styles.hamburgerBtn}
+                    onPress={() => setIsSidebarOpen(true)}
+                    activeOpacity={0.7}
+                    accessibilityLabel="Open Navigation Menu"
+                  >
+                    <MenuIcon size={18} color="#FFFFFF" />
+                  </TouchableOpacity>
+
                   <View style={[styles.avatarCircle, { backgroundColor: '#EDE9FE' }]}>
                     <Text style={[styles.avatarInitial, { color: '#6D28D9' }]}>
                       {teacherData?.name ? teacherData.name.charAt(0).toUpperCase() : 'T'}
@@ -1613,7 +2216,14 @@ export default function App() {
                     {teacherTab === 'timetable_mgmt' && 'Timetable Manager'}
                     {teacherTab === 'tests_mgmt' && 'Grade Tests'}
                   </Text>
-                  <View style={{ width: 60 }} />
+                  <TouchableOpacity
+                    style={styles.navMenuBtnSmall}
+                    onPress={() => setIsSidebarOpen(true)}
+                    activeOpacity={0.75}
+                    accessibilityLabel="Open Navigation Menu"
+                  >
+                    <MenuIcon size={16} color="#4338CA" />
+                  </TouchableOpacity>
                 </View>
               )}
 
@@ -1630,24 +2240,63 @@ export default function App() {
                       Manage student attendance, broadcast notices, configure routine, and grade tests.
                     </Text>
 
-                    {/* Quick Stats Grid */}
+                    {/* Quick Stats Grid with Direct Navigation */}
                     <View style={styles.teacherStatsGrid}>
-                      <View style={styles.teacherStatItem}>
-                        <Text style={styles.teacherStatVal}>{allStudents.length}</Text>
+                      <TouchableOpacity
+                        style={styles.teacherStatItem}
+                        onPress={() => setTeacherTab('early_out')}
+                        activeOpacity={0.7}
+                        accessibilityLabel="Go to Early Exit and Students"
+                      >
+                        <View style={styles.statCountHeader}>
+                          <Text style={styles.teacherStatVal}>{allStudents.length}</Text>
+                          <Text style={styles.statLinkArrow}>›</Text>
+                        </View>
                         <Text style={styles.teacherStatLbl}>Students</Text>
-                      </View>
-                      <View style={styles.teacherStatItem}>
-                        <Text style={styles.teacherStatVal}>{announcements.length}</Text>
+                        <Text style={styles.statHintText}>Log Exit</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.teacherStatItem}
+                        onPress={() => setTeacherTab('notices')}
+                        activeOpacity={0.7}
+                        accessibilityLabel="Go to Broadcast Notices"
+                      >
+                        <View style={styles.statCountHeader}>
+                          <Text style={styles.teacherStatVal}>{announcements.length}</Text>
+                          <Text style={styles.statLinkArrow}>›</Text>
+                        </View>
                         <Text style={styles.teacherStatLbl}>Notices</Text>
-                      </View>
-                      <View style={styles.teacherStatItem}>
-                        <Text style={styles.teacherStatVal}>{timetableSlots.length}</Text>
+                        <Text style={styles.statHintText}>Broadcast</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.teacherStatItem}
+                        onPress={() => setTeacherTab('timetable_mgmt')}
+                        activeOpacity={0.7}
+                        accessibilityLabel="Go to Timetable Routine"
+                      >
+                        <View style={styles.statCountHeader}>
+                          <Text style={styles.teacherStatVal}>{timetableSlots.length}</Text>
+                          <Text style={styles.statLinkArrow}>›</Text>
+                        </View>
                         <Text style={styles.teacherStatLbl}>Classes</Text>
-                      </View>
-                      <View style={styles.teacherStatItem}>
-                        <Text style={styles.teacherStatVal}>{teacherTests.length}</Text>
+                        <Text style={styles.statHintText}>Schedule</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.teacherStatItem}
+                        onPress={() => setTeacherTab('tests_mgmt')}
+                        activeOpacity={0.7}
+                        accessibilityLabel="Go to Tests and Grading"
+                      >
+                        <View style={styles.statCountHeader}>
+                          <Text style={styles.teacherStatVal}>{teacherTests.length}</Text>
+                          <Text style={styles.statLinkArrow}>›</Text>
+                        </View>
                         <Text style={styles.teacherStatLbl}>Tests</Text>
-                      </View>
+                        <Text style={styles.statHintText}>Grade Now</Text>
+                      </TouchableOpacity>
                     </View>
                   </View>
 
@@ -1739,35 +2388,33 @@ export default function App() {
                       Records an early exit punch in the database and immediately delivers a high-priority push notification to the parent's phone.
                     </Text>
 
-                    <Text style={styles.formLabel}>SELECT STUDENT</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
-                      {allStudents.map((s) => (
-                        <TouchableOpacity
-                          key={s.student_id}
-                          style={[styles.studentPill, earlyOutStudentId === s.student_id && styles.studentPillActive]}
-                          onPress={() => setEarlyOutStudentId(s.student_id)}
-                        >
-                          <Text style={[styles.studentPillText, earlyOutStudentId === s.student_id && styles.studentPillTextActive]}>
-                            #{s.student_id} {s.name}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
+                    <DropdownPicker
+                      label="SELECT STUDENT TO MARK OUT"
+                      searchable={true}
+                      placeholder="Search student by name or ID..."
+                      value={earlyOutStudentId}
+                      options={allStudents.map((s) => ({
+                        value: s.student_id,
+                        label: s.name,
+                        subLabel: `ID #${s.student_id} • Parent: ${s.parent_phone}`,
+                        icon: '🎓',
+                      }))}
+                      onSelect={setEarlyOutStudentId}
+                    />
 
-                    <Text style={styles.formLabel}>SELECT REASON</Text>
-                    <View style={styles.chipRow}>
-                      {['Medical / Sick', 'Family Emergency', 'Doctor Appointment', 'Special Permission'].map((r) => (
-                        <TouchableOpacity
-                          key={r}
-                          style={[styles.reasonChip, earlyOutReason === r && styles.reasonChipActive]}
-                          onPress={() => setEarlyOutReason(r)}
-                        >
-                          <Text style={[styles.reasonChipText, earlyOutReason === r && styles.reasonChipTextActive]}>
-                            {r}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
+                    <DropdownPicker
+                      label="SELECT DEPARTURE REASON"
+                      value={earlyOutReason}
+                      options={[
+                        { value: 'Medical / Sick', label: '🤒 Medical / Sick', subLabel: 'High fever, unwell, medical emergency' },
+                        { value: 'Family Emergency', label: '🚨 Family Emergency', subLabel: 'Urgent family situation' },
+                        { value: 'Doctor Appointment', label: '🏥 Doctor Appointment', subLabel: 'Scheduled clinic visit' },
+                        { value: 'Special Permission', label: '📋 Special Permission', subLabel: 'Prior teacher/dean approval' },
+                        { value: 'Disciplinary / Sent Home', label: '⚠️ Disciplinary', subLabel: 'Sent home for violation' },
+                        { value: 'Other / Custom', label: '✍️ Other Reason', subLabel: 'Custom note specified below' },
+                      ]}
+                      onSelect={setEarlyOutReason}
+                    />
 
                     <Text style={[styles.formLabel, { marginTop: 12 }]}>OR CUSTOM REASON</Text>
                     <TextInput
@@ -1810,25 +2457,17 @@ export default function App() {
                       Posts to the parent notice board and sends a push notification to every registered parent.
                     </Text>
 
-                    <Text style={styles.formLabel}>CATEGORY</Text>
-                    <View style={styles.chipRow}>
-                      {[
-                        { key: 'HOLIDAY', label: '🎉 Holiday' },
-                        { key: 'CLASS_CHANGE', label: '⏰ Reschedule' },
-                        { key: 'EXAM', label: '📝 Exam' },
-                        { key: 'GENERAL', label: '📢 Notice' },
-                      ].map((c) => (
-                        <TouchableOpacity
-                          key={c.key}
-                          style={[styles.reasonChip, annCategory === c.key && styles.reasonChipActive]}
-                          onPress={() => setAnnCategory(c.key)}
-                        >
-                          <Text style={[styles.reasonChipText, annCategory === c.key && styles.reasonChipTextActive]}>
-                            {c.label}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
+                    <DropdownPicker
+                      label="SELECT ANNOUNCEMENT CATEGORY"
+                      value={annCategory}
+                      options={[
+                        { value: 'HOLIDAY', label: '🎉 Holiday (Center Closed)', subLabel: 'Public holiday or break', icon: '🎉' },
+                        { value: 'CLASS_CHANGE', label: '⏰ Class Reschedule / Time Change', subLabel: 'Room or timing update', icon: '⏰' },
+                        { value: 'EXAM', label: '📝 Exam & Test Schedule', subLabel: 'Upcoming test alert', icon: '📝' },
+                        { value: 'GENERAL', label: '📢 General Circular', subLabel: 'Administrative notice', icon: '📢' },
+                      ]}
+                      onSelect={setAnnCategory}
+                    />
 
                     <Text style={[styles.formLabel, { marginTop: 12 }]}>NOTICE TITLE</Text>
                     <TextInput
@@ -1893,18 +2532,16 @@ export default function App() {
                   <View style={styles.formCard}>
                     <Text style={styles.formCardTitle}>🗓 Add Weekly Timetable Slot</Text>
 
-                    <Text style={styles.formLabel}>DAY</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-                      {DAYS_OF_WEEK.map((d) => (
-                        <TouchableOpacity
-                          key={d}
-                          style={[styles.dayPill, ttDay === d && styles.dayPillActive]}
-                          onPress={() => setTtDay(d)}
-                        >
-                          <Text style={[styles.dayPillText, ttDay === d && styles.dayPillTextActive]}>{d}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
+                    <DropdownPicker
+                      label="SELECT DAY OF WEEK"
+                      value={ttDay}
+                      options={DAYS_OF_WEEK.map((d) => ({
+                        value: d,
+                        label: `${d}`,
+                        icon: '🗓️',
+                      }))}
+                      onSelect={setTtDay}
+                    />
 
                     <Text style={styles.formLabel}>SUBJECT</Text>
                     <TextInput
@@ -2068,6 +2705,25 @@ export default function App() {
                       </View>
 
                       <Text style={[styles.sectionHeading, { marginTop: 20, marginBottom: 8 }]}>Tests & Cumulative History</Text>
+                      {teacherTests.length > 0 && (
+                        <View style={{ marginBottom: 12 }}>
+                          <DropdownPicker
+                            label="QUICK SELECT TEST TO GRADE"
+                            placeholder="Choose a test from list..."
+                            value=""
+                            options={teacherTests.map((t) => ({
+                              value: t.id,
+                              label: t.name,
+                              subLabel: `${t.subject} • Max: ${t.max_marks} • Graded: ${t.graded_students_count || 0}`,
+                              icon: '📝',
+                            }))}
+                            onSelect={(testId) => {
+                              const found = teacherTests.find((x) => x.id === testId);
+                              if (found) handleSelectTestForGrading(found);
+                            }}
+                          />
+                        </View>
+                      )}
                       {teacherTests.map((t) => (
                         <View key={t.id} style={styles.testScoreCard}>
                           <View style={styles.testCardTop}>
@@ -2139,6 +2795,30 @@ export default function App() {
                   <Text style={[styles.navText, teacherTab === 'tests_mgmt' && styles.navTextActive]}>Grade</Text>
                 </TouchableOpacity>
               </View>
+
+              {/* Left Sidebar Drawer for Teacher */}
+              <SidebarDrawer
+                isOpen={isSidebarOpen}
+                onClose={() => setIsSidebarOpen(false)}
+                role="teacher"
+                userProfile={{
+                  name: teacherData?.name,
+                  subject: teacherData?.subject,
+                  instituteName: instituteMeta?.name || instituteCode.toUpperCase(),
+                  phone: teacherData?.phone || phone,
+                }}
+                activeTab={teacherTab}
+                onNavigate={(t) => setTeacherTab(t)}
+                onLogout={handleLogout}
+                onTestSound={handleTestSound}
+                onRefresh={onRefresh}
+                counts={{
+                  students: allStudents.length,
+                  announcements: announcements.length,
+                  classes: timetableSlots.length,
+                  tests: teacherTests.length,
+                }}
+              />
             </View>
           )}
         </View>
@@ -2308,6 +2988,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     marginRight: 10,
+  },
+  hamburgerBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  navMenuBtnSmall: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   avatarCircle: {
     width: 44,
@@ -2593,6 +3290,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#64748B',
     marginTop: 2,
+  },
+  statCountHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  statLinkArrow: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#4F46E5',
+  },
+  statHintText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#4F46E5',
+    marginTop: 3,
   },
 
   /* TODAY STATUS CARD */
@@ -3323,5 +4037,454 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: '#1E293B',
+  },
+
+  /* DROPDOWN PICKER STYLES */
+  dropdownLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#475569',
+    letterSpacing: 0.5,
+    marginBottom: 6,
+  },
+  dropdownTrigger: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  dropdownTriggerActive: {
+    borderColor: '#4F46E5',
+    backgroundColor: '#F5F3FF',
+  },
+  dropdownTriggerText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  dropdownPlaceholderText: {
+    color: '#94A3B8',
+    fontWeight: '500',
+  },
+  dropdownTriggerSubText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  dropdownChevronBox: {
+    width: 26,
+    height: 26,
+    borderRadius: 6,
+    backgroundColor: '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  dropdownModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  dropdownModalContent: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingBottom: Platform.OS === 'android' ? 24 : 36,
+    maxHeight: '80%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 20,
+  },
+  dropdownModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  dropdownModalTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  dropdownModalSub: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  dropdownModalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dropdownSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 12,
+    marginBottom: 6,
+  },
+  dropdownSearchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: '#0F172A',
+    padding: 0,
+  },
+  dropdownEmptyBox: {
+    paddingVertical: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dropdownOptionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginVertical: 2,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  dropdownOptionItemSelected: {
+    backgroundColor: '#EEF2FF',
+    borderColor: '#C7D2FE',
+  },
+  dropdownOptionText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  dropdownOptionTextSelected: {
+    color: '#4338CA',
+    fontWeight: '800',
+  },
+  dropdownOptionSubText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  dropdownOptionSubTextSelected: {
+    color: '#6366F1',
+  },
+  dropdownBadge: {
+    backgroundColor: '#E0E7FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    marginRight: 8,
+  },
+  dropdownBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#4338CA',
+  },
+  dropdownCheckCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#4F46E5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  dropdownRadioEmpty: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    marginLeft: 8,
+  },
+
+  /* LEFT SIDEBAR DRAWER STYLES */
+  drawerOverlay: {
+    flex: 1,
+    flexDirection: 'row',
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+  },
+  drawerBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  drawerContainer: {
+    width: '82%',
+    maxWidth: 320,
+    height: '100%',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 4, height: 0 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 20,
+    display: 'flex',
+    flexDirection: 'column',
+  },
+  drawerHeader: {
+    backgroundColor: '#4338CA',
+    paddingTop: Platform.OS === 'android' ? 44 : 32,
+    paddingBottom: 20,
+    paddingHorizontal: 18,
+  },
+  drawerHeaderTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  drawerRoleBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+  },
+  drawerRoleBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  drawerCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerProfileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  drawerAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  drawerAvatarText: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#4338CA',
+  },
+  drawerProfileName: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  drawerProfileSub: {
+    fontSize: 12,
+    color: '#C7D2FE',
+    marginTop: 2,
+  },
+  drawerProfilePhone: {
+    fontSize: 11,
+    color: '#A5B4FC',
+    marginTop: 3,
+  },
+  drawerBody: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+  },
+  drawerSectionLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#94A3B8',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+    marginTop: 6,
+    paddingHorizontal: 6,
+  },
+  drawerStudentSelector: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  drawerStudentItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  drawerStudentItemActive: {
+    backgroundColor: '#EEF2FF',
+  },
+  drawerStudentItemText: {
+    fontSize: 13,
+    color: '#334155',
+    fontWeight: '600',
+  },
+  drawerStudentItemTextActive: {
+    color: '#4338CA',
+    fontWeight: '800',
+  },
+  drawerNavItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    marginBottom: 4,
+  },
+  drawerNavItemActive: {
+    backgroundColor: '#EEF2FF',
+  },
+  drawerNavIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  drawerNavText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  drawerNavTextActive: {
+    color: '#4338CA',
+    fontWeight: '800',
+  },
+  drawerNavSubText: {
+    fontSize: 10,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  drawerNavArrow: {
+    fontSize: 16,
+    color: '#94A3B8',
+    fontWeight: '700',
+  },
+  drawerBadgeAmber: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    marginRight: 6,
+  },
+  drawerBadgeAmberText: {
+    color: '#D97706',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  drawerBadgeRed: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    marginRight: 6,
+  },
+  drawerBadgeRedText: {
+    color: '#DC2626',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  drawerBadgeBlue: {
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    marginRight: 6,
+  },
+  drawerBadgeBlueText: {
+    color: '#0284C7',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  drawerBadgePurple: {
+    backgroundColor: '#EDE9FE',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    marginRight: 6,
+  },
+  drawerBadgePurpleText: {
+    color: '#7C3AED',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  drawerDivider: {
+    height: 1,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 10,
+  },
+  drawerActionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  drawerActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  drawerFooter: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  drawerStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#10B981',
+    marginRight: 6,
+  },
+  drawerFooterText: {
+    fontSize: 11,
+    color: '#059669',
+    fontWeight: '700',
+  },
+  drawerVersionText: {
+    fontSize: 10,
+    color: '#94A3B8',
+    fontWeight: '600',
   },
 });
