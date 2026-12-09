@@ -10,6 +10,7 @@ Features:
 import json
 import logging
 import os
+import threading
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, Request, Response, Depends, HTTPException, status
@@ -77,6 +78,18 @@ app.add_middleware(
 )
 
 DEBOUNCE_MINUTES = float(os.getenv("DEBOUNCE_MINUTES", "5.0"))  # 5 minutes debounce duration for rapid/duplicate punches
+
+# Per-(institute_id, student_id) lock to serialize concurrent biometric webhook bursts
+_punch_locks_guard = threading.Lock()
+_punch_locks: Dict[str, threading.Lock] = {}
+
+
+def _get_punch_lock(institute_id: int, student_id: str) -> threading.Lock:
+    key = f"{institute_id}:{student_id}"
+    with _punch_locks_guard:
+        if key not in _punch_locks:
+            _punch_locks[key] = threading.Lock()
+        return _punch_locks[key]
 
 
 # ---------------------------------------------------------
@@ -633,39 +646,96 @@ async def receive_biometric_event(
         )
 
         start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        debounce_window = timedelta(minutes=DEBOUNCE_MINUTES)
 
-        # Smart Toggle & Debounce within this specific institute
-        last_record = (
-            db.query(AttendanceRecord)
-            .filter(
-                AttendanceRecord.institute_id == inst.id,
-                AttendanceRecord.student_id == student_id,
-                AttendanceRecord.punch_time >= start_of_day,
+        # Serialize concurrent webhook requests for the same student to prevent duplicate inserts
+        student_lock = _get_punch_lock(inst.id, student_id)
+        with student_lock:
+            # 1. Debounce any duplicate/rapid punch within +/- DEBOUNCE_MINUTES (handles concurrent bursts & replays)
+            nearby_record = (
+                db.query(AttendanceRecord)
+                .filter(
+                    AttendanceRecord.institute_id == inst.id,
+                    AttendanceRecord.student_id == student_id,
+                    AttendanceRecord.punch_time >= (now - debounce_window),
+                    AttendanceRecord.punch_time <= (now + debounce_window),
+                )
+                .first()
             )
-            .order_by(AttendanceRecord.punch_time.desc())
-            .first()
-        )
 
-        if last_record:
-            diff_seconds = (now - last_record.punch_time).total_seconds()
-            if diff_seconds < (DEBOUNCE_MINUTES * 60):
-                logger.warning("Debounce ignored duplicate punch for student %s in %s", student_id, inst.name)
+            if nearby_record:
+                logger.warning(
+                    "Debounce ignored duplicate/rapid punch for student %s in %s at %s",
+                    student_id,
+                    inst.name,
+                    now.isoformat(),
+                )
                 return {"status": "success", "processed": False, "punch_type": "DEBOUNCED"}
 
-            punch_type = "EXIT" if last_record.punch_type == "ENTRY" else "ENTRY"
-        else:
-            punch_type = "ENTRY"
+            # 2. Smart Toggle based on latest punch on the same day at or before `now`
+            last_record = (
+                db.query(AttendanceRecord)
+                .filter(
+                    AttendanceRecord.institute_id == inst.id,
+                    AttendanceRecord.student_id == student_id,
+                    AttendanceRecord.punch_time >= start_of_day,
+                    AttendanceRecord.punch_time <= now,
+                )
+                .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
+                .first()
+            )
 
-        # Save to database
-        record = AttendanceRecord(
-            institute_id=inst.id,
-            student_id=student_id,
-            punch_time=now,
-            punch_type=punch_type,
-            device_name=device_name,
-        )
-        db.add(record)
-        db.commit()
+            if last_record:
+                punch_type = "EXIT" if last_record.punch_type == "ENTRY" else "ENTRY"
+            else:
+                punch_type = "ENTRY"
+
+            # Save to database inside the per-student lock
+            record = AttendanceRecord(
+                institute_id=inst.id,
+                student_id=student_id,
+                punch_time=now,
+                punch_type=punch_type,
+                device_name=device_name,
+            )
+            db.add(record)
+            db.flush()
+
+            # If an offline/delayed punch arrived before later punches on the same day,
+            # re-normalize the day's chronological ENTRY/EXIT alternation
+            end_of_day = start_of_day + timedelta(days=1)
+            has_later_same_day = (
+                db.query(AttendanceRecord.id)
+                .filter(
+                    AttendanceRecord.institute_id == inst.id,
+                    AttendanceRecord.student_id == student_id,
+                    AttendanceRecord.punch_time > now,
+                    AttendanceRecord.punch_time < end_of_day,
+                )
+                .first()
+            )
+            if has_later_same_day:
+                day_records = (
+                    db.query(AttendanceRecord)
+                    .filter(
+                        AttendanceRecord.institute_id == inst.id,
+                        AttendanceRecord.student_id == student_id,
+                        AttendanceRecord.punch_time >= start_of_day,
+                        AttendanceRecord.punch_time < end_of_day,
+                    )
+                    .order_by(AttendanceRecord.punch_time.asc(), AttendanceRecord.id.asc())
+                    .all()
+                )
+                expected = "ENTRY"
+                for dr in day_records:
+                    if dr.is_early_exit:
+                        dr.punch_type = "EXIT"
+                        expected = "ENTRY"
+                    else:
+                        dr.punch_type = expected
+                        expected = "EXIT" if expected == "ENTRY" else "ENTRY"
+
+            db.commit()
 
         # Send push notification to parents registered under this institute
         student = (
@@ -823,6 +893,7 @@ def delete_institute_student(
 @app.get("/api/institutes/{institute_code}/recent-punches")
 def get_institute_recent_punches(
     institute_code: str,
+    limit: int = 60,
     db: Session = Depends(get_db)
 ):
     clean_code = institute_code.lower().strip()
@@ -835,7 +906,7 @@ def get_institute_recent_punches(
     if not inst:
         return []
 
-    records = (
+    query = (
         db.query(AttendanceRecord, Student.name)
         .outerjoin(
             Student,
@@ -843,25 +914,41 @@ def get_institute_recent_punches(
             & (AttendanceRecord.institute_id == Student.institute_id),
         )
         .filter(AttendanceRecord.institute_id == inst.id)
-        .order_by(AttendanceRecord.punch_time.desc())
-        .limit(20)
+    )
+    if inst.integration_date:
+        query = query.filter(AttendanceRecord.punch_time >= inst.integration_date)
+
+    records = (
+        query
+        .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
+        .limit(max(limit * 3, 150))
         .all()
     )
 
-    return [
-        {
-            "id": r[0].id,
-            "student_id": r[0].student_id,
-            "student_name": r[1] or f"Student #{r[0].student_id}",
-            "punch_time": format_punch_time(r[0].punch_time),
-            "punch_type": r[0].punch_type,
-            "device_name": r[0].device_name,
-            "reason": r[0].reason,
-            "is_early_exit": bool(r[0].is_early_exit),
-            "notes": r[0].notes,
-        }
-        for r in records
-    ]
+    out = []
+    seen = set()
+    for r in records:
+        rec = r[0]
+        student_name = r[1]
+        dedup_key = (rec.student_id, rec.punch_time, rec.punch_type)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        out.append({
+            "id": rec.id,
+            "student_id": rec.student_id,
+            "student_name": student_name or f"Student #{rec.student_id}",
+            "is_registered": bool(student_name),
+            "punch_time": format_punch_time(rec.punch_time),
+            "punch_type": rec.punch_type,
+            "device_name": rec.device_name,
+            "reason": rec.reason,
+            "is_early_exit": bool(rec.is_early_exit),
+            "notes": rec.notes,
+        })
+        if len(out) >= limit:
+            break
+    return out
 
 
 # ---------------------------------------------------------
@@ -1030,12 +1117,18 @@ def get_student_attendance_history(
 
     logs = (
         query
-        .order_by(AttendanceRecord.punch_time.desc())
-        .limit(100)
+        .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
+        .limit(200)
         .all()
     )
-    return [
-        {
+    out = []
+    seen = set()
+    for log in logs:
+        dedup_key = (log.punch_time, log.punch_type)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        out.append({
             "id": log.id,
             "student_id": log.student_id,
             "punch_time": format_punch_time(log.punch_time),
@@ -1044,9 +1137,10 @@ def get_student_attendance_history(
             "reason": log.reason,
             "is_early_exit": bool(log.is_early_exit),
             "notes": log.notes,
-        }
-        for log in logs
-    ]
+        })
+        if len(out) >= 100:
+            break
+    return out
 
 
 # ---------------------------------------------------------

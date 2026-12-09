@@ -19,7 +19,6 @@ import {
   KeyboardAvoidingView,
   Keyboard,
   BackHandler,
-  Share,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
@@ -524,7 +523,7 @@ function SidebarDrawer({
                     <Text style={[styles.drawerNavText, activeTab === 'live_feed' && styles.drawerNavTextActive]}>
                       Live Biometric Feed
                     </Text>
-                    <Text style={styles.drawerNavSubText}>Real-time punches & webhook</Text>
+                    <Text style={styles.drawerNavSubText}>Real-time biometric punch feed</Text>
                   </View>
                   <View style={styles.drawerBadgeGreen}>
                     <Text style={styles.drawerBadgeGreenText}>{counts.punches || 0}</Text>
@@ -807,6 +806,8 @@ export default function App() {
   const [allStudents, setAllStudents] = useState([]);
   const [teachersList, setTeachersList] = useState([]);
   const [livePunches, setLivePunches] = useState([]);
+  const [liveFeedFilter, setLiveFeedFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'ENTRY' | 'EXIT' | 'EARLY_EXIT'
+  const [liveFeedSearch, setLiveFeedSearch] = useState('');
   const [earlyOutStudentId, setEarlyOutStudentId] = useState('');
   const [earlyOutReason, setEarlyOutReason] = useState('Medical / Sick');
   const [earlyOutNotes, setEarlyOutNotes] = useState('');
@@ -1340,10 +1341,28 @@ export default function App() {
     const c = (code || instituteCode || '').trim().toLowerCase();
     if (!c) return;
     try {
-      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/recent-punches`, {}, 6000);
+      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/recent-punches?limit=60`, {}, 6000);
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) setLivePunches(data);
+        if (Array.isArray(data)) {
+          // Deduplicate & sort descending by punch_time then id so no duplicate bursts appear
+          const seen = new Set();
+          const cleaned = [];
+          const sorted = [...data].sort((a, b) => {
+            const ta = a.punch_time ? new Date(a.punch_time).getTime() : 0;
+            const tb = b.punch_time ? new Date(b.punch_time).getTime() : 0;
+            if (tb !== ta) return tb - ta;
+            return (b.id || 0) - (a.id || 0);
+          });
+          sorted.forEach((p) => {
+            const key = `${p.student_id}|${p.punch_time}|${p.punch_type}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              cleaned.push(p);
+            }
+          });
+          setLivePunches(cleaned);
+        }
       }
     } catch (e) {
       // silent polling error
@@ -1393,19 +1412,6 @@ export default function App() {
   };
 
   // --- TEACHER ACTIONS ---
-  const handleShareWebhook = async () => {
-    const c = (instituteCode || '').trim().toLowerCase();
-    const webhookUrl = `${SERVER_URL}/api/institutes/${c}/events`;
-    try {
-      await Share.share({
-        message: webhookUrl,
-        title: 'Hikvision Biometric Webhook Endpoint',
-      });
-    } catch (e) {
-      Alert.alert('Biometric Webhook URL', webhookUrl);
-    }
-  };
-
   const resetStudentForm = () => {
     setEditingStudentId(null);
     setStIdInput('');
@@ -2910,7 +2916,6 @@ export default function App() {
                 const todayPunchesCount = livePunches.filter(
                   (p) => p.punch_time && new Date(p.punch_time).toDateString() === todayStr
                 ).length;
-                const webhookUrl = `${SERVER_URL}/api/institutes/${(instituteCode || '').trim().toLowerCase()}/events`;
 
                 return (
                 <ScrollView
@@ -2991,22 +2996,6 @@ export default function App() {
                         <Text style={[styles.statHintText, { color: '#0284C7' }]}>Broadcast ›</Text>
                       </TouchableOpacity>
                     </View>
-                  </View>
-
-                  {/* Biometric Webhook Endpoint Banner (matching Web Portal) */}
-                  <View style={styles.webhookBannerCard}>
-                    <View style={styles.webhookHeaderRow}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                        <View style={styles.webhookOnlineDot} />
-                        <Text style={styles.webhookBannerTitle}>Hikvision Biometric Webhook</Text>
-                      </View>
-                      <TouchableOpacity style={styles.webhookCopyBtn} onPress={handleShareWebhook} activeOpacity={0.75}>
-                        <Text style={styles.webhookCopyBtnText}>Share / Copy</Text>
-                      </TouchableOpacity>
-                    </View>
-                    <Text style={styles.webhookUrlText} selectable={true} numberOfLines={2}>
-                      {webhookUrl}
-                    </Text>
                   </View>
 
                   {/* Section Title */}
@@ -3136,7 +3125,7 @@ export default function App() {
                               <Text style={styles.tileBadgeGreen}>LIVE 5s</Text>
                             </View>
                             <Text style={[styles.tileSubtitle, { minHeight: 0 }]}>
-                              Real-time gate punch logs & scanner webhook
+                              Real-time gate punch logs & status
                             </Text>
                           </View>
                         </View>
@@ -3156,15 +3145,28 @@ export default function App() {
                       </View>
                       {livePunches.slice(0, 3).map((p) => {
                         const isEntry = p.punch_type === 'ENTRY';
-                        const timeText = p.punch_time
-                          ? new Date(p.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                          : '--:--';
+                        let timeText = '--:--';
+                        if (p.punch_time) {
+                          const d = new Date(p.punch_time);
+                          if (!isNaN(d.getTime())) {
+                            const todayStr = new Date().toDateString();
+                            const yest = new Date();
+                            yest.setDate(yest.getDate() - 1);
+                            const dateLabel = d.toDateString() === todayStr
+                              ? 'Today'
+                              : d.toDateString() === yest.toDateString()
+                              ? 'Yesterday'
+                              : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                            const tStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                            timeText = `${dateLabel}, ${tStr}`;
+                          }
+                        }
                         return (
                           <View key={p.id} style={[styles.logCard, p.is_early_exit && styles.earlyExitCard]}>
                             <PunchDirectionIcon isEntry={isEntry} size={20} />
                             <View style={styles.logInfo}>
                               <View style={styles.logRow}>
-                                <Text style={[styles.logTime, { fontSize: 14 }]} numberOfLines={1}>
+                                <Text style={[styles.logTime, { fontSize: 14, flex: 1, marginRight: 6 }]} numberOfLines={1}>
                                   {p.student_name || `Student #${p.student_id}`}
                                 </Text>
                                 <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B' }}>{timeText}</Text>
@@ -3183,34 +3185,39 @@ export default function App() {
                 );
               })()}
 
-              {/* ================= TEACHER TAB: LIVE BIOMETRIC FEED & WEBHOOK ================= */}
+              {/* ================= TEACHER TAB: LIVE BIOMETRIC FEED ================= */}
               {teacherTab === 'live_feed' && (() => {
-                const webhookUrl = `${SERVER_URL}/api/institutes/${(instituteCode || '').trim().toLowerCase()}/events`;
+                const todayDateStr = new Date().toDateString();
+                const yestDate = new Date();
+                yestDate.setDate(yestDate.getDate() - 1);
+                const yestDateStr = yestDate.toDateString();
+
+                const q = liveFeedSearch.trim().toLowerCase();
+                const filteredPunches = livePunches.filter((l) => {
+                  if (liveFeedFilter === 'TODAY') {
+                    if (!l.punch_time || new Date(l.punch_time).toDateString() !== todayDateStr) return false;
+                  } else if (liveFeedFilter === 'ENTRY') {
+                    if (l.punch_type !== 'ENTRY') return false;
+                  } else if (liveFeedFilter === 'EXIT') {
+                    if (l.punch_type !== 'EXIT') return false;
+                  } else if (liveFeedFilter === 'EARLY_EXIT') {
+                    if (!l.is_early_exit) return false;
+                  }
+                  if (q) {
+                    const nameMatch = (l.student_name || '').toLowerCase().includes(q);
+                    const idMatch = (l.student_id || '').toLowerCase().includes(q);
+                    if (!nameMatch && !idMatch) return false;
+                  }
+                  return true;
+                });
+
                 return (
                 <ScrollView
                   contentContainerStyle={[styles.listContent, { paddingBottom: 120 }]}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
+                  keyboardShouldPersistTaps="handled"
                 >
-                  {/* Webhook Endpoint Card */}
-                  <View style={styles.webhookBannerCard}>
-                    <View style={styles.webhookHeaderRow}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                        <View style={styles.webhookOnlineDot} />
-                        <Text style={styles.webhookBannerTitle}>Hikvision Biometric Webhook Endpoint</Text>
-                      </View>
-                      <TouchableOpacity style={styles.webhookCopyBtn} onPress={handleShareWebhook} activeOpacity={0.75}>
-                        <Text style={styles.webhookCopyBtnText}>Share / Copy</Text>
-                      </TouchableOpacity>
-                    </View>
-                    <Text style={styles.webhookSubText}>
-                      Configure terminal under Network → Advanced → Alarm Server:
-                    </Text>
-                    <Text style={styles.webhookUrlText} selectable={true}>
-                      {webhookUrl}
-                    </Text>
-                  </View>
-
-                  <View style={[styles.liveStatusBar, { paddingHorizontal: 0, marginTop: 10, marginBottom: 10 }]}>
+                  <View style={[styles.liveStatusBar, { paddingHorizontal: 0, marginTop: 6, marginBottom: 8 }]}>
                     <View style={styles.liveIndicatorRow}>
                       <View style={styles.livePulseDot} />
                       <Text style={styles.liveIndicatorText}>LIVE BIOMETRIC STREAM (5s SYNC)</Text>
@@ -3224,63 +3231,159 @@ export default function App() {
                     </TouchableOpacity>
                   </View>
 
-                  {livePunches.length === 0 ? (
+                  {/* Search & Filter Pills */}
+                  <View style={[styles.searchBoxWrapper, { marginBottom: 10 }]}>
+                    <SearchMagnifierIcon size={14} color="#64748B" />
+                    <TextInput
+                      style={styles.searchBoxInput}
+                      placeholder="Filter by student name or ID..."
+                      placeholderTextColor="#94A3B8"
+                      value={liveFeedSearch}
+                      onChangeText={setLiveFeedSearch}
+                    />
+                    {liveFeedSearch ? (
+                      <TouchableOpacity onPress={() => setLiveFeedSearch('')}>
+                        <CloseIcon size={14} color="#94A3B8" />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ marginBottom: 10 }}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {[
+                      { key: 'ALL', label: `All (${livePunches.length})` },
+                      { key: 'TODAY', label: 'Today' },
+                      { key: 'ENTRY', label: 'IN (Entry)' },
+                      { key: 'EXIT', label: 'OUT (Exit)' },
+                      { key: 'EARLY_EXIT', label: 'Early Exit' },
+                    ].map((f) => {
+                      const active = liveFeedFilter === f.key;
+                      return (
+                        <TouchableOpacity
+                          key={f.key}
+                          style={[styles.dayPill, active && styles.dayPillActive]}
+                          onPress={() => setLiveFeedFilter(f.key)}
+                        >
+                          <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>{f.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {filteredPunches.length === 0 ? (
                     <View style={styles.emptyState}>
                       <EmptyAttendanceGraphic size={56} />
-                      <Text style={styles.emptyTitle}>No Biometric Punches Yet</Text>
-                      <Text style={styles.emptyDesc}>Waiting for student scans from your institute terminal.</Text>
+                      <Text style={styles.emptyTitle}>No Matching Punches</Text>
+                      <Text style={styles.emptyDesc}>
+                        {livePunches.length === 0
+                          ? 'Waiting for student scans from your institute terminal.'
+                          : 'Try switching the filter or clearing your search.'}
+                      </Text>
                     </View>
                   ) : (
-                    livePunches.map((l) => {
+                    filteredPunches.map((l, idx) => {
                       const isEntry = l.punch_type === 'ENTRY';
                       const isEarly = !!l.is_early_exit;
+                      const isRegistered = l.is_registered !== false && !(l.student_name || '').startsWith('Student #');
+
                       let timeStr = '--:--';
+                      let shortDate = '';
+                      let dateHeaderTitle = null;
                       try {
                         if (l.punch_time) {
                           const d = new Date(l.punch_time);
                           if (!isNaN(d.getTime())) {
                             timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                            const curKey = d.toDateString();
+                            shortDate = curKey === todayDateStr
+                              ? 'Today'
+                              : curKey === yestDateStr
+                              ? 'Yesterday'
+                              : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+                            const prev = idx > 0 ? filteredPunches[idx - 1] : null;
+                            const prevKey = prev?.punch_time ? new Date(prev.punch_time).toDateString() : null;
+                            if (curKey !== prevKey) {
+                              const formattedDate = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+                              if (curKey === todayDateStr) dateHeaderTitle = `Today • ${formattedDate}`;
+                              else if (curKey === yestDateStr) dateHeaderTitle = `Yesterday • ${formattedDate}`;
+                              else dateHeaderTitle = formattedDate;
+                            }
                           }
                         }
                       } catch (e) {}
 
                       return (
-                        <View key={l.id} style={[styles.logCard, isEarly && styles.earlyExitCard]}>
-                          <PunchDirectionIcon isEntry={isEntry} size={22} />
-                          <View style={styles.logInfo}>
-                            <View style={styles.logRow}>
-                              <Text style={[styles.logTime, { flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                                {l.student_name || `Student #${l.student_id}`}
-                              </Text>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                                {isEarly && (
-                                  <View style={styles.badgeEarlyExit}>
-                                    <Text style={styles.badgeTextEarlyExit}>EARLY EXIT</Text>
-                                  </View>
-                                )}
-                                <View style={[styles.badge, isEntry ? styles.badgeEntry : styles.badgeExit]}>
-                                  <Text style={[styles.badgeText, isEntry ? styles.badgeTextEntry : styles.badgeTextExit]}>
-                                    {l.punch_type}
+                        <View key={`${l.id}-${l.punch_time}`}>
+                          {dateHeaderTitle && (
+                            <View style={styles.dateHeaderContainer}>
+                              <CalendarBadgeIcon size={14} color="#4338CA" />
+                              <Text style={styles.dateHeaderText}>{dateHeaderTitle}</Text>
+                            </View>
+                          )}
+                          <View style={[styles.logCard, isEarly && styles.earlyExitCard]}>
+                            <PunchDirectionIcon isEntry={isEntry} size={22} />
+                            <View style={styles.logInfo}>
+                              <View style={styles.logRow}>
+                                <View style={{ flex: 1, marginRight: 8, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <Text style={styles.logTime} numberOfLines={1}>
+                                    {l.student_name || `Student #${l.student_id}`}
                                   </Text>
+                                  {!isRegistered && (
+                                    <TouchableOpacity
+                                      style={styles.unenrolledEnrollPill}
+                                      onPress={() => {
+                                        setEditingStudentId(null);
+                                        setStIdInput(String(l.student_id || ''));
+                                        setStNameInput('');
+                                        setStGradeInput('');
+                                        setStParentNameInput('');
+                                        setStParentPhoneInput('');
+                                        setShowStudentForm(true);
+                                        setTeacherTab('students_mgmt');
+                                      }}
+                                      activeOpacity={0.75}
+                                    >
+                                      <Text style={styles.unenrolledEnrollPillText}>+ Enroll</Text>
+                                    </TouchableOpacity>
+                                  )}
+                                </View>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                                  {isEarly && (
+                                    <View style={styles.badgeEarlyExit}>
+                                      <Text style={styles.badgeTextEarlyExit}>EARLY EXIT</Text>
+                                    </View>
+                                  )}
+                                  <View style={[styles.badge, isEntry ? styles.badgeEntry : styles.badgeExit]}>
+                                    <Text style={[styles.badgeText, isEntry ? styles.badgeTextEntry : styles.badgeTextExit]}>
+                                      {l.punch_type}
+                                    </Text>
+                                  </View>
                                 </View>
                               </View>
-                            </View>
 
-                            {isEarly && l.reason ? (
-                              <View style={styles.earlyReasonBox}>
-                                <Text style={styles.earlyReasonLabel}>Reason: </Text>
-                                <Text style={styles.earlyReasonText}>{l.reason}</Text>
-                              </View>
-                            ) : null}
+                              {isEarly && l.reason ? (
+                                <View style={styles.earlyReasonBox}>
+                                  <Text style={styles.earlyReasonLabel}>Reason: </Text>
+                                  <Text style={styles.earlyReasonText}>{l.reason}</Text>
+                                </View>
+                              ) : null}
 
-                            <View style={[styles.logSubRow, { justifyContent: 'space-between' }]}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
-                                <ScannerTargetIcon size={12} color="#64748B" />
-                                <Text style={styles.deviceLabel} numberOfLines={1}>
-                                  ID #{l.student_id} • {l.device_name || 'Biometric Gate'}
+                              <View style={[styles.logSubRow, { justifyContent: 'space-between' }]}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
+                                  <ScannerTargetIcon size={12} color="#64748B" />
+                                  <Text style={styles.deviceLabel} numberOfLines={1}>
+                                    ID #{l.student_id} • {l.device_name || 'Biometric Gate'}
+                                  </Text>
+                                </View>
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B' }}>
+                                  {shortDate ? `${shortDate}, ${timeStr}` : timeStr}
                                 </Text>
                               </View>
-                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B' }}>{timeStr}</Text>
                             </View>
                           </View>
                         </View>
@@ -3584,22 +3687,22 @@ export default function App() {
                     teachersList.map((t) => (
                       <View key={t.id} style={styles.directoryCard}>
                         <View style={styles.directoryCardTop}>
-                          <View style={{ flex: 1, marginRight: 8 }}>
-                            <Text style={styles.directoryTitle}>{t.name}</Text>
+                          <View style={{ flex: 1, flexShrink: 1, marginRight: 10 }}>
+                            <Text style={styles.directoryTitle}>{t.name || 'Faculty Member'}</Text>
                             <Text style={styles.directorySub}>
                               {t.phone} • {t.subject || 'All Subjects'}
                             </Text>
                           </View>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                             <View style={[styles.appStatusPill, styles.appStatusConnected]}>
                               <Text style={[styles.appStatusText, styles.appStatusConnectedText]}>Active</Text>
                             </View>
                             <TouchableOpacity
-                              style={[styles.cardActionBtn, styles.cardActionBtnRed, { paddingHorizontal: 8, paddingVertical: 5 }]}
+                              style={[styles.cardActionBtn, styles.cardActionBtnRed, { flex: 0, flexGrow: 0, flexShrink: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
                               onPress={() => handleDeleteTeacher(t)}
                               activeOpacity={0.75}
                             >
-                              <TrashDeleteIcon size={13} color="#DC2626" />
+                              <TrashDeleteIcon size={14} color="#DC2626" />
                             </TouchableOpacity>
                           </View>
                         </View>
@@ -6696,56 +6799,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
-  webhookBannerCard: {
-    backgroundColor: '#312E81',
-    borderRadius: 16,
-    padding: 14,
-    marginTop: 14,
-    borderWidth: 1,
-    borderColor: '#4338CA',
-  },
-  webhookHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  webhookOnlineDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#34D399',
-  },
-  webhookBannerTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  webhookSubText: {
-    fontSize: 11,
-    color: '#C7D2FE',
-    marginBottom: 6,
-  },
-  webhookUrlText: {
-    fontSize: 11,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    color: '#6EE7B7',
-    backgroundColor: 'rgba(0,0,0,0.28)',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
-  },
-  webhookCopyBtn: {
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-  },
-  webhookCopyBtnText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
-  },
   toggleFormPill: {
     backgroundColor: '#EEF2FF',
     paddingVertical: 5,
@@ -6924,5 +6977,18 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 16,
     elevation: 20,
+  },
+  unenrolledEnrollPill: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+  },
+  unenrolledEnrollPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#4338CA',
   },
 });

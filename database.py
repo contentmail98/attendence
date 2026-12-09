@@ -201,6 +201,19 @@ def init_db():
                 except Exception as e:
                     print(f"Migration skipped [{table}.{col_name}]: {e}")
 
+        # Clean up historical duplicate attendance punches (same institute, student, timestamp, type)
+        try:
+            conn.execute(text(
+                "DELETE FROM attendance_records "
+                "WHERE id NOT IN ("
+                "  SELECT MIN(id) FROM attendance_records "
+                "  GROUP BY institute_id, student_id, punch_time, punch_type"
+                ")"
+            ))
+            conn.commit()
+        except Exception as e:
+            print(f"Attendance deduplication skipped: {e}")
+
 
 def get_db():
     db = SessionLocal()

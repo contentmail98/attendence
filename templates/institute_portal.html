@@ -1716,23 +1716,40 @@
     async function fetchLivePunches() {
       try {
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/recent-punches`);
-        const logs = await res.json();
-        const todayStr = new Date().toDateString();
-        const todayCount = Array.isArray(logs)
-          ? logs.filter(l => l.punch_time && new Date(l.punch_time).toDateString() === todayStr).length
-          : 0;
+        const rawLogs = await res.json();
+        const logs = [];
+        const seenKeys = new Set();
+        if (Array.isArray(rawLogs)) {
+          rawLogs.forEach(l => {
+            const k = `${l.student_id}|${l.punch_time}|${l.punch_type}`;
+            if (!seenKeys.has(k)) {
+              seenKeys.add(k);
+              logs.push(l);
+            }
+          });
+        }
+
+        const todayDate = new Date();
+        const todayStr = todayDate.toDateString();
+        const yestDate = new Date();
+        yestDate.setDate(yestDate.getDate() - 1);
+        const yestStr = yestDate.toDateString();
+
+        const todayCount = logs.filter(l => l.punch_time && new Date(l.punch_time).toDateString() === todayStr).length;
         const todayEl = document.getElementById('statTodayPunches');
         if (todayEl) todayEl.innerText = todayCount;
         const container = document.getElementById('livePunchesList');
 
         if (logs.length === 0) {
-          container.innerHTML = '<p class="text-xs text-slate-400 text-center py-8">No punches recorded today.</p>';
+          container.innerHTML = '<p class="text-xs text-slate-400 text-center py-8">No punches recorded yet.</p>';
           return;
         }
 
+        let lastDateKey = null;
         container.innerHTML = logs.map(l => {
           const isEntry = l.punch_type === 'ENTRY';
           const isEarly = !!l.is_early_exit;
+          const isRegistered = l.is_registered !== false && !(l.student_name || '').startsWith('Student #');
 
           let badgeClass = isEntry ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800';
           let borderClass = 'border-slate-200/80 bg-slate-50/80';
@@ -1741,17 +1758,30 @@
             borderClass = 'border-amber-200 bg-amber-50/60';
           }
 
-          const time = new Date(l.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          const d = new Date(l.punch_time);
+          const dateKey = !isNaN(d.getTime()) ? d.toDateString() : 'Unknown';
+          let dateHeaderHtml = '';
+          if (dateKey !== lastDateKey) {
+            lastDateKey = dateKey;
+            let label = !isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'Recent';
+            if (dateKey === todayStr) label = 'Today • ' + label;
+            else if (dateKey === yestStr) label = 'Yesterday • ' + label;
+            dateHeaderHtml = `<div class="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-lg inline-block mt-2 mb-1">${label}</div>`;
+          }
 
-          return `
+          const time = !isNaN(d.getTime()) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--';
+          const shortDate = dateKey === todayStr ? 'Today' : (dateKey === yestStr ? 'Yesterday' : (!isNaN(d.getTime()) ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''));
+
+          return `${dateHeaderHtml}
             <div class="flex items-center justify-between p-3.5 rounded-2xl border ${borderClass} text-xs transition">
               <div class="flex items-center gap-3">
                 <div class="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm ${isEntry ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
                   ${isEntry ? '➔' : '←'}
                 </div>
                 <div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-2 flex-wrap">
                     <span class="font-bold text-slate-900 text-sm">${escapeHtml(l.student_name || 'Student #' + l.student_id)}</span>
+                    ${!isRegistered ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700">Unenrolled ID</span>' : ''}
                     ${isEarly ? '<span class="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-rose-500 text-white">🚨 Early Exit</span>' : ''}
                   </div>
                   <p class="text-[11px] text-slate-500 font-mono mt-0.5">
@@ -1766,7 +1796,7 @@
               </div>
               <div class="text-right">
                 <span class="px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase ${badgeClass}">${l.punch_type}</span>
-                <p class="text-[11px] text-slate-400 mt-1 font-mono">${time}</p>
+                <p class="text-[11px] text-slate-400 mt-1 font-mono">${shortDate ? shortDate + ', ' : ''}${time}</p>
               </div>
             </div>
           `;
