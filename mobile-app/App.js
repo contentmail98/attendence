@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -16,6 +16,10 @@ import {
   Linking,
   Vibration,
   Modal,
+  KeyboardAvoidingView,
+  Keyboard,
+  BackHandler,
+  Share,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
@@ -38,6 +42,19 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CheckIcon,
+  DepartureShieldIcon,
+  MegaphoneNoticeIcon,
+  ScheduleCalendarIcon,
+  GradeClipboardIcon,
+  AttendancePunchesIcon,
+  AnalyticsTrendIcon,
+  ChevronBackIcon,
+  SearchMagnifierIcon,
+  UsersDirectoryIcon,
+  FacultyTieIcon,
+  LivePulseIcon,
+  EditPencilIcon,
+  TrashDeleteIcon,
 } from './components/CustomIcons';
 
 Notifications.setNotificationHandler({
@@ -167,18 +184,22 @@ function DropdownPicker({
           setSearchQuery('');
         }}
       >
-        <TouchableOpacity
-          style={styles.dropdownModalBackdrop}
-          activeOpacity={1}
-          onPress={() => {
-            setIsOpen(false);
-            setSearchQuery('');
-          }}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
         >
-          <View
-            style={styles.dropdownModalContent}
-            onStartShouldSetResponder={() => true}
+          <TouchableOpacity
+            style={styles.dropdownModalBackdrop}
+            activeOpacity={1}
+            onPress={() => {
+              setIsOpen(false);
+              setSearchQuery('');
+            }}
           >
+            <View
+              style={styles.dropdownModalContent}
+              onStartShouldSetResponder={() => true}
+            >
             {/* Modal Header */}
             <View style={styles.dropdownModalHeader}>
               <View style={{ flex: 1 }}>
@@ -199,7 +220,9 @@ function DropdownPicker({
             {/* Search Input (if searchable or > 6 items) */}
             {(searchable || normalizedOptions.length > 6) && (
               <View style={styles.dropdownSearchBox}>
-                <Text style={{ fontSize: 14, marginRight: 6 }}>🔍</Text>
+                <View style={{ marginRight: 8 }}>
+                  <SearchMagnifierIcon size={14} color="#64748B" />
+                </View>
                 <TextInput
                   style={styles.dropdownSearchInput}
                   placeholder="Type to filter..."
@@ -210,7 +233,7 @@ function DropdownPicker({
                 />
                 {searchQuery ? (
                   <TouchableOpacity onPress={() => setSearchQuery('')}>
-                    <Text style={{ color: '#94A3B8', fontSize: 14, paddingHorizontal: 4 }}>✕</Text>
+                    <CloseIcon size={14} color="#94A3B8" />
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -279,6 +302,7 @@ function DropdownPicker({
             </ScrollView>
           </View>
         </TouchableOpacity>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -323,7 +347,7 @@ function SidebarDrawer({
             <View style={styles.drawerHeaderTop}>
               <View style={styles.drawerRoleBadge}>
                 <Text style={styles.drawerRoleBadgeText}>
-                  {isParent ? '🎓 PARENT PORTAL' : '👨‍🏫 FACULTY PORTAL'}
+                  {isParent ? 'PARENT PORTAL' : 'FACULTY PORTAL'}
                 </Text>
               </View>
               <TouchableOpacity style={styles.drawerCloseBtn} onPress={onClose} activeOpacity={0.7}>
@@ -347,7 +371,7 @@ function SidebarDrawer({
                   {userProfile.subject ? ` • ${userProfile.subject}` : ''}
                 </Text>
                 {userProfile.phone ? (
-                  <Text style={styles.drawerProfilePhone}>📱 {userProfile.phone}</Text>
+                  <Text style={styles.drawerProfilePhone}>{userProfile.phone}</Text>
                 ) : null}
               </View>
             </View>
@@ -373,7 +397,7 @@ function SidebarDrawer({
                       <Text style={[styles.drawerStudentItemText, isCur && styles.drawerStudentItemTextActive]}>
                         #{st.student_id} {st.name}
                       </Text>
-                      {isCur && <Text style={{ color: '#4F46E5', fontWeight: '800' }}>✓</Text>}
+                      {isCur && <CheckIcon size={14} color="#4F46E5" />}
                     </TouchableOpacity>
                   );
                 })}
@@ -390,7 +414,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('home'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
-                    <Text style={{ fontSize: 16 }}>🏠</Text>
+                    <HomeTabIcon size={18} color="#4F46E5" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'home' && styles.drawerNavTextActive]}>
@@ -406,7 +430,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('attendance'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#EDE9FE' }]}>
-                    <Text style={{ fontSize: 16 }}>📅</Text>
+                    <AttendancePunchesIcon size={18} color="#059669" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'attendance' && styles.drawerNavTextActive]}>
@@ -422,7 +446,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('announcements'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#FEF3C7' }]}>
-                    <Text style={{ fontSize: 16 }}>📢</Text>
+                    <MegaphoneNoticeIcon size={18} color="#D97706" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'announcements' && styles.drawerNavTextActive]}>
@@ -443,7 +467,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('timetable'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#E0F2FE' }]}>
-                    <Text style={{ fontSize: 16 }}>🗓️</Text>
+                    <ScheduleCalendarIcon size={18} color="#0284C7" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'timetable' && styles.drawerNavTextActive]}>
@@ -459,7 +483,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('tests'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#DCFCE7' }]}>
-                    <Text style={{ fontSize: 16 }}>📈</Text>
+                    <AnalyticsTrendIcon size={18} color="#4F46E5" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'tests' && styles.drawerNavTextActive]}>
@@ -478,7 +502,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('home'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
-                    <Text style={{ fontSize: 16 }}>🏠</Text>
+                    <HomeTabIcon size={18} color="#4F46E5" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'home' && styles.drawerNavTextActive]}>
@@ -490,11 +514,68 @@ function SidebarDrawer({
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'live_feed' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('live_feed'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#DCFCE7' }]}>
+                    <LivePulseIcon size={18} color="#059669" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'live_feed' && styles.drawerNavTextActive]}>
+                      Live Biometric Feed
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Real-time punches & webhook</Text>
+                  </View>
+                  <View style={styles.drawerBadgeGreen}>
+                    <Text style={styles.drawerBadgeGreenText}>{counts.punches || 0}</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'students_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('students_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
+                    <UsersDirectoryIcon size={18} color="#4F46E5" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'students_mgmt' && styles.drawerNavTextActive]}>
+                      Students Directory
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Enroll, edit & growth charts</Text>
+                  </View>
+                  <View style={styles.drawerBadgeBlue}>
+                    <Text style={styles.drawerBadgeBlueText}>{counts.students || 0}</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'teachers_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('teachers_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#F3E8FF' }]}>
+                    <FacultyTieIcon size={18} color="#7C3AED" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'teachers_mgmt' && styles.drawerNavTextActive]}>
+                      Faculty Members
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Manage authorized teachers</Text>
+                  </View>
+                  <View style={styles.drawerBadgePurple}>
+                    <Text style={styles.drawerBadgePurpleText}>{counts.teachers || 0}</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   style={[styles.drawerNavItem, activeTab === 'early_out' && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('early_out'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#FEE2E2' }]}>
-                    <Text style={{ fontSize: 16 }}>🚨</Text>
+                    <DepartureShieldIcon size={18} color="#DC2626" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'early_out' && styles.drawerNavTextActive]}>
@@ -513,7 +594,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('notices'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#FEF3C7' }]}>
-                    <Text style={{ fontSize: 16 }}>📢</Text>
+                    <MegaphoneNoticeIcon size={18} color="#D97706" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'notices' && styles.drawerNavTextActive]}>
@@ -532,7 +613,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('timetable_mgmt'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#E0F2FE' }]}>
-                    <Text style={{ fontSize: 16 }}>🗓️</Text>
+                    <ScheduleCalendarIcon size={18} color="#0284C7" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'timetable_mgmt' && styles.drawerNavTextActive]}>
@@ -551,7 +632,7 @@ function SidebarDrawer({
                   onPress={() => { onNavigate('tests_mgmt'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#EDE9FE' }]}>
-                    <Text style={{ fontSize: 16 }}>📝</Text>
+                    <GradeClipboardIcon size={18} color="#7C3AED" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.drawerNavText, activeTab === 'tests_mgmt' && styles.drawerNavTextActive]}>
@@ -575,7 +656,9 @@ function SidebarDrawer({
               style={styles.drawerActionItem}
               onPress={() => { onTestSound && onTestSound(); }}
             >
-              <Text style={{ fontSize: 16, marginRight: 12 }}>🔔</Text>
+              <View style={{ width: 24, alignItems: 'center', marginRight: 10 }}>
+                <ChimeIcon size={16} color="#4338CA" />
+              </View>
               <Text style={styles.drawerActionText}>Test Notification Sound</Text>
             </TouchableOpacity>
 
@@ -583,7 +666,9 @@ function SidebarDrawer({
               style={styles.drawerActionItem}
               onPress={() => { onRefresh && onRefresh(); onClose(); }}
             >
-              <Text style={{ fontSize: 16, marginRight: 12 }}>🔄</Text>
+              <View style={{ width: 24, alignItems: 'center', marginRight: 10 }}>
+                <SyncCycleIcon size={16} color="#4338CA" />
+              </View>
               <Text style={styles.drawerActionText}>Sync & Refresh Data</Text>
             </TouchableOpacity>
 
@@ -591,7 +676,9 @@ function SidebarDrawer({
               style={[styles.drawerActionItem, { marginTop: 6 }]}
               onPress={() => { onClose(); onLogout && onLogout(); }}
             >
-              <Text style={{ fontSize: 16, marginRight: 12 }}>🚪</Text>
+              <View style={{ width: 24, alignItems: 'center', marginRight: 10 }}>
+                <ExitDoorIcon size={16} color="#EF4444" />
+              </View>
               <Text style={[styles.drawerActionText, { color: '#EF4444', fontWeight: '700' }]}>Logout</Text>
             </TouchableOpacity>
           </ScrollView>
@@ -630,9 +717,81 @@ export default function App() {
 
   // Active navigation tab (Default to icon-based 'home')
   // Parent Tabs: 'home' | 'attendance' | 'announcements' | 'timetable' | 'tests'
-  // Teacher Tabs: 'home' | 'early_out' | 'notices' | 'timetable_mgmt' | 'tests_mgmt'
+  // Teacher Tabs: 'home' | 'live_feed' | 'students_mgmt' | 'teachers_mgmt' | 'early_out' | 'notices' | 'timetable_mgmt' | 'tests_mgmt'
   const [parentTab, setParentTab] = useState('home');
   const [teacherTab, setTeacherTab] = useState('home');
+
+  // Dynamic Keyboard Tracking (Prevent keyboard from covering forms & buttons)
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // ScrollView refs for smooth auto-scrolling on input focus
+  const earlyOutScrollRef = useRef(null);
+  const noticesScrollRef = useRef(null);
+  const timetableScrollRef = useRef(null);
+  const testsScrollRef = useRef(null);
+  const studentsScrollRef = useRef(null);
+  const teachersScrollRef = useRef(null);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardVisible(true);
+      const h = e && e.endCoordinates ? e.endCoordinates.height : 280;
+      setKeyboardHeight(h);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardVisible(false);
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  // Handle Android Hardware Back Button navigation
+  useEffect(() => {
+    const onBackPress = () => {
+      // 1. If sidebar drawer is open, close it
+      if (isSidebarOpen) {
+        setIsSidebarOpen(false);
+        return true;
+      }
+      // 2. If teacher modals are open, close them
+      if (editingTest) {
+        setEditingTest(null);
+        return true;
+      }
+      if (cumModalVisible) {
+        setCumModalVisible(false);
+        return true;
+      }
+      // 3. If grading a test, exit grading mode back to test list
+      if (selectedTestForGrading) {
+        setSelectedTestForGrading(null);
+        return true;
+      }
+      // 4. If in Teacher portal and not on home, go back to home
+      if (activeRole === 'teacher' && teacherTab !== 'home') {
+        setTeacherTab('home');
+        return true;
+      }
+      // 5. If in Parent portal and not on home, go back to home
+      if (activeRole === 'parent' && parentTab !== 'home') {
+        setParentTab('home');
+        return true;
+      }
+      // 6. If already on home and logged in, allow default Android back action
+      return false;
+    };
+
+    const backHandlerSub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => backHandlerSub.remove();
+  }, [isSidebarOpen, editingTest, cumModalVisible, selectedTestForGrading, activeRole, teacherTab, parentTab]);
 
   // Parent Data
   const [attendanceLogs, setAttendanceLogs] = useState([]);
@@ -646,24 +805,52 @@ export default function App() {
 
   // Teacher Management State
   const [allStudents, setAllStudents] = useState([]);
+  const [teachersList, setTeachersList] = useState([]);
+  const [livePunches, setLivePunches] = useState([]);
   const [earlyOutStudentId, setEarlyOutStudentId] = useState('');
   const [earlyOutReason, setEarlyOutReason] = useState('Medical / Sick');
   const [earlyOutNotes, setEarlyOutNotes] = useState('');
   const [earlyOutSubmitting, setEarlyOutSubmitting] = useState(false);
 
+  // Teacher Students Directory State
+  const [studentSearch, setStudentSearch] = useState('');
+  const [showStudentForm, setShowStudentForm] = useState(false);
+  const [editingStudentId, setEditingStudentId] = useState(null);
+  const [stIdInput, setStIdInput] = useState('');
+  const [stNameInput, setStNameInput] = useState('');
+  const [stGradeInput, setStGradeInput] = useState('');
+  const [stParentNameInput, setStParentNameInput] = useState('');
+  const [stParentPhoneInput, setStParentPhoneInput] = useState('');
+  const [studentSubmitting, setStudentSubmitting] = useState(false);
+
+  // Teacher Student Cumulative Growth Modal
+  const [cumModalVisible, setCumModalVisible] = useState(false);
+  const [cumModalLoading, setCumModalLoading] = useState(false);
+  const [cumModalStudent, setCumModalStudent] = useState(null);
+  const [cumModalData, setCumModalData] = useState(null);
+
+  // Teacher Faculty Members Form
+  const [teacherNameInput, setTeacherNameInput] = useState('');
+  const [teacherPhoneInput, setTeacherPhoneInput] = useState('');
+  const [teacherSubjectInput, setTeacherSubjectInput] = useState('');
+  const [teacherSubmitting, setTeacherSubmitting] = useState(false);
+
   // Teacher Announcement Form
   const [annTitle, setAnnTitle] = useState('');
   const [annCategory, setAnnCategory] = useState('HOLIDAY');
   const [annDate, setAnnDate] = useState('');
+  const [annBatchGrade, setAnnBatchGrade] = useState('All');
   const [annDesc, setAnnDesc] = useState('');
   const [annSubmitting, setAnnSubmitting] = useState(false);
 
   // Teacher Timetable Form
   const [ttDay, setTtDay] = useState('Monday');
+  const [ttDayFilter, setTtDayFilter] = useState('All');
   const [ttSubject, setTtSubject] = useState('');
   const [ttTimeSlot, setTtTimeSlot] = useState('');
   const [ttTeacher, setTtTeacher] = useState('');
   const [ttRoom, setTtRoom] = useState('');
+  const [ttBatchGrade, setTtBatchGrade] = useState('All');
   const [ttSubmitting, setTtSubmitting] = useState(false);
 
   // Teacher Tests & Grading Form
@@ -671,10 +858,23 @@ export default function App() {
   const [selectedTestForGrading, setSelectedTestForGrading] = useState(null);
   const [testGradesMap, setTestGradesMap] = useState({});
   const [testRemarksMap, setTestRemarksMap] = useState({});
+  const [savedTestScoresMap, setSavedTestScoresMap] = useState({});
+  const [gradeStudentSearch, setGradeStudentSearch] = useState('');
   const [newTestName, setNewTestName] = useState('');
   const [newTestSubject, setNewTestSubject] = useState('');
   const [newTestMaxMarks, setNewTestMaxMarks] = useState('100');
+  const [newTestDate, setNewTestDate] = useState('');
+  const [newTestGrade, setNewTestGrade] = useState('All');
   const [testSubmitting, setTestSubmitting] = useState(false);
+
+  // Teacher Edit Test Modal
+  const [editingTest, setEditingTest] = useState(null);
+  const [editTestName, setEditTestName] = useState('');
+  const [editTestSubject, setEditTestSubject] = useState('');
+  const [editTestMaxMarks, setEditTestMaxMarks] = useState('100');
+  const [editTestDate, setEditTestDate] = useState('');
+  const [editTestGrade, setEditTestGrade] = useState('All');
+  const [editTestSubmitting, setEditTestSubmitting] = useState(false);
 
   // Sync push token to server
   const syncPushTokenToServer = useCallback(async (tokenToSync, instCode, userPhone) => {
@@ -817,7 +1017,7 @@ export default function App() {
               await Notifications.scheduleNotificationAsync({
                 content: {
                   title: latest.is_early_exit
-                    ? '🚨 Early Departure Recorded'
+                    ? 'Early Departure Recorded'
                     : isEntry
                     ? 'Student Check-In Verified'
                     : 'Student Check-Out Verified',
@@ -844,6 +1044,17 @@ export default function App() {
 
     return () => clearInterval(pollInterval);
   }, [isLoggedIn, selectedStudent, instituteCode, activeRole]);
+
+  // Live polling for teacher live biometric feed (every 5s, matching web portal)
+  useEffect(() => {
+    if (!isLoggedIn || activeRole !== 'teacher' || !instituteCode) return;
+
+    const pollInterval = setInterval(() => {
+      fetchLivePunches(instituteCode);
+    }, 5000);
+
+    return () => clearInterval(pollInterval);
+  }, [isLoggedIn, activeRole, instituteCode]);
 
   async function registerForPushNotificationsAsync() {
     let token = null;
@@ -986,6 +1197,13 @@ export default function App() {
     setAnnouncements([]);
     setTimetableSlots([]);
     setCumulativeTests(null);
+    setAllStudents([]);
+    setTeachersList([]);
+    setLivePunches([]);
+    setTeacherTests([]);
+    setSelectedTestForGrading(null);
+    setEditingTest(null);
+    setCumModalVisible(false);
     setParentTab('home');
     setTeacherTab('home');
   };
@@ -1007,6 +1225,8 @@ export default function App() {
     if (!c) return;
 
     fetchInstituteStudents(c);
+    fetchTeachersList(c);
+    fetchLivePunches(c);
     fetchAnnouncements(c);
     fetchTimetable(c);
     fetchTeacherTests(c);
@@ -1103,6 +1323,33 @@ export default function App() {
     }
   };
 
+  const fetchTeachersList = async (code) => {
+    const c = (code || instituteCode || '').trim().toLowerCase();
+    try {
+      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/teachers`, {}, 8000);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) setTeachersList(data);
+      }
+    } catch (e) {
+      console.log('Error fetching teachers:', e);
+    }
+  };
+
+  const fetchLivePunches = async (code) => {
+    const c = (code || instituteCode || '').trim().toLowerCase();
+    if (!c) return;
+    try {
+      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/recent-punches`, {}, 6000);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) setLivePunches(data);
+      }
+    } catch (e) {
+      // silent polling error
+    }
+  };
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     if (activeRole === 'parent' && selectedStudent) {
@@ -1115,6 +1362,8 @@ export default function App() {
     } else if (activeRole === 'teacher') {
       await Promise.all([
         fetchInstituteStudents(instituteCode),
+        fetchTeachersList(instituteCode),
+        fetchLivePunches(instituteCode),
         fetchAnnouncements(instituteCode),
         fetchTimetable(instituteCode),
         fetchTeacherTests(instituteCode),
@@ -1144,6 +1393,202 @@ export default function App() {
   };
 
   // --- TEACHER ACTIONS ---
+  const handleShareWebhook = async () => {
+    const c = (instituteCode || '').trim().toLowerCase();
+    const webhookUrl = `${SERVER_URL}/api/institutes/${c}/events`;
+    try {
+      await Share.share({
+        message: webhookUrl,
+        title: 'Hikvision Biometric Webhook Endpoint',
+      });
+    } catch (e) {
+      Alert.alert('Biometric Webhook URL', webhookUrl);
+    }
+  };
+
+  const resetStudentForm = () => {
+    setEditingStudentId(null);
+    setStIdInput('');
+    setStNameInput('');
+    setStGradeInput('');
+    setStParentNameInput('');
+    setStParentPhoneInput('');
+    setShowStudentForm(false);
+  };
+
+  const handleStartEditStudent = (st) => {
+    setEditingStudentId(st.student_id);
+    setStIdInput(st.student_id || '');
+    setStNameInput(st.name || '');
+    setStGradeInput(st.grade || '');
+    setStParentNameInput(st.parent_name || '');
+    setStParentPhoneInput(st.parent_phone || '');
+    setShowStudentForm(true);
+    setTimeout(() => {
+      studentsScrollRef.current?.scrollTo({ y: 0, animated: true });
+    }, 100);
+  };
+
+  const handleSaveStudent = async () => {
+    if (!stIdInput.trim() || !stNameInput.trim() || !stParentPhoneInput.trim()) {
+      Alert.alert('Required', 'Biometric ID, Student Name, and Parent Mobile are required.');
+      return;
+    }
+
+    setStudentSubmitting(true);
+    try {
+      const c = instituteCode.trim().toLowerCase();
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/students`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            student_id: stIdInput.trim(),
+            name: stNameInput.trim(),
+            grade: stGradeInput.trim() || undefined,
+            parent_name: stParentNameInput.trim() || undefined,
+            parent_phone: stParentPhoneInput.trim(),
+          }),
+        },
+        10000
+      );
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to save student.');
+      }
+
+      Alert.alert(
+        editingStudentId ? 'Student Updated' : 'Student Enrolled',
+        `${stNameInput.trim()} (#${stIdInput.trim()}) saved successfully.`
+      );
+      resetStudentForm();
+      fetchInstituteStudents(c);
+    } catch (e) {
+      Alert.alert('Error', e.message || 'Failed to save student.');
+    } finally {
+      setStudentSubmitting(false);
+    }
+  };
+
+  const handleDeleteStudent = (studentId, studentName) => {
+    Alert.alert(
+      'Delete Student',
+      `Permanently delete ${studentName} (#${studentId}) and all their attendance records?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const c = instituteCode.trim().toLowerCase();
+              const res = await fetchWithTimeout(
+                `${SERVER_URL}/api/institutes/${c}/students/${encodeURIComponent(studentId)}`,
+                { method: 'DELETE' },
+                8000
+              );
+              if (!res.ok) throw new Error('Failed to delete student.');
+              fetchInstituteStudents(c);
+            } catch (e) {
+              Alert.alert('Error', e.message || 'Failed to delete student.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleOpenStudentGrowth = async (st) => {
+    setCumModalStudent(st);
+    setCumModalData(null);
+    setCumModalVisible(true);
+    setCumModalLoading(true);
+    try {
+      const c = instituteCode.trim().toLowerCase();
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/students/${encodeURIComponent(st.student_id)}/tests`,
+        {},
+        8000
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setCumModalData(data);
+      }
+    } catch (e) {
+      console.log('Error fetching student cumulative growth:', e);
+    } finally {
+      setCumModalLoading(false);
+    }
+  };
+
+  const handleSaveTeacher = async () => {
+    if (!teacherNameInput.trim() || !teacherPhoneInput.trim()) {
+      Alert.alert('Required', 'Teacher Full Name and Mobile Number are required.');
+      return;
+    }
+
+    setTeacherSubmitting(true);
+    try {
+      const c = instituteCode.trim().toLowerCase();
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/teachers`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: teacherNameInput.trim(),
+            phone: teacherPhoneInput.trim(),
+            subject: teacherSubjectInput.trim() || undefined,
+          }),
+        },
+        10000
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to add faculty member.');
+      }
+      Alert.alert('Faculty Added', `${teacherNameInput.trim()} can now log in to the Teacher Portal.`);
+      setTeacherNameInput('');
+      setTeacherPhoneInput('');
+      setTeacherSubjectInput('');
+      fetchTeachersList(c);
+    } catch (e) {
+      Alert.alert('Error', e.message || 'Failed to add faculty member.');
+    } finally {
+      setTeacherSubmitting(false);
+    }
+  };
+
+  const handleDeleteTeacher = (teacher) => {
+    Alert.alert(
+      'Remove Faculty Member',
+      `Remove ${teacher.name} (${teacher.phone}) from faculty list?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const c = instituteCode.trim().toLowerCase();
+              const res = await fetchWithTimeout(
+                `${SERVER_URL}/api/institutes/${c}/teachers/${teacher.id}`,
+                { method: 'DELETE' },
+                8000
+              );
+              if (!res.ok) throw new Error('Failed to remove faculty member.');
+              fetchTeachersList(c);
+            } catch (e) {
+              Alert.alert('Error', e.message || 'Failed to remove faculty member.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleEarlyOutSubmit = async () => {
     if (!earlyOutStudentId) {
       Alert.alert('Required', 'Please select a student.');
@@ -1204,7 +1649,7 @@ export default function App() {
             category: annCategory,
             description: annDesc.trim(),
             effective_date: annDate.trim() || undefined,
-            batch_grade: 'All',
+            batch_grade: annBatchGrade.trim() || 'All',
             created_by: teacherData?.name || 'Faculty',
           }),
         },
@@ -1220,6 +1665,7 @@ export default function App() {
       setAnnTitle('');
       setAnnDesc('');
       setAnnDate('');
+      setAnnBatchGrade('All');
       fetchAnnouncements(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to post announcement.');
@@ -1265,7 +1711,7 @@ export default function App() {
             time_slot: ttTimeSlot.trim(),
             teacher: ttTeacher.trim() || (teacherData?.name || undefined),
             room: ttRoom.trim() || undefined,
-            grade: 'All',
+            grade: ttBatchGrade.trim() || 'All',
           }),
         },
         10000
@@ -1276,6 +1722,7 @@ export default function App() {
       setTtSubject('');
       setTtTimeSlot('');
       setTtRoom('');
+      setTtBatchGrade('All');
       fetchTimetable(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to add timetable slot.');
@@ -1319,7 +1766,8 @@ export default function App() {
             name: newTestName.trim(),
             subject: newTestSubject.trim(),
             max_marks: parseInt(newTestMaxMarks, 10) || 100,
-            grade: 'All',
+            test_date: newTestDate.trim() || undefined,
+            grade: newTestGrade.trim() || 'All',
           }),
         },
         10000
@@ -1329,6 +1777,8 @@ export default function App() {
       Alert.alert('Test Created', 'New test created! You can now grade students.');
       setNewTestName('');
       setNewTestSubject('');
+      setNewTestDate('');
+      setNewTestGrade('All');
       fetchTeacherTests(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to create test.');
@@ -1337,8 +1787,96 @@ export default function App() {
     }
   };
 
+  const handleOpenEditTest = (test) => {
+    setEditingTest(test);
+    setEditTestName(test.name || '');
+    setEditTestSubject(test.subject || '');
+    setEditTestMaxMarks(String(test.max_marks || 100));
+    setEditTestDate(test.test_date || '');
+    setEditTestGrade(test.grade || 'All');
+  };
+
+  const handleUpdateTest = async () => {
+    if (!editingTest) return;
+    if (!editTestName.trim() || !editTestSubject.trim()) {
+      Alert.alert('Required', 'Please enter Test Name and Subject.');
+      return;
+    }
+    const parsedMax = parseInt(editTestMaxMarks, 10);
+    if (!parsedMax || parsedMax <= 0) {
+      Alert.alert('Invalid Marks', 'Max Marks must be a positive number.');
+      return;
+    }
+
+    setEditTestSubmitting(true);
+    try {
+      const c = instituteCode.trim().toLowerCase();
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/tests/${editingTest.id}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: editTestName.trim(),
+            subject: editTestSubject.trim(),
+            max_marks: parsedMax,
+            test_date: editTestDate.trim() || undefined,
+            grade: editTestGrade.trim() || 'All',
+          }),
+        },
+        10000
+      );
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to update test.');
+      }
+
+      Alert.alert('Test Updated', 'Test details saved successfully.');
+      setEditingTest(null);
+      fetchTeacherTests(c);
+    } catch (e) {
+      Alert.alert('Error', e.message || 'Failed to update test.');
+    } finally {
+      setEditTestSubmitting(false);
+    }
+  };
+
+  const handleDeleteTest = (test) => {
+    Alert.alert(
+      'Delete Test',
+      `Permanently delete "${test.name}" and all student scores recorded under it?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const c = instituteCode.trim().toLowerCase();
+              const res = await fetchWithTimeout(
+                `${SERVER_URL}/api/institutes/${c}/tests/${test.id}`,
+                { method: 'DELETE' },
+                8000
+              );
+              if (!res.ok) throw new Error('Failed to delete test.');
+              if (selectedTestForGrading?.id === test.id) {
+                setSelectedTestForGrading(null);
+              }
+              fetchTeacherTests(c);
+            } catch (e) {
+              Alert.alert('Error', e.message || 'Failed to delete test.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleSelectTestForGrading = async (test) => {
     setSelectedTestForGrading(test);
+    setGradeStudentSearch('');
+    setSavedTestScoresMap({});
     try {
       const c = instituteCode.trim().toLowerCase();
       const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/tests/${test.id}/scores`, {}, 8000);
@@ -1346,18 +1884,65 @@ export default function App() {
         const data = await res.json();
         const grades = {};
         const remarks = {};
+        const saved = {};
         if (Array.isArray(data.scores)) {
           data.scores.forEach((s) => {
             grades[s.student_id] = s.marks_obtained.toString();
+            saved[s.student_id] = true;
             if (s.remarks) remarks[s.student_id] = s.remarks;
           });
         }
         setTestGradesMap(grades);
         setTestRemarksMap(remarks);
+        setSavedTestScoresMap(saved);
       }
     } catch (e) {
       console.log('Error fetching test scores for grading:', e);
     }
+  };
+
+  const handleDeleteStudentScore = (student) => {
+    if (!selectedTestForGrading) return;
+    Alert.alert(
+      'Delete Student Score',
+      `Remove saved score for ${student.name} (#${student.student_id}) from "${selectedTestForGrading.name}"?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const c = instituteCode.trim().toLowerCase();
+              const res = await fetchWithTimeout(
+                `${SERVER_URL}/api/institutes/${c}/tests/${selectedTestForGrading.id}/scores/${encodeURIComponent(student.student_id)}`,
+                { method: 'DELETE' },
+                8000
+              );
+              if (!res.ok) throw new Error('Failed to delete score.');
+              setTestGradesMap((prev) => {
+                const next = { ...prev };
+                delete next[student.student_id];
+                return next;
+              });
+              setTestRemarksMap((prev) => {
+                const next = { ...prev };
+                delete next[student.student_id];
+                return next;
+              });
+              setSavedTestScoresMap((prev) => {
+                const next = { ...prev };
+                delete next[student.student_id];
+                return next;
+              });
+              fetchTeacherTests(c);
+            } catch (e) {
+              Alert.alert('Error', e.message || 'Failed to delete score.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handlePublishTestScores = async () => {
@@ -1476,8 +2061,9 @@ export default function App() {
               <Text style={styles.logTime}>{timeStr}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 {item.is_early_exit && (
-                  <View style={styles.badgeEarlyExit}>
-                    <Text style={styles.badgeTextEarlyExit}>🚨 EARLY EXIT</Text>
+                  <View style={[styles.badgeEarlyExit, { flexDirection: 'row', alignItems: 'center' }]}>
+                    <DepartureShieldIcon size={11} color="#DC2626" />
+                    <Text style={[styles.badgeTextEarlyExit, { marginLeft: 4 }]}>EARLY EXIT</Text>
                   </View>
                 )}
                 <View style={[styles.badge, isEntry ? styles.badgeEntry : styles.badgeExit]}>
@@ -1523,7 +2109,14 @@ export default function App() {
 
       {!isLoggedIn ? (
         /* ================= 1. CLEAN UNIFIED LOGIN SCREEN ================= */
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, paddingBottom: keyboardVisible ? 260 : 40 }}
+            keyboardShouldPersistTaps="handled"
+          >
           <View style={styles.loginWrapper}>
             <View style={styles.heroSection}>
               <View style={styles.logoCircle}>
@@ -1597,102 +2190,117 @@ export default function App() {
             </View>
           </View>
         </ScrollView>
+        </KeyboardAvoidingView>
       ) : (
         /* ================= 2. AUTHENTICATED PORTALS ================= */
-        <View style={styles.dashboardWrapper}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.dashboardWrapper}>
           {/* ============================================================ */}
           {/* ==================== A. PARENT PORTAL ==================== */}
           {/* ============================================================ */}
           {activeRole === 'parent' && (
             <View style={{ flex: 1 }}>
-              {/* TOP HEADER WITH LEFT SIDEBAR MENU */}
-              <View style={styles.dashboardHeader}>
-                <View style={styles.headerLeft}>
-                  {/* Left Sidebar Hamburger Button */}
-                  <TouchableOpacity
-                    style={styles.hamburgerBtn}
-                    onPress={() => setIsSidebarOpen(true)}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Open Navigation Menu"
-                  >
-                    <MenuIcon size={18} color="#FFFFFF" />
-                  </TouchableOpacity>
+              {/* UNIFIED ADAPTIVE TOP APP BAR */}
+              {parentTab === 'home' ? (
+                <>
+                  <View style={styles.dashboardHeader}>
+                    <View style={styles.headerLeft}>
+                      {/* Left Sidebar Hamburger Button */}
+                      <TouchableOpacity
+                        style={styles.hamburgerBtn}
+                        onPress={() => setIsSidebarOpen(true)}
+                        activeOpacity={0.7}
+                        accessibilityLabel="Open Navigation Menu"
+                      >
+                        <MenuIcon size={18} color="#FFFFFF" />
+                      </TouchableOpacity>
 
-                  <View style={styles.avatarCircle}>
-                    <Text style={styles.avatarInitial}>
-                      {selectedStudent?.name ? selectedStudent.name.charAt(0).toUpperCase() : 'S'}
+                      <View style={styles.avatarCircle}>
+                        <Text style={styles.avatarInitial}>
+                          {selectedStudent?.name ? selectedStudent.name.charAt(0).toUpperCase() : 'S'}
+                        </Text>
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.headerStudentName} numberOfLines={1}>
+                          {selectedStudent?.name || 'Student'}
+                        </Text>
+                        <Text style={styles.headerGradeText}>
+                          {instituteMeta?.name || instituteCode.toUpperCase()} • ID: #{selectedStudent?.student_id || ''}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <TouchableOpacity onPress={handleTestSound} style={styles.soundBtn} activeOpacity={0.75}>
+                        <ChimeIcon size={16} color="#FFFFFF" />
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn} activeOpacity={0.75}>
+                        <ExitDoorIcon size={14} color="#FFFFFF" />
+                        <Text style={styles.logoutBtnText}>Logout</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {/* Multi-student dropdown selector */}
+                  {students.length > 1 && (
+                    <View style={{ backgroundColor: '#3730A3', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 }}>
+                      <DropdownPicker
+                        label="SELECT ACTIVE STUDENT"
+                        value={selectedStudent?.student_id}
+                        options={students.map((s) => ({
+                          value: s.student_id,
+                          label: s.name,
+                          subLabel: `ID #${s.student_id} • Grade: ${s.grade || 'All'}`,
+                          icon: null,
+                        }))}
+                        onSelect={(val) => {
+                          const found = students.find((x) => x.student_id === val);
+                          if (found) {
+                            setSelectedStudent(found);
+                            loadStudentData(found.student_id, instituteCode);
+                          }
+                        }}
+                        triggerStyle={{ backgroundColor: 'rgba(255,255,255,0.15)', borderColor: 'rgba(255,255,255,0.3)' }}
+                      />
+                    </View>
+                  )}
+                </>
+              ) : (
+                <View style={styles.subPageNavBar}>
+                  <View style={styles.subPageNavSideLeft}>
+                    <TouchableOpacity
+                      style={styles.subPageBackPill}
+                      onPress={() => setParentTab('home')}
+                      activeOpacity={0.75}
+                      accessibilityLabel="Back to Home"
+                    >
+                      <ChevronBackIcon size={16} color="#4338CA" />
+                      <Text style={styles.subPageBackText}>Back</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.subPageTitleBox}>
+                    <Text style={styles.subPageNavTitle} numberOfLines={1}>
+                      {parentTab === 'attendance' && 'Attendance Logs'}
+                      {parentTab === 'announcements' && 'Notices & Holidays'}
+                      {parentTab === 'timetable' && 'Class Routine'}
+                      {parentTab === 'tests' && 'Tests & Cumulative'}
                     </Text>
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.headerStudentName} numberOfLines={1}>
-                      {selectedStudent?.name || 'Student'}
-                    </Text>
-                    <Text style={styles.headerGradeText}>
-                      {instituteMeta?.name || instituteCode.toUpperCase()} • ID: #{selectedStudent?.student_id || ''}
-                    </Text>
+
+                  <View style={styles.subPageNavSideRight}>
+                    <TouchableOpacity
+                      style={styles.subPageMenuPill}
+                      onPress={() => setIsSidebarOpen(true)}
+                      activeOpacity={0.75}
+                      accessibilityLabel="Open Navigation Menu"
+                    >
+                      <MenuIcon size={18} color="#4338CA" />
+                    </TouchableOpacity>
                   </View>
-                </View>
-
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <TouchableOpacity onPress={handleTestSound} style={styles.soundBtn} activeOpacity={0.75}>
-                    <ChimeIcon size={16} color="#FFFFFF" />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn} activeOpacity={0.75}>
-                    <ExitDoorIcon size={14} color="#FFFFFF" />
-                    <Text style={styles.logoutBtnText}>Logout</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Multi-student dropdown selector */}
-              {students.length > 1 && (
-                <View style={{ backgroundColor: '#3730A3', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 }}>
-                  <DropdownPicker
-                    label="SELECT ACTIVE STUDENT"
-                    value={selectedStudent?.student_id}
-                    options={students.map((s) => ({
-                      value: s.student_id,
-                      label: s.name,
-                      subLabel: `ID #${s.student_id} • Grade: ${s.grade || 'All'}`,
-                      icon: '🎓',
-                    }))}
-                    onSelect={(val) => {
-                      const found = students.find((x) => x.student_id === val);
-                      if (found) {
-                        setSelectedStudent(found);
-                        loadStudentData(found.student_id, instituteCode);
-                      }
-                    }}
-                    triggerStyle={{ backgroundColor: 'rgba(255,255,255,0.15)', borderColor: 'rgba(255,255,255,0.3)' }}
-                  />
-                </View>
-              )}
-
-              {/* FEATURE SCREEN SUB-HEADER (When inside a specific feature view) */}
-              {parentTab !== 'home' && (
-                <View style={styles.featureTopNav}>
-                  <TouchableOpacity
-                    style={styles.backBtn}
-                    onPress={() => setParentTab('home')}
-                    activeOpacity={0.75}
-                  >
-                    <BackArrowIcon size={16} color="#4338CA" />
-                    <Text style={styles.backBtnText}>Dashboard</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.featureTopNavTitle}>
-                    {parentTab === 'attendance' && 'Attendance Logs'}
-                    {parentTab === 'announcements' && 'Notices & Holidays'}
-                    {parentTab === 'timetable' && 'Class Timetable'}
-                    {parentTab === 'tests' && 'Tests & Cumulative'}
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.navMenuBtnSmall}
-                    onPress={() => setIsSidebarOpen(true)}
-                    activeOpacity={0.75}
-                    accessibilityLabel="Open Navigation Menu"
-                  >
-                    <MenuIcon size={16} color="#4338CA" />
-                  </TouchableOpacity>
                 </View>
               )}
 
@@ -1755,7 +2363,7 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#EEF2FF' }]}>
-                        <Text style={styles.tileEmoji}>📅</Text>
+                        <AttendancePunchesIcon size={26} color="#4F46E5" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgeGreen}>LIVE SYNC</Text>
@@ -1772,7 +2380,7 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#FEF3C7' }]}>
-                        <Text style={styles.tileEmoji}>📢</Text>
+                        <MegaphoneNoticeIcon size={26} color="#D97706" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgeAmber}>{announcements.length} Active</Text>
@@ -1789,7 +2397,7 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#E0F2FE' }]}>
-                        <Text style={styles.tileEmoji}>🗓️</Text>
+                        <ScheduleCalendarIcon size={26} color="#0284C7" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgeBlue}>Mon – Sun</Text>
@@ -1806,7 +2414,7 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#DCFCE7' }]}>
-                        <Text style={styles.tileEmoji}>📈</Text>
+                        <AnalyticsTrendIcon size={26} color="#059669" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgeEmerald}>
@@ -1846,7 +2454,7 @@ export default function App() {
                     keyExtractor={(item) => item.id.toString()}
                     renderItem={renderAttendanceItem}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
-                    contentContainerStyle={styles.listContent}
+                    contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
                     ListEmptyComponent={
                       <View style={styles.emptyState}>
                         <EmptyAttendanceGraphic size={56} />
@@ -1864,10 +2472,13 @@ export default function App() {
                   data={announcements}
                   keyExtractor={(item) => item.id.toString()}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
-                  contentContainerStyle={styles.listContent}
+                  contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
                   ListHeaderComponent={
                     <View style={styles.subHeaderBox}>
-                      <Text style={styles.subHeaderTitle}>📢 Institute Notice Board</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <MegaphoneNoticeIcon size={18} color="#D97706" />
+                        <Text style={[styles.subHeaderTitle, { marginLeft: 8 }]}>Institute Notice Board</Text>
+                      </View>
                       <Text style={styles.subHeaderDesc}>Official notifications for holidays, class reschedules, and academic notices.</Text>
                     </View>
                   }
@@ -1885,12 +2496,13 @@ export default function App() {
                             isExam && styles.pillExam,
                           ]}>
                             <Text style={styles.categoryPillText}>
-                              {isHoliday ? '🎉 HOLIDAY' : isReschedule ? '⏰ CLASS RESCHEDULE' : isExam ? '📝 EXAM NOTICE' : '📢 NOTICE'}
+                              {isHoliday ? 'HOLIDAY' : isReschedule ? 'CLASS RESCHEDULE' : isExam ? 'EXAM NOTICE' : 'NOTICE'}
                             </Text>
                           </View>
                           {item.effective_date && (
-                            <View style={styles.datePill}>
-                              <Text style={styles.datePillText}>📅 {item.effective_date}</Text>
+                            <View style={[styles.datePill, { flexDirection: 'row', alignItems: 'center' }]}>
+                              <CalendarBadgeIcon size={12} color="#4338CA" />
+                              <Text style={[styles.datePillText, { marginLeft: 4 }]}>{item.effective_date}</Text>
                             </View>
                           )}
                         </View>
@@ -1902,7 +2514,9 @@ export default function App() {
                   }}
                   ListEmptyComponent={
                     <View style={styles.emptyState}>
-                      <Text style={styles.emptyIcon}>📢</Text>
+                      <View style={{ marginBottom: 12 }}>
+                        <MegaphoneNoticeIcon size={44} color="#CBD5E1" />
+                      </View>
                       <Text style={styles.emptyTitle}>No Announcements</Text>
                       <Text style={styles.emptyDesc}>No active notices or holiday announcements at this time.</Text>
                     </View>
@@ -1925,7 +2539,7 @@ export default function App() {
                           label: `${d} Schedule`,
                           subLabel: isToday ? 'Current Day (Today)' : '',
                           badge: isToday ? 'Today' : null,
-                          icon: '🗓️',
+                          icon: null,
                         };
                       })}
                       onSelect={setSelectedTimetableDay}
@@ -1936,31 +2550,56 @@ export default function App() {
                     data={timetableSlots.filter((s) => s.day.toLowerCase() === selectedTimetableDay.toLowerCase())}
                     keyExtractor={(item) => item.id.toString()}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
-                    contentContainerStyle={styles.listContent}
+                    contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
                     ListHeaderComponent={
                       <View style={styles.subHeaderBox}>
-                        <Text style={styles.subHeaderTitle}>🗓 {selectedTimetableDay} Class Schedule</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                          <ScheduleCalendarIcon size={18} color="#0284C7" />
+                          <Text style={[styles.subHeaderTitle, { marginLeft: 8 }]}>{selectedTimetableDay} Class Schedule</Text>
+                        </View>
                         <Text style={styles.subHeaderDesc}>Routine for {selectedStudent?.institute_name || 'Institute'}</Text>
                       </View>
                     }
                     renderItem={({ item }) => (
                       <View style={styles.timetableCard}>
-                        <View style={styles.timeBadge}>
-                          <Text style={styles.timeBadgeText}>{item.time_slot}</Text>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.ttSubjectText}>{item.subject}</Text>
-                          <View style={styles.ttMetaRow}>
-                            {item.teacher && <Text style={styles.ttMetaText}>👨‍🏫 {item.teacher}</Text>}
-                            {item.room && <Text style={styles.ttMetaText}>🚪 {item.room}</Text>}
-                            {item.grade && <Text style={styles.ttMetaText}>👥 {item.grade}</Text>}
+                        {/* Header Row: Time Badge & Room Pill */}
+                        <View style={styles.ttHeaderRow}>
+                          <View style={styles.timeBadge}>
+                            <ScheduleCalendarIcon size={12} color="#4338CA" />
+                            <Text style={styles.timeBadgeText}>{item.time_slot}</Text>
                           </View>
+                          {item.room ? (
+                            <View style={styles.roomBadge}>
+                              <Text style={styles.roomBadgeText}>Room {item.room}</Text>
+                            </View>
+                          ) : null}
+                        </View>
+
+                        {/* Subject Title */}
+                        <Text style={styles.ttSubjectText}>{item.subject}</Text>
+
+                        {/* Meta Tags Footer */}
+                        <View style={styles.ttMetaRow}>
+                          {item.teacher ? (
+                            <View style={styles.ttMetaItem}>
+                              <Text style={styles.ttMetaLabel}>Faculty: </Text>
+                              <Text style={styles.ttMetaVal}>{item.teacher}</Text>
+                            </View>
+                          ) : null}
+                          {item.grade ? (
+                            <View style={styles.ttMetaItem}>
+                              <Text style={styles.ttMetaLabel}>Batch: </Text>
+                              <Text style={styles.ttMetaVal}>{item.grade}</Text>
+                            </View>
+                          ) : null}
                         </View>
                       </View>
                     )}
                     ListEmptyComponent={
                       <View style={styles.emptyState}>
-                        <Text style={styles.emptyIcon}>🏖</Text>
+                        <View style={{ marginBottom: 12 }}>
+                          <ScheduleCalendarIcon size={44} color="#CBD5E1" />
+                        </View>
                         <Text style={styles.emptyTitle}>No Classes on {selectedTimetableDay}</Text>
                         <Text style={styles.emptyDesc}>Enjoy your study break or revision time.</Text>
                       </View>
@@ -1972,14 +2611,19 @@ export default function App() {
               {/* ================= PARENT TAB: TESTS & CUMULATIVE TRACKING ================= */}
               {parentTab === 'tests' && (
                 <ScrollView
-                  contentContainerStyle={styles.listContent}
+                  contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                 >
                   {cumulativeTests ? (
                     <View>
                       {/* CUMULATIVE SUMMARY CARD */}
                       <View style={styles.cumulativeHeaderCard}>
-                        <Text style={styles.cumulativeCardTitle}>📈 Cumulative Performance Tracking</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                          <AnalyticsTrendIcon size={20} color="#4F46E5" />
+                          <Text style={[styles.cumulativeCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                            Cumulative Performance Tracking
+                          </Text>
+                        </View>
                         <Text style={styles.cumulativeCardSub}>
                           Tracking test-by-test academic progression for {cumulativeTests.student_name}
                         </Text>
@@ -1990,7 +2634,7 @@ export default function App() {
                             <Text style={styles.statValue}>
                               {cumulativeTests.overall_improvement > 0 ? `+${cumulativeTests.overall_improvement}%` : `${cumulativeTests.overall_improvement}%`}
                             </Text>
-                            <Text style={styles.statLabel}>Growth (T1 ➔ Latest)</Text>
+                            <Text style={styles.statLabel}>Growth (T1 to Latest)</Text>
                           </View>
                           <View style={styles.statBox}>
                             <Text style={styles.statValue}>{cumulativeTests.average_percentage}%</Text>
@@ -2068,7 +2712,9 @@ export default function App() {
                     </View>
                   ) : (
                     <View style={styles.emptyState}>
-                      <Text style={styles.emptyIcon}>📝</Text>
+                      <View style={{ marginBottom: 12 }}>
+                        <GradeClipboardIcon size={44} color="#CBD5E1" />
+                      </View>
                       <Text style={styles.emptyTitle}>No Test Records</Text>
                       <Text style={styles.emptyDesc}>Published test results and cumulative growth tracking will appear here.</Text>
                     </View>
@@ -2076,53 +2722,69 @@ export default function App() {
                 </ScrollView>
               )}
 
+              {/* PARENT FLOATING KEYBOARD DISMISS TOOLBAR */}
+              {keyboardVisible && (
+                <View style={styles.keyboardToolbar}>
+                  <TouchableOpacity
+                    style={[styles.keyboardToolbarDismissBtn, { flexDirection: 'row', alignItems: 'center' }]}
+                    onPress={() => Keyboard.dismiss()}
+                    activeOpacity={0.75}
+                  >
+                    <CloseIcon size={12} color="#E0E7FF" />
+                    <Text style={[styles.keyboardToolbarDismissText, { marginLeft: 6 }]}>Hide Keyboard</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
               {/* PARENT BOTTOM NAVIGATION BAR */}
-              <View style={styles.bottomNav}>
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setParentTab('home')}
-                  activeOpacity={0.7}
-                >
-                  <HomeTabIcon size={20} color={parentTab === 'home' ? '#4F46E5' : '#94A3B8'} />
-                  <Text style={[styles.navText, parentTab === 'home' && styles.navTextActive]}>Home</Text>
-                </TouchableOpacity>
+              {!keyboardVisible && (
+                <View style={styles.bottomNav}>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setParentTab('home')}
+                    activeOpacity={0.7}
+                  >
+                    <HomeTabIcon size={20} color={parentTab === 'home' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, parentTab === 'home' && styles.navTextActive]}>Home</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setParentTab('attendance')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, parentTab === 'attendance' && styles.navEmojiActive]}>📅</Text>
-                  <Text style={[styles.navText, parentTab === 'attendance' && styles.navTextActive]}>Punches</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setParentTab('attendance')}
+                    activeOpacity={0.7}
+                  >
+                    <AttendancePunchesIcon size={20} color={parentTab === 'attendance' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, parentTab === 'attendance' && styles.navTextActive]}>Punches</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setParentTab('announcements')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, parentTab === 'announcements' && styles.navEmojiActive]}>📢</Text>
-                  <Text style={[styles.navText, parentTab === 'announcements' && styles.navTextActive]}>Notices</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setParentTab('announcements')}
+                    activeOpacity={0.7}
+                  >
+                    <MegaphoneNoticeIcon size={20} color={parentTab === 'announcements' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, parentTab === 'announcements' && styles.navTextActive]}>Notices</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setParentTab('timetable')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, parentTab === 'timetable' && styles.navEmojiActive]}>🗓️</Text>
-                  <Text style={[styles.navText, parentTab === 'timetable' && styles.navTextActive]}>Routine</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setParentTab('timetable')}
+                    activeOpacity={0.7}
+                  >
+                    <ScheduleCalendarIcon size={20} color={parentTab === 'timetable' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, parentTab === 'timetable' && styles.navTextActive]}>Routine</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setParentTab('tests')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, parentTab === 'tests' && styles.navEmojiActive]}>📈</Text>
-                  <Text style={[styles.navText, parentTab === 'tests' && styles.navTextActive]}>Tests</Text>
-                </TouchableOpacity>
-              </View>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setParentTab('tests')}
+                    activeOpacity={0.7}
+                  >
+                    <AnalyticsTrendIcon size={20} color={parentTab === 'tests' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, parentTab === 'tests' && styles.navTextActive]}>Tests</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
               {/* Left Sidebar Drawer for Parent */}
               <SidebarDrawer
@@ -2160,153 +2822,200 @@ export default function App() {
           {/* ============================================================ */}
           {activeRole === 'teacher' && (
             <View style={{ flex: 1 }}>
-              {/* TOP HEADER WITH LEFT SIDEBAR MENU (NO PARENT VIEW SWITCHER) */}
-              <View style={styles.dashboardHeader}>
-                <View style={styles.headerLeft}>
-                  {/* Left Sidebar Hamburger Button */}
-                  <TouchableOpacity
-                    style={styles.hamburgerBtn}
-                    onPress={() => setIsSidebarOpen(true)}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Open Navigation Menu"
-                  >
-                    <MenuIcon size={18} color="#FFFFFF" />
-                  </TouchableOpacity>
+              {/* UNIFIED ADAPTIVE TOP APP BAR */}
+              {teacherTab === 'home' ? (
+                /* --- A. HOME TOP APP BAR --- */
+                <View style={styles.dashboardHeader}>
+                  <View style={styles.headerLeft}>
+                    {/* Left Sidebar Hamburger Button */}
+                    <TouchableOpacity
+                      style={styles.hamburgerBtn}
+                      onPress={() => setIsSidebarOpen(true)}
+                      activeOpacity={0.7}
+                      accessibilityLabel="Open Navigation Menu"
+                    >
+                      <MenuIcon size={18} color="#FFFFFF" />
+                    </TouchableOpacity>
 
-                  <View style={[styles.avatarCircle, { backgroundColor: '#EDE9FE' }]}>
-                    <Text style={[styles.avatarInitial, { color: '#6D28D9' }]}>
-                      {teacherData?.name ? teacherData.name.charAt(0).toUpperCase() : 'T'}
-                    </Text>
+                    <View style={[styles.avatarCircle, { backgroundColor: '#EDE9FE' }]}>
+                      <Text style={[styles.avatarInitial, { color: '#6D28D9' }]}>
+                        {teacherData?.name ? teacherData.name.charAt(0).toUpperCase() : 'T'}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.headerStudentName} numberOfLines={1}>
+                        {teacherData?.name || 'Faculty Member'}
+                      </Text>
+                      <Text style={styles.headerGradeText}>
+                        {instituteMeta?.name || instituteCode.toUpperCase()} • {teacherData?.subject || 'Teacher'}
+                      </Text>
+                    </View>
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.headerStudentName} numberOfLines={1}>
-                      {teacherData?.name || 'Faculty Member'}
-                    </Text>
-                    <Text style={styles.headerGradeText}>
-                      {instituteMeta?.name || instituteCode.toUpperCase()} • {teacherData?.subject || 'Teacher'}
-                    </Text>
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <TouchableOpacity onPress={handleTestSound} style={styles.soundBtn} activeOpacity={0.75}>
+                      <ChimeIcon size={16} color="#FFFFFF" />
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn} activeOpacity={0.75}>
+                      <ExitDoorIcon size={14} color="#FFFFFF" />
+                      <Text style={styles.logoutBtnText}>Logout</Text>
+                    </TouchableOpacity>
                   </View>
                 </View>
+              ) : (
+                /* --- B. DEDICATED SUB-PAGE APP BAR (Sleek, Clean, No Double Header) --- */
+                <View style={styles.subPageNavBar}>
+                  <View style={styles.subPageNavSideLeft}>
+                    <TouchableOpacity
+                      style={styles.subPageBackPill}
+                      onPress={() => setTeacherTab('home')}
+                      activeOpacity={0.75}
+                      accessibilityLabel="Back to Dashboard"
+                    >
+                      <ChevronBackIcon size={16} color="#4338CA" />
+                      <Text style={styles.subPageBackText}>Back</Text>
+                    </TouchableOpacity>
+                  </View>
 
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <TouchableOpacity onPress={handleTestSound} style={styles.soundBtn} activeOpacity={0.75}>
-                    <ChimeIcon size={16} color="#FFFFFF" />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn} activeOpacity={0.75}>
-                    <ExitDoorIcon size={14} color="#FFFFFF" />
-                    <Text style={styles.logoutBtnText}>Logout</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
+                  <View style={styles.subPageTitleBox}>
+                    <Text style={styles.subPageNavTitle} numberOfLines={1}>
+                      {teacherTab === 'live_feed' && 'Live Biometric Feed'}
+                      {teacherTab === 'students_mgmt' && 'Students Directory'}
+                      {teacherTab === 'teachers_mgmt' && 'Faculty Members'}
+                      {teacherTab === 'early_out' && 'Early Departure'}
+                      {teacherTab === 'notices' && 'Broadcast Notice'}
+                      {teacherTab === 'timetable_mgmt' && 'Routine Manager'}
+                      {teacherTab === 'tests_mgmt' && 'Grade Tests'}
+                    </Text>
+                  </View>
 
-              {/* TEACHER SUB-HEADER (When inside a specific tool) */}
-              {teacherTab !== 'home' && (
-                <View style={styles.featureTopNav}>
-                  <TouchableOpacity
-                    style={styles.backBtn}
-                    onPress={() => setTeacherTab('home')}
-                    activeOpacity={0.75}
-                  >
-                    <BackArrowIcon size={16} color="#4338CA" />
-                    <Text style={styles.backBtnText}>Dashboard</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.featureTopNavTitle}>
-                    {teacherTab === 'early_out' && 'Early Departure'}
-                    {teacherTab === 'notices' && 'Broadcast Notice'}
-                    {teacherTab === 'timetable_mgmt' && 'Timetable Manager'}
-                    {teacherTab === 'tests_mgmt' && 'Grade Tests'}
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.navMenuBtnSmall}
-                    onPress={() => setIsSidebarOpen(true)}
-                    activeOpacity={0.75}
-                    accessibilityLabel="Open Navigation Menu"
-                  >
-                    <MenuIcon size={16} color="#4338CA" />
-                  </TouchableOpacity>
+                  <View style={styles.subPageNavSideRight}>
+                    <TouchableOpacity
+                      style={styles.subPageMenuPill}
+                      onPress={() => setIsSidebarOpen(true)}
+                      activeOpacity={0.75}
+                      accessibilityLabel="Open Navigation Menu"
+                    >
+                      <MenuIcon size={18} color="#4338CA" />
+                    </TouchableOpacity>
+                  </View>
                 </View>
               )}
 
               {/* ================= TEACHER TAB: HOME (ICON-BASED DASHBOARD) ================= */}
-              {teacherTab === 'home' && (
+              {teacherTab === 'home' && (() => {
+                const uniqueParentsCount = new Set(allStudents.map((s) => s.parent_phone).filter(Boolean)).size;
+                const appConnectedCount = allStudents.filter((s) => !!s.parent_fcm_token).length;
+                const todayStr = new Date().toDateString();
+                const todayPunchesCount = livePunches.filter(
+                  (p) => p.punch_time && new Date(p.punch_time).toDateString() === todayStr
+                ).length;
+                const webhookUrl = `${SERVER_URL}/api/institutes/${(instituteCode || '').trim().toLowerCase()}/events`;
+
+                return (
                 <ScrollView
                   contentContainerStyle={styles.homeScrollContent}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                 >
-                  {/* Faculty Overview Card */}
+                  {/* Faculty Overview Card with All 6 Webpage Stats */}
                   <View style={styles.teacherOverviewCard}>
-                    <Text style={styles.teacherOverviewTitle}>👨‍🏫 Faculty Control Center</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                      <AcademyEmblem size={22} color="#4F46E5" />
+                      <Text style={[styles.teacherOverviewTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                        Faculty Control Center
+                      </Text>
+                    </View>
                     <Text style={styles.teacherOverviewSub}>
-                      Manage student attendance, broadcast notices, configure routine, and grade tests.
+                      Manage students, faculty, live biometric feeds, notices, routine, and test grades.
                     </Text>
 
-                    {/* Quick Stats Grid with Direct Navigation */}
-                    <View style={styles.teacherStatsGrid}>
+                    {/* 6-Stat Grid (3x2) matching Institute Web Portal */}
+                    <View style={styles.teacherStatsGridWrap}>
                       <TouchableOpacity
-                        style={styles.teacherStatItem}
-                        onPress={() => setTeacherTab('early_out')}
+                        style={styles.teacherStatBox3Col}
+                        onPress={() => setTeacherTab('students_mgmt')}
                         activeOpacity={0.7}
-                        accessibilityLabel="Go to Early Exit and Students"
                       >
-                        <View style={styles.statCountHeader}>
-                          <Text style={styles.teacherStatVal}>{allStudents.length}</Text>
-                          <Text style={styles.statLinkArrow}>›</Text>
-                        </View>
+                        <Text style={styles.teacherStatVal}>{allStudents.length}</Text>
                         <Text style={styles.teacherStatLbl}>Students</Text>
-                        <Text style={styles.statHintText}>Log Exit</Text>
+                        <Text style={styles.statHintText}>Directory ›</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        style={styles.teacherStatItem}
+                        style={styles.teacherStatBox3Col}
+                        onPress={() => setTeacherTab('teachers_mgmt')}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.teacherStatVal, { color: '#7C3AED' }]}>{teachersList.length}</Text>
+                        <Text style={styles.teacherStatLbl}>Faculty</Text>
+                        <Text style={[styles.statHintText, { color: '#7C3AED' }]}>Manage ›</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.teacherStatBox3Col}
+                        onPress={() => setTeacherTab('students_mgmt')}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.teacherStatVal, { color: '#4338CA' }]}>{uniqueParentsCount}</Text>
+                        <Text style={styles.teacherStatLbl}>Parents</Text>
+                        <Text style={styles.statHintText}>Contacts ›</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.teacherStatBox3Col}
+                        onPress={() => setTeacherTab('students_mgmt')}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.teacherStatVal, { color: '#059669' }]}>{appConnectedCount}</Text>
+                        <Text style={styles.teacherStatLbl}>Connected</Text>
+                        <Text style={[styles.statHintText, { color: '#059669' }]}>App Sync ›</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.teacherStatBox3Col}
+                        onPress={() => setTeacherTab('live_feed')}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.teacherStatVal, { color: '#D97706' }]}>{todayPunchesCount}</Text>
+                        <Text style={styles.teacherStatLbl}>Today Punches</Text>
+                        <Text style={[styles.statHintText, { color: '#D97706' }]}>Live Feed ›</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.teacherStatBox3Col}
                         onPress={() => setTeacherTab('notices')}
                         activeOpacity={0.7}
-                        accessibilityLabel="Go to Broadcast Notices"
                       >
-                        <View style={styles.statCountHeader}>
-                          <Text style={styles.teacherStatVal}>{announcements.length}</Text>
-                          <Text style={styles.statLinkArrow}>›</Text>
-                        </View>
+                        <Text style={[styles.teacherStatVal, { color: '#0284C7' }]}>{announcements.length}</Text>
                         <Text style={styles.teacherStatLbl}>Notices</Text>
-                        <Text style={styles.statHintText}>Broadcast</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.teacherStatItem}
-                        onPress={() => setTeacherTab('timetable_mgmt')}
-                        activeOpacity={0.7}
-                        accessibilityLabel="Go to Timetable Routine"
-                      >
-                        <View style={styles.statCountHeader}>
-                          <Text style={styles.teacherStatVal}>{timetableSlots.length}</Text>
-                          <Text style={styles.statLinkArrow}>›</Text>
-                        </View>
-                        <Text style={styles.teacherStatLbl}>Classes</Text>
-                        <Text style={styles.statHintText}>Schedule</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.teacherStatItem}
-                        onPress={() => setTeacherTab('tests_mgmt')}
-                        activeOpacity={0.7}
-                        accessibilityLabel="Go to Tests and Grading"
-                      >
-                        <View style={styles.statCountHeader}>
-                          <Text style={styles.teacherStatVal}>{teacherTests.length}</Text>
-                          <Text style={styles.statLinkArrow}>›</Text>
-                        </View>
-                        <Text style={styles.teacherStatLbl}>Tests</Text>
-                        <Text style={styles.statHintText}>Grade Now</Text>
+                        <Text style={[styles.statHintText, { color: '#0284C7' }]}>Broadcast ›</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
 
-                  {/* Section Title */}
-                  <View style={styles.sectionHeaderRow}>
-                    <Text style={styles.homeSectionTitle}>Teacher Services</Text>
-                    <Text style={styles.homeSectionSubtitle}>Select an action below</Text>
+                  {/* Biometric Webhook Endpoint Banner (matching Web Portal) */}
+                  <View style={styles.webhookBannerCard}>
+                    <View style={styles.webhookHeaderRow}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <View style={styles.webhookOnlineDot} />
+                        <Text style={styles.webhookBannerTitle}>Hikvision Biometric Webhook</Text>
+                      </View>
+                      <TouchableOpacity style={styles.webhookCopyBtn} onPress={handleShareWebhook} activeOpacity={0.75}>
+                        <Text style={styles.webhookCopyBtnText}>Share / Copy</Text>
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={styles.webhookUrlText} selectable={true} numberOfLines={2}>
+                      {webhookUrl}
+                    </Text>
                   </View>
 
-                  {/* 2x2 TEACHER ICON GRID */}
+                  {/* Section Title */}
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.homeSectionTitle}>Institute Portal Services</Text>
+                    <Text style={styles.homeSectionSubtitle}>All web portal controls in one place</Text>
+                  </View>
+
+                  {/* TEACHER SERVICES GRID */}
                   <View style={styles.iconGridContainer}>
                     {/* Tile 1: Early Exit */}
                     <TouchableOpacity
@@ -2315,7 +3024,7 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#FEE2E2' }]}>
-                        <Text style={styles.tileEmoji}>🚨</Text>
+                        <DepartureShieldIcon size={26} color="#DC2626" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgeRed}>Instant Alert</Text>
@@ -2332,7 +3041,7 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#FEF3C7' }]}>
-                        <Text style={styles.tileEmoji}>📢</Text>
+                        <MegaphoneNoticeIcon size={26} color="#D97706" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgeAmber}>Broadcast</Text>
@@ -2349,7 +3058,7 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#E0F2FE' }]}>
-                        <Text style={styles.tileEmoji}>🗓️</Text>
+                        <ScheduleCalendarIcon size={26} color="#0284C7" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgeBlue}>Schedule</Text>
@@ -2366,24 +3075,557 @@ export default function App() {
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#EDE9FE' }]}>
-                        <Text style={styles.tileEmoji}>📝</Text>
+                        <GradeClipboardIcon size={26} color="#7C3AED" />
                       </View>
                       <View style={styles.tilePillRow}>
                         <Text style={styles.tileBadgePurple}>Marks Entry</Text>
                       </View>
                       <Text style={styles.tileTitle}>Grade Tests</Text>
-                      <Text style={styles.tileSubtitle}>Input marks & notify parents</Text>
+                      <Text style={styles.tileSubtitle}>Create, edit, delete & grade tests</Text>
                       <Text style={[styles.tileActionLink, { color: '#7C3AED' }]}>Grade Now ›</Text>
                     </TouchableOpacity>
+
+                    {/* Tile 5: Students Directory */}
+                    <TouchableOpacity
+                      style={styles.gridTile}
+                      onPress={() => setTeacherTab('students_mgmt')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#EEF2FF' }]}>
+                        <UsersDirectoryIcon size={26} color="#4F46E5" />
+                      </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={styles.tileBadgeBlue}>{allStudents.length} Enrolled</Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Students</Text>
+                      <Text style={styles.tileSubtitle}>Enroll, edit & view test growth</Text>
+                      <Text style={[styles.tileActionLink, { color: '#4F46E5' }]}>Open Directory ›</Text>
+                    </TouchableOpacity>
+
+                    {/* Tile 6: Faculty Members */}
+                    <TouchableOpacity
+                      style={styles.gridTile}
+                      onPress={() => setTeacherTab('teachers_mgmt')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#F3E8FF' }]}>
+                        <FacultyTieIcon size={26} color="#7C3AED" />
+                      </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={styles.tileBadgePurple}>{teachersList.length} Active</Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Faculty</Text>
+                      <Text style={styles.tileSubtitle}>Add & view authorized teachers</Text>
+                      <Text style={[styles.tileActionLink, { color: '#7C3AED' }]}>Manage Faculty ›</Text>
+                    </TouchableOpacity>
+
+                    {/* Tile 7: Live Biometric Feed */}
+                    <TouchableOpacity
+                      style={[styles.gridTile, { width: '100%' }]}
+                      onPress={() => setTeacherTab('live_feed')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                          <View style={[styles.tileIconContainer, { backgroundColor: '#DCFCE7', marginBottom: 0, marginRight: 12 }]}>
+                            <LivePulseIcon size={24} color="#059669" />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                              <Text style={styles.tileTitle}>Live Biometric Feed</Text>
+                              <Text style={styles.tileBadgeGreen}>LIVE 5s</Text>
+                            </View>
+                            <Text style={[styles.tileSubtitle, { minHeight: 0 }]}>
+                              Real-time gate punch logs & scanner webhook
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={[styles.tileActionLink, { color: '#059669', marginTop: 0 }]}>View ›</Text>
+                      </View>
+                    </TouchableOpacity>
                   </View>
+
+                  {/* Recent Punches Preview */}
+                  {livePunches.length > 0 && (
+                    <View style={{ marginTop: 18 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                        <Text style={styles.sectionHeading}>Recent Biometric Scans</Text>
+                        <TouchableOpacity onPress={() => setTeacherTab('live_feed')}>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#4F46E5' }}>See All ({livePunches.length}) ›</Text>
+                        </TouchableOpacity>
+                      </View>
+                      {livePunches.slice(0, 3).map((p) => {
+                        const isEntry = p.punch_type === 'ENTRY';
+                        const timeText = p.punch_time
+                          ? new Date(p.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          : '--:--';
+                        return (
+                          <View key={p.id} style={[styles.logCard, p.is_early_exit && styles.earlyExitCard]}>
+                            <PunchDirectionIcon isEntry={isEntry} size={20} />
+                            <View style={styles.logInfo}>
+                              <View style={styles.logRow}>
+                                <Text style={[styles.logTime, { fontSize: 14 }]} numberOfLines={1}>
+                                  {p.student_name || `Student #${p.student_id}`}
+                                </Text>
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B' }}>{timeText}</Text>
+                              </View>
+                              <Text style={styles.deviceLabel}>
+                                ID #{p.student_id} • {p.device_name || 'Biometric Gate'}
+                                {p.is_early_exit && p.reason ? ` • Early Exit: ${p.reason}` : ''}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
+                </ScrollView>
+                );
+              })()}
+
+              {/* ================= TEACHER TAB: LIVE BIOMETRIC FEED & WEBHOOK ================= */}
+              {teacherTab === 'live_feed' && (() => {
+                const webhookUrl = `${SERVER_URL}/api/institutes/${(instituteCode || '').trim().toLowerCase()}/events`;
+                return (
+                <ScrollView
+                  contentContainerStyle={[styles.listContent, { paddingBottom: 120 }]}
+                  refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
+                >
+                  {/* Webhook Endpoint Card */}
+                  <View style={styles.webhookBannerCard}>
+                    <View style={styles.webhookHeaderRow}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <View style={styles.webhookOnlineDot} />
+                        <Text style={styles.webhookBannerTitle}>Hikvision Biometric Webhook Endpoint</Text>
+                      </View>
+                      <TouchableOpacity style={styles.webhookCopyBtn} onPress={handleShareWebhook} activeOpacity={0.75}>
+                        <Text style={styles.webhookCopyBtnText}>Share / Copy</Text>
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={styles.webhookSubText}>
+                      Configure terminal under Network → Advanced → Alarm Server:
+                    </Text>
+                    <Text style={styles.webhookUrlText} selectable={true}>
+                      {webhookUrl}
+                    </Text>
+                  </View>
+
+                  <View style={[styles.liveStatusBar, { paddingHorizontal: 0, marginTop: 10, marginBottom: 10 }]}>
+                    <View style={styles.liveIndicatorRow}>
+                      <View style={styles.livePulseDot} />
+                      <Text style={styles.liveIndicatorText}>LIVE BIOMETRIC STREAM (5s SYNC)</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.refreshBtn}
+                      onPress={() => fetchLivePunches(instituteCode)}
+                    >
+                      <SyncCycleIcon size={12} color="#4F46E5" />
+                      <Text style={styles.refreshBtnText}>Refresh</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {livePunches.length === 0 ? (
+                    <View style={styles.emptyState}>
+                      <EmptyAttendanceGraphic size={56} />
+                      <Text style={styles.emptyTitle}>No Biometric Punches Yet</Text>
+                      <Text style={styles.emptyDesc}>Waiting for student scans from your institute terminal.</Text>
+                    </View>
+                  ) : (
+                    livePunches.map((l) => {
+                      const isEntry = l.punch_type === 'ENTRY';
+                      const isEarly = !!l.is_early_exit;
+                      let timeStr = '--:--';
+                      try {
+                        if (l.punch_time) {
+                          const d = new Date(l.punch_time);
+                          if (!isNaN(d.getTime())) {
+                            timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                          }
+                        }
+                      } catch (e) {}
+
+                      return (
+                        <View key={l.id} style={[styles.logCard, isEarly && styles.earlyExitCard]}>
+                          <PunchDirectionIcon isEntry={isEntry} size={22} />
+                          <View style={styles.logInfo}>
+                            <View style={styles.logRow}>
+                              <Text style={[styles.logTime, { flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                                {l.student_name || `Student #${l.student_id}`}
+                              </Text>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                                {isEarly && (
+                                  <View style={styles.badgeEarlyExit}>
+                                    <Text style={styles.badgeTextEarlyExit}>EARLY EXIT</Text>
+                                  </View>
+                                )}
+                                <View style={[styles.badge, isEntry ? styles.badgeEntry : styles.badgeExit]}>
+                                  <Text style={[styles.badgeText, isEntry ? styles.badgeTextEntry : styles.badgeTextExit]}>
+                                    {l.punch_type}
+                                  </Text>
+                                </View>
+                              </View>
+                            </View>
+
+                            {isEarly && l.reason ? (
+                              <View style={styles.earlyReasonBox}>
+                                <Text style={styles.earlyReasonLabel}>Reason: </Text>
+                                <Text style={styles.earlyReasonText}>{l.reason}</Text>
+                              </View>
+                            ) : null}
+
+                            <View style={[styles.logSubRow, { justifyContent: 'space-between' }]}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
+                                <ScannerTargetIcon size={12} color="#64748B" />
+                                <Text style={styles.deviceLabel} numberOfLines={1}>
+                                  ID #{l.student_id} • {l.device_name || 'Biometric Gate'}
+                                </Text>
+                              </View>
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B' }}>{timeStr}</Text>
+                            </View>
+                          </View>
+                        </View>
+                      );
+                    })
+                  )}
+                </ScrollView>
+                );
+              })()}
+
+              {/* ================= TEACHER TAB: STUDENTS DIRECTORY ================= */}
+              {teacherTab === 'students_mgmt' && (() => {
+                const q = studentSearch.trim().toLowerCase();
+                const filteredStudents = q
+                  ? allStudents.filter(
+                      (s) =>
+                        (s.name || '').toLowerCase().includes(q) ||
+                        (s.student_id || '').toLowerCase().includes(q) ||
+                        (s.parent_phone || '').toLowerCase().includes(q) ||
+                        (s.grade || '').toLowerCase().includes(q)
+                    )
+                  : allStudents;
+
+                return (
+                <ScrollView
+                  ref={studentsScrollRef}
+                  contentContainerStyle={[
+                    styles.listContent,
+                    { paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 120, 420) : 140 },
+                  ]}
+                  keyboardShouldPersistTaps="handled"
+                  refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
+                >
+                  {/* Toggle / Enroll Student Card */}
+                  <View style={styles.formCard}>
+                    <TouchableOpacity
+                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+                      onPress={() => {
+                        if (showStudentForm && editingStudentId) {
+                          resetStudentForm();
+                        } else {
+                          setShowStudentForm(!showStudentForm);
+                        }
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                        <UsersDirectoryIcon size={20} color="#4F46E5" />
+                        <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                          {editingStudentId ? `Edit Student #${editingStudentId}` : 'Enroll Student & Parent'}
+                        </Text>
+                      </View>
+                      <View style={styles.toggleFormPill}>
+                        <Text style={styles.toggleFormPillText}>
+                          {showStudentForm ? 'Hide' : '+ Enroll'}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    {showStudentForm && (
+                      <View style={{ marginTop: 12 }}>
+                        <Text style={styles.formCardDesc}>
+                          Matches biometric scanner employee ID with parent mobile for app login and push alerts.
+                        </Text>
+
+                        <Text style={styles.formLabel}>BIOMETRIC SCANNER ID *</Text>
+                        <TextInput
+                          style={[styles.textInputFull, editingStudentId && { backgroundColor: '#EEF2FF', color: '#4338CA' }]}
+                          placeholder="e.g. 101 or 110"
+                          editable={!editingStudentId}
+                          value={stIdInput}
+                          onChangeText={setStIdInput}
+                        />
+
+                        <Text style={[styles.formLabel, { marginTop: 10 }]}>STUDENT FULL NAME *</Text>
+                        <TextInput
+                          style={styles.textInputFull}
+                          placeholder="e.g. Rahul Sharma"
+                          value={stNameInput}
+                          onChangeText={setStNameInput}
+                        />
+
+                        <Text style={[styles.formLabel, { marginTop: 10 }]}>BATCH / GRADE</Text>
+                        <TextInput
+                          style={styles.textInputFull}
+                          placeholder="e.g. Class 12 - Medical Batch"
+                          value={stGradeInput}
+                          onChangeText={setStGradeInput}
+                        />
+
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.formLabel}>PARENT NAME</Text>
+                            <TextInput
+                              style={styles.textInputFull}
+                              placeholder="e.g. Rajesh Sharma"
+                              value={stParentNameInput}
+                              onChangeText={setStParentNameInput}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.formLabel}>PARENT MOBILE *</Text>
+                            <TextInput
+                              style={styles.textInputFull}
+                              placeholder="9876543210"
+                              keyboardType="phone-pad"
+                              maxLength={10}
+                              value={stParentPhoneInput}
+                              onChangeText={setStParentPhoneInput}
+                            />
+                          </View>
+                        </View>
+
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+                          {editingStudentId && (
+                            <TouchableOpacity
+                              style={[styles.secondaryCancelBtn, { flex: 1 }]}
+                              onPress={resetStudentForm}
+                            >
+                              <Text style={styles.secondaryCancelBtnText}>Cancel</Text>
+                            </TouchableOpacity>
+                          )}
+                          <TouchableOpacity
+                            style={[styles.submitActionBtn, { flex: 2, marginTop: 0 }]}
+                            onPress={handleSaveStudent}
+                            disabled={studentSubmitting}
+                          >
+                            {studentSubmitting ? (
+                              <ActivityIndicator color="#FFFFFF" />
+                            ) : (
+                              <Text style={styles.submitActionBtnText}>
+                                {editingStudentId ? 'Update Student Record' : 'Save Student Record'}
+                              </Text>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* Search Box */}
+                  <View style={styles.searchBoxWrapper}>
+                    <SearchMagnifierIcon size={15} color="#64748B" />
+                    <TextInput
+                      style={styles.searchBoxInput}
+                      placeholder="Search by name, ID, grade, or phone..."
+                      placeholderTextColor="#94A3B8"
+                      value={studentSearch}
+                      onChangeText={setStudentSearch}
+                    />
+                    {studentSearch ? (
+                      <TouchableOpacity onPress={() => setStudentSearch('')}>
+                        <CloseIcon size={14} color="#94A3B8" />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+
+                  <Text style={[styles.sectionHeading, { marginBottom: 8 }]}>
+                    Enrolled Students ({filteredStudents.length})
+                  </Text>
+
+                  {filteredStudents.length === 0 ? (
+                    <View style={styles.emptyState}>
+                      <Text style={styles.emptyTitle}>No Students Found</Text>
+                      <Text style={styles.emptyDesc}>Enroll students above or adjust your search filter.</Text>
+                    </View>
+                  ) : (
+                    filteredStudents.map((s) => {
+                      const isConnected = !!s.parent_fcm_token;
+                      return (
+                        <View key={s.student_id} style={styles.directoryCard}>
+                          <View style={styles.directoryCardTop}>
+                            <View style={{ flex: 1, marginRight: 8 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <Text style={styles.directoryTitle}>{s.name}</Text>
+                                <View style={styles.idPill}>
+                                  <Text style={styles.idPillText}>#{s.student_id}</Text>
+                                </View>
+                              </View>
+                              <Text style={styles.directorySub}>
+                                {s.grade || 'General'} • Parent: {s.parent_name || 'Parent'} ({s.parent_phone})
+                              </Text>
+                            </View>
+                            <View style={[styles.appStatusPill, isConnected ? styles.appStatusConnected : styles.appStatusPending]}>
+                              <Text style={[styles.appStatusText, isConnected ? styles.appStatusConnectedText : styles.appStatusPendingText]}>
+                                {isConnected ? 'Connected' : 'Pending'}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View style={styles.cardActionRow}>
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnIndigo]}
+                              onPress={() => handleOpenStudentGrowth(s)}
+                              activeOpacity={0.75}
+                            >
+                              <AnalyticsTrendIcon size={13} color="#4338CA" />
+                              <Text style={[styles.cardActionBtnText, { color: '#4338CA' }]}>Growth</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnBlue]}
+                              onPress={() => handleStartEditStudent(s)}
+                              activeOpacity={0.75}
+                            >
+                              <EditPencilIcon size={13} color="#0284C7" />
+                              <Text style={[styles.cardActionBtnText, { color: '#0284C7' }]}>Edit</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnRed]}
+                              onPress={() => handleDeleteStudent(s.student_id, s.name)}
+                              activeOpacity={0.75}
+                            >
+                              <TrashDeleteIcon size={13} color="#DC2626" />
+                              <Text style={[styles.cardActionBtnText, { color: '#DC2626' }]}>Delete</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      );
+                    })
+                  )}
+                </ScrollView>
+                );
+              })()}
+
+              {/* ================= TEACHER TAB: FACULTY MEMBERS ================= */}
+              {teacherTab === 'teachers_mgmt' && (
+                <ScrollView
+                  ref={teachersScrollRef}
+                  contentContainerStyle={[
+                    styles.listContent,
+                    { paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 120, 420) : 140 },
+                  ]}
+                  keyboardShouldPersistTaps="handled"
+                  refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
+                >
+                  <View style={styles.formCard}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                      <FacultyTieIcon size={20} color="#7C3AED" />
+                      <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                        Add Faculty Member
+                      </Text>
+                    </View>
+                    <Text style={styles.formCardDesc}>
+                      Faculty sign in to the mobile app with Institute Code + Mobile Number to access the Teacher Portal.
+                    </Text>
+
+                    <Text style={styles.formLabel}>TEACHER FULL NAME *</Text>
+                    <TextInput
+                      style={styles.textInputFull}
+                      placeholder="e.g. Dr. Verma / Kunal Sir"
+                      value={teacherNameInput}
+                      onChangeText={setTeacherNameInput}
+                    />
+
+                    <Text style={[styles.formLabel, { marginTop: 10 }]}>MOBILE NUMBER * (TEACHER LOGIN)</Text>
+                    <TextInput
+                      style={styles.textInputFull}
+                      placeholder="e.g. 9832041529"
+                      keyboardType="phone-pad"
+                      maxLength={10}
+                      value={teacherPhoneInput}
+                      onChangeText={setTeacherPhoneInput}
+                    />
+
+                    <Text style={[styles.formLabel, { marginTop: 10 }]}>SUBJECT / DEPARTMENT</Text>
+                    <TextInput
+                      style={styles.textInputFull}
+                      placeholder="e.g. Chemistry & Science"
+                      value={teacherSubjectInput}
+                      onChangeText={setTeacherSubjectInput}
+                    />
+
+                    <TouchableOpacity
+                      style={[styles.submitActionBtn, { backgroundColor: '#7C3AED' }]}
+                      onPress={handleSaveTeacher}
+                      disabled={teacherSubmitting}
+                    >
+                      {teacherSubmitting ? (
+                        <ActivityIndicator color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.submitActionBtnText}>+ Add Faculty Member</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 8 }}>
+                    <Text style={styles.sectionHeading}>Faculty Members ({teachersList.length})</Text>
+                    <TouchableOpacity onPress={() => fetchTeachersList(instituteCode)}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#7C3AED' }}>Refresh</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {teachersList.length === 0 ? (
+                    <View style={styles.emptyState}>
+                      <Text style={styles.emptyTitle}>No Faculty Registered</Text>
+                      <Text style={styles.emptyDesc}>Add teachers above so they can access the Teacher Portal.</Text>
+                    </View>
+                  ) : (
+                    teachersList.map((t) => (
+                      <View key={t.id} style={styles.directoryCard}>
+                        <View style={styles.directoryCardTop}>
+                          <View style={{ flex: 1, marginRight: 8 }}>
+                            <Text style={styles.directoryTitle}>{t.name}</Text>
+                            <Text style={styles.directorySub}>
+                              {t.phone} • {t.subject || 'All Subjects'}
+                            </Text>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <View style={[styles.appStatusPill, styles.appStatusConnected]}>
+                              <Text style={[styles.appStatusText, styles.appStatusConnectedText]}>Active</Text>
+                            </View>
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnRed, { paddingHorizontal: 8, paddingVertical: 5 }]}
+                              onPress={() => handleDeleteTeacher(t)}
+                              activeOpacity={0.75}
+                            >
+                              <TrashDeleteIcon size={13} color="#DC2626" />
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      </View>
+                    ))
+                  )}
                 </ScrollView>
               )}
 
               {/* ================= TEACHER TAB: EARLY EXIT LOGGING ================= */}
               {teacherTab === 'early_out' && (
-                <ScrollView contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
+                <ScrollView
+                  ref={earlyOutScrollRef}
+                  contentContainerStyle={[
+                    styles.listContent,
+                    { paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 120, 420) : 140 }
+                  ]}
+                  keyboardShouldPersistTaps="handled"
+                >
                   <View style={styles.formCard}>
-                    <Text style={styles.formCardTitle}>🚨 Log Student Early Departure</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                      <DepartureShieldIcon size={20} color="#DC2626" />
+                      <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                        Log Student Early Departure
+                      </Text>
+                    </View>
                     <Text style={styles.formCardDesc}>
                       Records an early exit punch in the database and immediately delivers a high-priority push notification to the parent's phone.
                     </Text>
@@ -2397,7 +3639,7 @@ export default function App() {
                         value: s.student_id,
                         label: s.name,
                         subLabel: `ID #${s.student_id} • Parent: ${s.parent_phone}`,
-                        icon: '🎓',
+                        icon: null,
                       }))}
                       onSelect={setEarlyOutStudentId}
                     />
@@ -2406,12 +3648,12 @@ export default function App() {
                       label="SELECT DEPARTURE REASON"
                       value={earlyOutReason}
                       options={[
-                        { value: 'Medical / Sick', label: '🤒 Medical / Sick', subLabel: 'High fever, unwell, medical emergency' },
-                        { value: 'Family Emergency', label: '🚨 Family Emergency', subLabel: 'Urgent family situation' },
-                        { value: 'Doctor Appointment', label: '🏥 Doctor Appointment', subLabel: 'Scheduled clinic visit' },
-                        { value: 'Special Permission', label: '📋 Special Permission', subLabel: 'Prior teacher/dean approval' },
-                        { value: 'Disciplinary / Sent Home', label: '⚠️ Disciplinary', subLabel: 'Sent home for violation' },
-                        { value: 'Other / Custom', label: '✍️ Other Reason', subLabel: 'Custom note specified below' },
+                        { value: 'Medical / Sick', label: 'Medical / Sick', subLabel: 'High fever, unwell, medical emergency' },
+                        { value: 'Family Emergency', label: 'Family Emergency', subLabel: 'Urgent family situation' },
+                        { value: 'Doctor Appointment', label: 'Doctor Appointment', subLabel: 'Scheduled clinic visit' },
+                        { value: 'Special Permission', label: 'Special Permission', subLabel: 'Prior teacher/dean approval' },
+                        { value: 'Disciplinary / Sent Home', label: 'Disciplinary', subLabel: 'Sent home for violation' },
+                        { value: 'Other / Custom', label: 'Other Reason', subLabel: 'Custom note specified below' },
                       ]}
                       onSelect={setEarlyOutReason}
                     />
@@ -2422,6 +3664,11 @@ export default function App() {
                       placeholder="e.g. Unwell, Fever, Prior Permission"
                       value={earlyOutReason}
                       onChangeText={setEarlyOutReason}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          earlyOutScrollRef.current?.scrollTo({ y: 180, animated: true });
+                        }, 120);
+                      }}
                     />
 
                     <Text style={[styles.formLabel, { marginTop: 12 }]}>INTERNAL NOTES (OPTIONAL)</Text>
@@ -2431,6 +3678,11 @@ export default function App() {
                       multiline
                       value={earlyOutNotes}
                       onChangeText={setEarlyOutNotes}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          earlyOutScrollRef.current?.scrollToEnd({ animated: true });
+                        }, 120);
+                      }}
                     />
 
                     <TouchableOpacity
@@ -2450,9 +3702,21 @@ export default function App() {
 
               {/* ================= TEACHER TAB: DECLARE NOTICE OR HOLIDAY ================= */}
               {teacherTab === 'notices' && (
-                <ScrollView contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
+                <ScrollView
+                  ref={noticesScrollRef}
+                  contentContainerStyle={[
+                    styles.listContent,
+                    { paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 120, 420) : 140 }
+                  ]}
+                  keyboardShouldPersistTaps="handled"
+                >
                   <View style={styles.formCard}>
-                    <Text style={styles.formCardTitle}>📢 Broadcast Notice or Holiday</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                      <MegaphoneNoticeIcon size={20} color="#D97706" />
+                      <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                        Broadcast Notice or Holiday
+                      </Text>
+                    </View>
                     <Text style={styles.formCardDesc}>
                       Posts to the parent notice board and sends a push notification to every registered parent.
                     </Text>
@@ -2461,10 +3725,10 @@ export default function App() {
                       label="SELECT ANNOUNCEMENT CATEGORY"
                       value={annCategory}
                       options={[
-                        { value: 'HOLIDAY', label: '🎉 Holiday (Center Closed)', subLabel: 'Public holiday or break', icon: '🎉' },
-                        { value: 'CLASS_CHANGE', label: '⏰ Class Reschedule / Time Change', subLabel: 'Room or timing update', icon: '⏰' },
-                        { value: 'EXAM', label: '📝 Exam & Test Schedule', subLabel: 'Upcoming test alert', icon: '📝' },
-                        { value: 'GENERAL', label: '📢 General Circular', subLabel: 'Administrative notice', icon: '📢' },
+                        { value: 'HOLIDAY', label: 'Holiday (Center Closed)', subLabel: 'Public holiday or break', icon: null },
+                        { value: 'CLASS_CHANGE', label: 'Class Reschedule / Time Change', subLabel: 'Room or timing update', icon: null },
+                        { value: 'EXAM', label: 'Exam & Test Schedule', subLabel: 'Upcoming test alert', icon: null },
+                        { value: 'GENERAL', label: 'General Circular', subLabel: 'Administrative notice', icon: null },
                       ]}
                       onSelect={setAnnCategory}
                     />
@@ -2475,6 +3739,11 @@ export default function App() {
                       placeholder="e.g. Holiday on Guru Nanak Jayanti"
                       value={annTitle}
                       onChangeText={setAnnTitle}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          noticesScrollRef.current?.scrollTo({ y: 140, animated: true });
+                        }, 120);
+                      }}
                     />
 
                     <Text style={[styles.formLabel, { marginTop: 12 }]}>EFFECTIVE DATE / TIME</Text>
@@ -2483,6 +3752,19 @@ export default function App() {
                       placeholder="e.g. Friday 28 Nov or Tomorrow 5 PM"
                       value={annDate}
                       onChangeText={setAnnDate}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          noticesScrollRef.current?.scrollTo({ y: 200, animated: true });
+                        }, 120);
+                      }}
+                    />
+
+                    <Text style={[styles.formLabel, { marginTop: 12 }]}>TARGET BATCH / GRADE</Text>
+                    <TextInput
+                      style={styles.textInputFull}
+                      placeholder="e.g. All or Class 12"
+                      value={annBatchGrade}
+                      onChangeText={setAnnBatchGrade}
                     />
 
                     <Text style={[styles.formLabel, { marginTop: 12 }]}>DESCRIPTION / DETAILS</Text>
@@ -2492,6 +3774,11 @@ export default function App() {
                       multiline
                       value={annDesc}
                       onChangeText={setAnnDesc}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          noticesScrollRef.current?.scrollToEnd({ animated: true });
+                        }, 120);
+                      }}
                     />
 
                     <TouchableOpacity
@@ -2520,7 +3807,10 @@ export default function App() {
                       </View>
                       <Text style={styles.annTitle}>{item.title}</Text>
                       <Text style={styles.annDesc}>{item.description}</Text>
-                      {item.effective_date && <Text style={styles.annMeta}>Effective: {item.effective_date}</Text>}
+                      <Text style={styles.annMeta}>
+                        {item.effective_date ? `Effective: ${item.effective_date} • ` : ''}
+                        Posted by: {item.created_by || 'Institute'} • Batch: {item.batch_grade || 'All'}
+                      </Text>
                     </View>
                   ))}
                 </ScrollView>
@@ -2528,9 +3818,21 @@ export default function App() {
 
               {/* ================= TEACHER TAB: TIMETABLE MANAGEMENT ================= */}
               {teacherTab === 'timetable_mgmt' && (
-                <ScrollView contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
+                <ScrollView
+                  ref={timetableScrollRef}
+                  contentContainerStyle={[
+                    styles.listContent,
+                    { paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 120, 420) : 140 }
+                  ]}
+                  keyboardShouldPersistTaps="handled"
+                >
                   <View style={styles.formCard}>
-                    <Text style={styles.formCardTitle}>🗓 Add Weekly Timetable Slot</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                      <ScheduleCalendarIcon size={20} color="#0284C7" />
+                      <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                        Add Weekly Timetable Slot
+                      </Text>
+                    </View>
 
                     <DropdownPicker
                       label="SELECT DAY OF WEEK"
@@ -2538,7 +3840,7 @@ export default function App() {
                       options={DAYS_OF_WEEK.map((d) => ({
                         value: d,
                         label: `${d}`,
-                        icon: '🗓️',
+                        icon: null,
                       }))}
                       onSelect={setTtDay}
                     />
@@ -2549,6 +3851,11 @@ export default function App() {
                       placeholder="e.g. Chemistry - Organic"
                       value={ttSubject}
                       onChangeText={setTtSubject}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          timetableScrollRef.current?.scrollTo({ y: 120, animated: true });
+                        }, 120);
+                      }}
                     />
 
                     <Text style={[styles.formLabel, { marginTop: 12 }]}>TIME SLOT</Text>
@@ -2557,6 +3864,11 @@ export default function App() {
                       placeholder="e.g. 04:00 PM - 05:30 PM"
                       value={ttTimeSlot}
                       onChangeText={setTtTimeSlot}
+                      onFocus={() => {
+                        setTimeout(() => {
+                          timetableScrollRef.current?.scrollTo({ y: 180, animated: true });
+                        }, 120);
+                      }}
                     />
 
                     <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
@@ -2564,9 +3876,14 @@ export default function App() {
                         <Text style={styles.formLabel}>FACULTY NAME</Text>
                         <TextInput
                           style={styles.textInputFull}
-                          placeholder="e.g. Arup Sir"
+                          placeholder="e.g. Kunal Sir"
                           value={ttTeacher}
                           onChangeText={setTtTeacher}
+                          onFocus={() => {
+                            setTimeout(() => {
+                              timetableScrollRef.current?.scrollToEnd({ animated: true });
+                            }, 120);
+                          }}
                         />
                       </View>
                       <View style={{ flex: 1 }}>
@@ -2576,9 +3893,22 @@ export default function App() {
                           placeholder="e.g. Room 1"
                           value={ttRoom}
                           onChangeText={setTtRoom}
+                          onFocus={() => {
+                            setTimeout(() => {
+                              timetableScrollRef.current?.scrollToEnd({ animated: true });
+                            }, 120);
+                          }}
                         />
                       </View>
                     </View>
+
+                    <Text style={[styles.formLabel, { marginTop: 12 }]}>BATCH / GRADE (OPTIONAL)</Text>
+                    <TextInput
+                      style={styles.textInputFull}
+                      placeholder="e.g. All or Class 12"
+                      value={ttBatchGrade}
+                      onChangeText={setTtBatchGrade}
+                    />
 
                     <TouchableOpacity
                       style={styles.submitActionBtn}
@@ -2590,19 +3920,63 @@ export default function App() {
                   </View>
 
                   <Text style={[styles.sectionHeading, { marginTop: 20, marginBottom: 8 }]}>Current Routine</Text>
-                  {timetableSlots.map((slot) => (
+
+                  {/* Day Filter Pills matching Web Portal */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ marginBottom: 12 }}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {['All', ...DAYS_OF_WEEK].map((d) => {
+                      const active = ttDayFilter === d;
+                      return (
+                        <TouchableOpacity
+                          key={d}
+                          style={[styles.dayPill, active && styles.dayPillActive]}
+                          onPress={() => setTtDayFilter(d)}
+                        >
+                          <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
+                            {d === 'All' ? 'All Days' : d}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {(ttDayFilter === 'All'
+                    ? timetableSlots
+                    : timetableSlots.filter((s) => (s.day || '').toLowerCase() === ttDayFilter.toLowerCase())
+                  ).map((slot) => (
                     <View key={slot.id} style={styles.timetableCard}>
-                      <View style={styles.timeBadge}>
-                        <Text style={styles.timeBadgeText}>{slot.day}</Text>
-                        <Text style={[styles.timeBadgeText, { fontSize: 10, marginTop: 2 }]}>{slot.time_slot}</Text>
+                      <View style={styles.ttHeaderRow}>
+                        <View style={styles.timeBadge}>
+                          <ScheduleCalendarIcon size={12} color="#4338CA" />
+                          <Text style={styles.timeBadgeText}>{slot.day} • {slot.time_slot}</Text>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.ttDeleteBtn}
+                          onPress={() => handleDeleteTimetableSlot(slot.id)}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={styles.ttDeleteBtnText}>Delete</Text>
+                        </TouchableOpacity>
                       </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.ttSubjectText}>{slot.subject}</Text>
-                        <Text style={styles.ttMetaText}>👨‍🏫 {slot.teacher || 'Faculty'} • 🚪 {slot.room || 'Room'}</Text>
+
+                      <Text style={styles.ttSubjectText}>{slot.subject}</Text>
+
+                      <View style={styles.ttMetaRow}>
+                        <View style={styles.ttMetaItem}>
+                          <Text style={styles.ttMetaLabel}>Faculty: </Text>
+                          <Text style={styles.ttMetaVal}>{slot.teacher || 'Assigned'}</Text>
+                        </View>
+                        {slot.room ? (
+                          <View style={styles.ttMetaItem}>
+                            <Text style={styles.ttMetaLabel}>Room: </Text>
+                            <Text style={styles.ttMetaVal}>{slot.room}</Text>
+                          </View>
+                        ) : null}
                       </View>
-                      <TouchableOpacity onPress={() => handleDeleteTimetableSlot(slot.id)}>
-                        <Text style={{ color: '#EF4444', fontWeight: '700', fontSize: 12 }}>Delete</Text>
-                      </TouchableOpacity>
                     </View>
                   ))}
                 </ScrollView>
@@ -2610,47 +3984,141 @@ export default function App() {
 
               {/* ================= TEACHER TAB: TESTS & GRADING ================= */}
               {teacherTab === 'tests_mgmt' && (
-                <ScrollView contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
+                <ScrollView
+                  ref={testsScrollRef}
+                  contentContainerStyle={[
+                    styles.listContent,
+                    { paddingBottom: keyboardVisible ? Math.max(keyboardHeight + 120, 420) : 140 }
+                  ]}
+                  keyboardShouldPersistTaps="handled"
+                >
                   {selectedTestForGrading ? (
                     <View style={styles.formCard}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <Text style={styles.formCardTitle}>Grading: {selectedTestForGrading.name}</Text>
-                        <TouchableOpacity onPress={() => setSelectedTestForGrading(null)}>
-                          <Text style={{ color: '#4F46E5', fontWeight: '700' }}>Done</Text>
+                      {/* Grading Card Header with Done button */}
+                      <View style={styles.gradingHeaderTop}>
+                        <View style={{ flex: 1, marginRight: 10 }}>
+                          <Text style={styles.formCardTitle} numberOfLines={2}>
+                            Grading: {selectedTestForGrading.name}
+                          </Text>
+                          <Text style={styles.formCardDesc}>
+                            Subject: {selectedTestForGrading.subject} • Max Marks: {selectedTestForGrading.max_marks}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={[styles.doneBtnPill, { flexDirection: 'row', alignItems: 'center' }]}
+                          onPress={() => setSelectedTestForGrading(null)}
+                          activeOpacity={0.7}
+                        >
+                          <CloseIcon size={12} color="#475569" />
+                          <Text style={[styles.doneBtnText, { marginLeft: 4 }]}>Close</Text>
                         </TouchableOpacity>
                       </View>
-                      <Text style={styles.formCardDesc}>
-                        Subject: {selectedTestForGrading.subject} • Max Marks: {selectedTestForGrading.max_marks}
-                      </Text>
 
-                      {allStudents.map((st) => (
-                        <View key={st.student_id} style={styles.studentGradeRow}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.stGradeName}>#{st.student_id} {st.name}</Text>
-                            <TextInput
-                              style={[styles.textInputFull, { marginTop: 4, height: 38, fontSize: 13 }]}
-                              placeholder="Remarks (e.g. Good improvement!)"
-                              value={testRemarksMap[st.student_id] || ''}
-                              onChangeText={(t) => setTestRemarksMap({ ...testRemarksMap, [st.student_id]: t })}
-                            />
+                      {/* Search Student inside Grading View */}
+                      {allStudents.length > 4 && (
+                        <View style={[styles.searchBoxWrapper, { marginTop: 4, marginBottom: 10 }]}>
+                          <SearchMagnifierIcon size={14} color="#64748B" />
+                          <TextInput
+                            style={styles.searchBoxInput}
+                            placeholder="Filter student by name or ID..."
+                            placeholderTextColor="#94A3B8"
+                            value={gradeStudentSearch}
+                            onChangeText={setGradeStudentSearch}
+                          />
+                          {gradeStudentSearch ? (
+                            <TouchableOpacity onPress={() => setGradeStudentSearch('')}>
+                              <CloseIcon size={14} color="#94A3B8" />
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
+                      )}
+
+                      {/* Column Guide */}
+                      <View style={styles.gradeColumnsHeader}>
+                        <Text style={[styles.columnLabelText, { flex: 1 }]}>STUDENT & REMARKS</Text>
+                        <Text style={[styles.columnLabelText, { width: 85, textAlign: 'center' }]}>
+                          MARKS (/{selectedTestForGrading.max_marks})
+                        </Text>
+                      </View>
+
+                      {/* Student Rows */}
+                      {allStudents
+                        .filter((st) => {
+                          const q = gradeStudentSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            (st.name || '').toLowerCase().includes(q) ||
+                            (st.student_id || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((st) => {
+                          const curMark = testGradesMap[st.student_id] || '';
+                          const maxM = selectedTestForGrading.max_marks || 100;
+                          const pctPreview = curMark !== '' && !isNaN(parseInt(curMark, 10))
+                            ? Math.round((parseInt(curMark, 10) / maxM) * 100)
+                            : null;
+                          const hasSavedScore = !!savedTestScoresMap[st.student_id];
+
+                          return (
+                        <View key={st.student_id} style={styles.studentGradeCard}>
+                          <View style={[styles.studentGradeTopRow, { justifyContent: 'space-between' }]}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                              <View style={styles.gradeAvatarBox}>
+                                <Text style={styles.gradeAvatarInitial}>
+                                  {st.name ? st.name.charAt(0).toUpperCase() : 'S'}
+                                </Text>
+                              </View>
+                              <Text style={styles.stGradeName} numberOfLines={1}>#{st.student_id} {st.name}</Text>
+                            </View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              {pctPreview !== null && (
+                                <View style={styles.gradePctChip}>
+                                  <Text style={styles.gradePctChipText}>{pctPreview}%</Text>
+                                </View>
+                              )}
+                              {hasSavedScore && (
+                                <TouchableOpacity
+                                  style={styles.clearScoreBtn}
+                                  onPress={() => handleDeleteStudentScore(st)}
+                                  activeOpacity={0.75}
+                                >
+                                  <TrashDeleteIcon size={12} color="#DC2626" />
+                                </TouchableOpacity>
+                              )}
+                            </View>
                           </View>
-                          <View style={{ width: 80, marginLeft: 10 }}>
-                            <TextInput
-                              style={[styles.textInputFull, { textAlign: 'center', fontWeight: '800', height: 42 }]}
-                              placeholder="Marks"
-                              keyboardType="numeric"
-                              maxLength={3}
-                              value={testGradesMap[st.student_id] || ''}
-                              onChangeText={(val) => setTestGradesMap({ ...testGradesMap, [st.student_id]: val })}
-                            />
+
+                          <View style={styles.gradeInputRow}>
+                            <View style={{ flex: 1, marginRight: 10 }}>
+                              <TextInput
+                                style={styles.remarksInput}
+                                placeholder="Teacher remarks..."
+                                placeholderTextColor="#94A3B8"
+                                value={testRemarksMap[st.student_id] || ''}
+                                onChangeText={(t) => setTestRemarksMap({ ...testRemarksMap, [st.student_id]: t })}
+                              />
+                            </View>
+                            <View style={{ width: 85 }}>
+                              <TextInput
+                                style={styles.marksInput}
+                                placeholder="Score"
+                                placeholderTextColor="#94A3B8"
+                                keyboardType="numeric"
+                                maxLength={4}
+                                value={curMark}
+                                onChangeText={(val) => setTestGradesMap({ ...testGradesMap, [st.student_id]: val })}
+                              />
+                            </View>
                           </View>
                         </View>
-                      ))}
+                          );
+                        })}
 
                       <TouchableOpacity
-                        style={styles.submitActionBtn}
+                        style={[styles.submitActionBtn, { marginTop: 16 }]}
                         onPress={handlePublishTestScores}
                         disabled={testSubmitting}
+                        activeOpacity={0.8}
                       >
                         {testSubmitting ? (
                           <ActivityIndicator color="#FFFFFF" />
@@ -2662,7 +4130,12 @@ export default function App() {
                   ) : (
                     <View>
                       <View style={styles.formCard}>
-                        <Text style={styles.formCardTitle}>📝 Create New Test</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                          <GradeClipboardIcon size={20} color="#7C3AED" />
+                          <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                            Create New Test
+                          </Text>
+                        </View>
                         <Text style={styles.formCardDesc}>Define test details and enter student scores.</Text>
 
                         <Text style={styles.formLabel}>TEST TITLE</Text>
@@ -2695,6 +4168,27 @@ export default function App() {
                           </View>
                         </View>
 
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.formLabel}>DATE (YYYY-MM-DD)</Text>
+                            <TextInput
+                              style={styles.textInputFull}
+                              placeholder="e.g. 2026-12-09"
+                              value={newTestDate}
+                              onChangeText={setNewTestDate}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.formLabel}>BATCH / GRADE</Text>
+                            <TextInput
+                              style={styles.textInputFull}
+                              placeholder="All"
+                              value={newTestGrade}
+                              onChangeText={setNewTestGrade}
+                            />
+                          </View>
+                        </View>
+
                         <TouchableOpacity
                           style={styles.submitActionBtn}
                           onPress={handleCreateTest}
@@ -2715,7 +4209,7 @@ export default function App() {
                               value: t.id,
                               label: t.name,
                               subLabel: `${t.subject} • Max: ${t.max_marks} • Graded: ${t.graded_students_count || 0}`,
-                              icon: '📝',
+                              icon: null,
                             }))}
                             onSelect={(testId) => {
                               const found = teacherTests.find((x) => x.id === testId);
@@ -2727,11 +4221,15 @@ export default function App() {
                       {teacherTests.map((t) => (
                         <View key={t.id} style={styles.testScoreCard}>
                           <View style={styles.testCardTop}>
-                            <View style={{ flex: 1 }}>
+                            <View style={{ flex: 1, marginRight: 10 }}>
                               <Text style={styles.testNameText}>{t.name}</Text>
-                              <Text style={styles.testSubjectText}>{t.subject} • Max: {t.max_marks}</Text>
+                              <Text style={styles.testSubjectText}>
+                                {t.subject} • Max: {t.max_marks}
+                                {t.test_date ? ` • ${t.test_date}` : ''}
+                                {t.grade && t.grade !== 'All' ? ` • ${t.grade}` : ''}
+                              </Text>
                               <Text style={styles.ttMetaText}>
-                                Graded: {t.graded_students_count} students {t.class_average_pct ? `• Average: ${t.class_average_pct}%` : ''}
+                                Graded: {t.graded_students_count} students {t.class_average_pct !== null && t.class_average_pct !== undefined ? `• Average: ${t.class_average_pct}%` : ''}
                               </Text>
                             </View>
                             <TouchableOpacity
@@ -2741,6 +4239,27 @@ export default function App() {
                               <Text style={styles.gradeActionBtnText}>Grade Marks</Text>
                             </TouchableOpacity>
                           </View>
+
+                          {/* Edit & Delete Buttons on Each Test Grade Card */}
+                          <View style={styles.testCardActionRow}>
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnBlue]}
+                              onPress={() => handleOpenEditTest(t)}
+                              activeOpacity={0.75}
+                            >
+                              <EditPencilIcon size={13} color="#0284C7" />
+                              <Text style={[styles.cardActionBtnText, { color: '#0284C7' }]}>Edit Test</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnRed]}
+                              onPress={() => handleDeleteTest(t)}
+                              activeOpacity={0.75}
+                            >
+                              <TrashDeleteIcon size={13} color="#DC2626" />
+                              <Text style={[styles.cardActionBtnText, { color: '#DC2626' }]}>Delete Test</Text>
+                            </TouchableOpacity>
+                          </View>
                         </View>
                       ))}
                     </View>
@@ -2748,53 +4267,176 @@ export default function App() {
                 </ScrollView>
               )}
 
+              {/* TEACHER FLOATING ACTION TOOLBAR WHEN KEYBOARD IS ACTIVE */}
+              {keyboardVisible && teacherTab !== 'home' && (
+                <View style={styles.keyboardToolbar}>
+                  <TouchableOpacity
+                    style={[styles.keyboardToolbarDismissBtn, { flexDirection: 'row', alignItems: 'center' }]}
+                    onPress={() => Keyboard.dismiss()}
+                    activeOpacity={0.75}
+                  >
+                    <CloseIcon size={12} color="#E0E7FF" />
+                    <Text style={[styles.keyboardToolbarDismissText, { marginLeft: 6 }]}>Hide Keyboard</Text>
+                  </TouchableOpacity>
+
+                  {teacherTab === 'early_out' && (
+                    <TouchableOpacity
+                      style={styles.keyboardToolbarActionBtn}
+                      onPress={handleEarlyOutSubmit}
+                      disabled={earlyOutSubmitting}
+                      activeOpacity={0.75}
+                    >
+                      {earlyOutSubmitting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.keyboardToolbarActionText}>Log Early Exit ›</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {teacherTab === 'notices' && (
+                    <TouchableOpacity
+                      style={styles.keyboardToolbarActionBtn}
+                      onPress={handleAnnouncementSubmit}
+                      disabled={annSubmitting}
+                      activeOpacity={0.75}
+                    >
+                      {annSubmitting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.keyboardToolbarActionText}>Broadcast Notice ›</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {teacherTab === 'timetable_mgmt' && (
+                    <TouchableOpacity
+                      style={styles.keyboardToolbarActionBtn}
+                      onPress={handleTimetableSubmit}
+                      disabled={ttSubmitting}
+                      activeOpacity={0.75}
+                    >
+                      {ttSubmitting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.keyboardToolbarActionText}>Add Slot ›</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {teacherTab === 'tests_mgmt' && selectedTestForGrading && (
+                    <TouchableOpacity
+                      style={[styles.keyboardToolbarActionBtn, { backgroundColor: '#7C3AED' }]}
+                      onPress={handlePublishTestScores}
+                      disabled={testSubmitting}
+                      activeOpacity={0.75}
+                    >
+                      {testSubmitting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.keyboardToolbarActionText}>Publish Scores ›</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {teacherTab === 'tests_mgmt' && !selectedTestForGrading && (
+                    <TouchableOpacity
+                      style={styles.keyboardToolbarActionBtn}
+                      onPress={handleCreateTest}
+                      disabled={testSubmitting}
+                      activeOpacity={0.75}
+                    >
+                      {testSubmitting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.keyboardToolbarActionText}>Create Test ›</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {teacherTab === 'students_mgmt' && showStudentForm && (
+                    <TouchableOpacity
+                      style={styles.keyboardToolbarActionBtn}
+                      onPress={handleSaveStudent}
+                      disabled={studentSubmitting}
+                      activeOpacity={0.75}
+                    >
+                      {studentSubmitting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.keyboardToolbarActionText}>
+                          {editingStudentId ? 'Update Student ›' : 'Save Student ›'}
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {teacherTab === 'teachers_mgmt' && (
+                    <TouchableOpacity
+                      style={[styles.keyboardToolbarActionBtn, { backgroundColor: '#7C3AED' }]}
+                      onPress={handleSaveTeacher}
+                      disabled={teacherSubmitting}
+                      activeOpacity={0.75}
+                    >
+                      {teacherSubmitting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.keyboardToolbarActionText}>Add Faculty ›</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+
               {/* TEACHER BOTTOM NAVIGATION BAR */}
-              <View style={styles.bottomNav}>
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setTeacherTab('home')}
-                  activeOpacity={0.7}
-                >
-                  <HomeTabIcon size={20} color={teacherTab === 'home' ? '#4F46E5' : '#94A3B8'} />
-                  <Text style={[styles.navText, teacherTab === 'home' && styles.navTextActive]}>Home</Text>
-                </TouchableOpacity>
+              {!keyboardVisible && (
+                <View style={styles.bottomNav}>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setTeacherTab('home')}
+                    activeOpacity={0.7}
+                  >
+                    <HomeTabIcon size={20} color={teacherTab === 'home' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, teacherTab === 'home' && styles.navTextActive]}>Home</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setTeacherTab('early_out')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, teacherTab === 'early_out' && styles.navEmojiActive]}>🚨</Text>
-                  <Text style={[styles.navText, teacherTab === 'early_out' && styles.navTextActive]}>Early Exit</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setTeacherTab('early_out')}
+                    activeOpacity={0.7}
+                  >
+                    <DepartureShieldIcon size={20} color={teacherTab === 'early_out' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, teacherTab === 'early_out' && styles.navTextActive]}>Early Exit</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setTeacherTab('notices')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, teacherTab === 'notices' && styles.navEmojiActive]}>📢</Text>
-                  <Text style={[styles.navText, teacherTab === 'notices' && styles.navTextActive]}>Notices</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setTeacherTab('notices')}
+                    activeOpacity={0.7}
+                  >
+                    <MegaphoneNoticeIcon size={20} color={teacherTab === 'notices' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, teacherTab === 'notices' && styles.navTextActive]}>Notices</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setTeacherTab('timetable_mgmt')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, teacherTab === 'timetable_mgmt' && styles.navEmojiActive]}>🗓️</Text>
-                  <Text style={[styles.navText, teacherTab === 'timetable_mgmt' && styles.navTextActive]}>Routine</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setTeacherTab('timetable_mgmt')}
+                    activeOpacity={0.7}
+                  >
+                    <ScheduleCalendarIcon size={20} color={teacherTab === 'timetable_mgmt' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, teacherTab === 'timetable_mgmt' && styles.navTextActive]}>Routine</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.navItem}
-                  onPress={() => setTeacherTab('tests_mgmt')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.navEmoji, teacherTab === 'tests_mgmt' && styles.navEmojiActive]}>📝</Text>
-                  <Text style={[styles.navText, teacherTab === 'tests_mgmt' && styles.navTextActive]}>Grade</Text>
-                </TouchableOpacity>
-              </View>
+                  <TouchableOpacity
+                    style={styles.navItem}
+                    onPress={() => setTeacherTab('tests_mgmt')}
+                    activeOpacity={0.7}
+                  >
+                    <GradeClipboardIcon size={20} color={teacherTab === 'tests_mgmt' ? '#4338CA' : '#94A3B8'} />
+                    <Text style={[styles.navText, teacherTab === 'tests_mgmt' && styles.navTextActive]}>Grade</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
               {/* Left Sidebar Drawer for Teacher */}
               <SidebarDrawer
@@ -2814,14 +4456,287 @@ export default function App() {
                 onRefresh={onRefresh}
                 counts={{
                   students: allStudents.length,
+                  teachers: teachersList.length,
+                  punches: livePunches.length,
                   announcements: announcements.length,
                   classes: timetableSlots.length,
                   tests: teacherTests.length,
                 }}
               />
+
+              {/* ================= MODAL: EDIT TEST DETAILS ================= */}
+              <Modal
+                visible={!!editingTest}
+                transparent={true}
+                animationType="fade"
+                onRequestClose={() => setEditingTest(null)}
+              >
+                <KeyboardAvoidingView
+                  behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                  style={{ flex: 1 }}
+                >
+                  <TouchableOpacity
+                    style={styles.teacherModalBackdrop}
+                    activeOpacity={1}
+                    onPress={() => setEditingTest(null)}
+                  >
+                    <View
+                      style={styles.teacherModalCard}
+                      onStartShouldSetResponder={() => true}
+                    >
+                      <View style={styles.dropdownModalHeader}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.dropdownModalTitle}>Edit Test Details</Text>
+                          <Text style={styles.dropdownModalSub}>Update title, subject, max marks, or date</Text>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.dropdownModalCloseBtn}
+                          onPress={() => setEditingTest(null)}
+                        >
+                          <CloseIcon size={16} color="#64748B" />
+                        </TouchableOpacity>
+                      </View>
+
+                      <ScrollView style={{ marginTop: 12 }} keyboardShouldPersistTaps="handled">
+                        <Text style={styles.formLabel}>TEST TITLE *</Text>
+                        <TextInput
+                          style={styles.textInputFull}
+                          placeholder="Test title"
+                          value={editTestName}
+                          onChangeText={setEditTestName}
+                        />
+
+                        <Text style={[styles.formLabel, { marginTop: 10 }]}>SUBJECT *</Text>
+                        <TextInput
+                          style={styles.textInputFull}
+                          placeholder="Subject"
+                          value={editTestSubject}
+                          onChangeText={setEditTestSubject}
+                        />
+
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.formLabel}>MAX MARKS *</Text>
+                            <TextInput
+                              style={styles.textInputFull}
+                              placeholder="100"
+                              keyboardType="numeric"
+                              value={editTestMaxMarks}
+                              onChangeText={setEditTestMaxMarks}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.formLabel}>DATE (YYYY-MM-DD)</Text>
+                            <TextInput
+                              style={styles.textInputFull}
+                              placeholder="2026-12-09"
+                              value={editTestDate}
+                              onChangeText={setEditTestDate}
+                            />
+                          </View>
+                        </View>
+
+                        <Text style={[styles.formLabel, { marginTop: 10 }]}>BATCH / GRADE</Text>
+                        <TextInput
+                          style={styles.textInputFull}
+                          placeholder="All"
+                          value={editTestGrade}
+                          onChangeText={setEditTestGrade}
+                        />
+
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                          <TouchableOpacity
+                            style={[styles.secondaryCancelBtn, { flex: 1 }]}
+                            onPress={() => setEditingTest(null)}
+                          >
+                            <Text style={styles.secondaryCancelBtnText}>Cancel</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.submitActionBtn, { flex: 2, marginTop: 0 }]}
+                            onPress={handleUpdateTest}
+                            disabled={editTestSubmitting}
+                          >
+                            {editTestSubmitting ? (
+                              <ActivityIndicator color="#FFFFFF" />
+                            ) : (
+                              <Text style={styles.submitActionBtnText}>Save Changes</Text>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      </ScrollView>
+                    </View>
+                  </TouchableOpacity>
+                </KeyboardAvoidingView>
+              </Modal>
+
+              {/* ================= MODAL: STUDENT CUMULATIVE GROWTH ================= */}
+              <Modal
+                visible={cumModalVisible}
+                transparent={true}
+                animationType="fade"
+                onRequestClose={() => setCumModalVisible(false)}
+              >
+                <TouchableOpacity
+                  style={styles.teacherModalBackdrop}
+                  activeOpacity={1}
+                  onPress={() => setCumModalVisible(false)}
+                >
+                  <View
+                    style={[styles.teacherModalCard, { maxHeight: '85%' }]}
+                    onStartShouldSetResponder={() => true}
+                  >
+                    <View style={styles.dropdownModalHeader}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.dropdownModalTitle} numberOfLines={1}>
+                          {cumModalStudent ? `${cumModalStudent.name} (#${cumModalStudent.student_id})` : 'Student Progress'}
+                        </Text>
+                        <Text style={styles.dropdownModalSub}>
+                          Cumulative Tracking Test 1 → Test 2 → Test 3
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.dropdownModalCloseBtn}
+                        onPress={() => setCumModalVisible(false)}
+                      >
+                        <CloseIcon size={16} color="#64748B" />
+                      </TouchableOpacity>
+                    </View>
+
+                    <ScrollView style={{ marginTop: 12 }} showsVerticalScrollIndicator={false}>
+                      {cumModalLoading ? (
+                        <View style={{ paddingVertical: 32, alignItems: 'center' }}>
+                          <ActivityIndicator size="large" color="#4F46E5" />
+                          <Text style={{ fontSize: 12, color: '#64748B', marginTop: 10 }}>
+                            Loading cumulative progression...
+                          </Text>
+                        </View>
+                      ) : !cumModalData || !Array.isArray(cumModalData.timeline) || cumModalData.timeline.length === 0 ? (
+                        <View style={{ paddingVertical: 32, alignItems: 'center' }}>
+                          <GradeClipboardIcon size={36} color="#CBD5E1" />
+                          <Text style={[styles.emptyTitle, { marginTop: 10 }]}>No Test Results Yet</Text>
+                          <Text style={styles.emptyDesc}>
+                            No published test scores recorded for this student yet.
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={{ paddingBottom: 8 }}>
+                          {/* Summary Cards */}
+                          <View style={styles.statGrid}>
+                            <View style={styles.statBox}>
+                              <Text
+                                style={[
+                                  styles.statValue,
+                                  { color: (cumModalData.overall_improvement || 0) >= 0 ? '#059669' : '#DC2626' },
+                                ]}
+                              >
+                                {(cumModalData.overall_improvement || 0) >= 0
+                                  ? `+${cumModalData.overall_improvement || 0}%`
+                                  : `${cumModalData.overall_improvement}%`}
+                              </Text>
+                              <Text style={styles.statLabel}>Growth</Text>
+                            </View>
+                            <View style={styles.statBox}>
+                              <Text style={styles.statValue}>{cumModalData.average_percentage}%</Text>
+                              <Text style={styles.statLabel}>Average</Text>
+                            </View>
+                            <View style={styles.statBox}>
+                              <Text style={[styles.statValue, { color: '#7C3AED' }]}>{cumModalData.highest_percentage}%</Text>
+                              <Text style={styles.statLabel}>Best</Text>
+                            </View>
+                            <View style={styles.statBox}>
+                              <Text style={[styles.statValue, { color: '#0F172A' }]}>{cumModalData.total_tests}</Text>
+                              <Text style={styles.statLabel}>Tests</Text>
+                            </View>
+                          </View>
+
+                          {/* Progression Stepper */}
+                          {cumModalData.timeline.length > 0 && (
+                            <View style={styles.stepperContainer}>
+                              <Text style={styles.stepperTitle}>Cumulative Progression Timeline</Text>
+                              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                                <View style={[styles.stepperRow, { gap: 14, paddingHorizontal: 4 }]}>
+                                  {cumModalData.timeline.map((item, idx) => (
+                                    <View key={item.test_id} style={styles.stepItem}>
+                                      <View
+                                        style={[
+                                          styles.stepCircle,
+                                          idx === cumModalData.timeline.length - 1 && styles.stepCircleActive,
+                                        ]}
+                                      >
+                                        <Text
+                                          style={[
+                                            styles.stepCircleText,
+                                            idx === cumModalData.timeline.length - 1 && { color: '#FFFFFF' },
+                                          ]}
+                                        >
+                                          {item.percentage}%
+                                        </Text>
+                                      </View>
+                                      <Text style={styles.stepLabel}>T{item.test_index}</Text>
+                                      {idx > 0 ? (
+                                        <View
+                                          style={[
+                                            styles.stepDeltaBadge,
+                                            item.delta_from_previous < 0 && { backgroundColor: '#FEE2E2' },
+                                          ]}
+                                        >
+                                          <Text
+                                            style={[
+                                              styles.stepDeltaText,
+                                              item.delta_from_previous < 0 && { color: '#DC2626' },
+                                            ]}
+                                          >
+                                            {item.delta_from_previous >= 0
+                                              ? `+${item.delta_from_previous}%`
+                                              : `${item.delta_from_previous}%`}
+                                          </Text>
+                                        </View>
+                                      ) : (
+                                        <Text style={{ fontSize: 9, color: '#94A3B8', marginTop: 2 }}>Base</Text>
+                                      )}
+                                    </View>
+                                  ))}
+                                </View>
+                              </ScrollView>
+                            </View>
+                          )}
+
+                          {/* Test Scorecards */}
+                          <Text style={[styles.sectionHeading, { marginTop: 16, marginBottom: 8, fontSize: 13 }]}>
+                            Test-by-Test Scorecards
+                          </Text>
+                          {cumModalData.timeline.map((t) => (
+                            <View key={t.test_id} style={styles.testScoreCard}>
+                              <View style={styles.testCardTop}>
+                                <View style={{ flex: 1, marginRight: 8 }}>
+                                  <Text style={[styles.testNameText, { fontSize: 13 }]}>{t.test_name}</Text>
+                                  <Text style={styles.testSubjectText}>
+                                    {t.subject} • {t.test_date || 'Recent'}
+                                  </Text>
+                                </View>
+                                <View style={styles.scorePill}>
+                                  <Text style={styles.scorePillMain}>{t.marks_obtained}/{t.max_marks}</Text>
+                                  <Text style={styles.scorePillPct}>{t.percentage}%</Text>
+                                </View>
+                              </View>
+                              {t.remarks ? (
+                                <View style={styles.remarksBox}>
+                                  <Text style={styles.remarksLabel}>Teacher Note: </Text>
+                                  <Text style={styles.remarksText}>{t.remarks}</Text>
+                                </View>
+                              ) : null}
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                    </ScrollView>
+                  </View>
+                </TouchableOpacity>
+              </Modal>
             </View>
           )}
         </View>
+        </KeyboardAvoidingView>
       )}
     </SafeAreaView>
   );
@@ -3079,9 +4994,79 @@ const styles = StyleSheet.create({
     color: '#4338CA',
   },
   featureTopNavTitle: {
-    fontSize: 15,
+    flex: 1,
+    fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
+    textAlign: 'center',
+    marginHorizontal: 8,
+  },
+
+  /* SUB-PAGE MODERN APP BAR */
+  subPageNavBar: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'android' ? 36 : 14,
+    paddingBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+  },
+  subPageNavSideLeft: {
+    width: 80,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
+  subPageNavSideRight: {
+    width: 80,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  subPageBackPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#EEF2FF',
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+  },
+  subPageBackText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#4338CA',
+    marginLeft: 3,
+  },
+  subPageTitleBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subPageNavTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: -0.3,
+    textAlign: 'center',
+  },
+  subPageMenuPill: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
 
   /* MULTI-STUDENT TABS */
@@ -3382,7 +5367,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     alignItems: 'center',
     paddingVertical: 8,
-    paddingBottom: Platform.OS === 'ios' ? 20 : 8,
+    paddingBottom: Platform.OS === 'ios' ? 24 : 14,
   },
   navItem: {
     alignItems: 'center',
@@ -3404,14 +5389,14 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   navTextActive: {
-    color: '#4F46E5',
+    color: '#4338CA',
     fontWeight: '800',
   },
 
   /* LIST CONTENT */
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 24,
+    paddingBottom: 40,
     paddingTop: 8,
   },
   liveStatusBar: {
@@ -3678,23 +5663,31 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   timetableCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
+    padding: 16,
+    marginBottom: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    gap: 12,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  ttHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
   },
   timeBadge: {
-    backgroundColor: '#EEF2FF',
-    borderRadius: 10,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: '#EEF2FF',
+    borderRadius: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
     borderWidth: 1,
     borderColor: '#C7D2FE',
   },
@@ -3702,21 +5695,61 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     color: '#4338CA',
+    marginLeft: 5,
+  },
+  roomBadge: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  roomBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#475569',
   },
   ttSubjectText: {
     fontSize: 15,
     fontWeight: '800',
     color: '#0F172A',
+    lineHeight: 21,
+    marginBottom: 6,
   },
   ttMetaRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
+    flexWrap: 'wrap',
+    gap: 12,
+    alignItems: 'center',
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F8FAFC',
   },
-  ttMetaText: {
+  ttMetaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  ttMetaLabel: {
     fontSize: 12,
     color: '#64748B',
     fontWeight: '600',
+  },
+  ttMetaVal: {
+    fontSize: 12,
+    color: '#334155',
+    fontWeight: '700',
+  },
+  ttDeleteBtn: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  ttDeleteBtnText: {
+    color: '#DC2626',
+    fontWeight: '700',
+    fontSize: 11,
   },
 
   /* CUMULATIVE TESTS */
@@ -3984,17 +6017,115 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  /* TEST GRADING CARD & ROWS */
+  gradingHeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    marginBottom: 10,
+  },
+  doneBtnPill: {
+    backgroundColor: '#F1F5F9',
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignSelf: 'flex-start',
+    marginLeft: 8,
+  },
+  doneBtnText: {
+    color: '#475569',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  gradeColumnsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    marginBottom: 8,
+  },
+  columnLabelText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.5,
+  },
+  studentGradeCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 10,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  studentGradeTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  gradeAvatarBox: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  gradeAvatarInitial: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#4F46E5',
+  },
+  stGradeName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  gradeInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  remarksInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.2,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: '#0F172A',
+    height: 42,
+  },
+  marksInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.2,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    textAlign: 'center',
+    fontWeight: '800',
+    fontSize: 15,
+    color: '#0F172A',
+    height: 42,
+  },
   studentGradeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
-  },
-  stGradeName: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
   },
   gradeActionBtn: {
     backgroundColor: '#EEF2FF',
@@ -4486,5 +6617,305 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: '#94A3B8',
     fontWeight: '600',
+  },
+
+  /* KEYBOARD ACTION TOOLBAR */
+  keyboardToolbar: {
+    backgroundColor: '#1E1B4B',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: '#4338CA',
+    elevation: 25,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+  },
+  keyboardToolbarDismissBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  keyboardToolbarDismissText: {
+    color: '#E0E7FF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  keyboardToolbarActionBtn: {
+    backgroundColor: '#4F46E5',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  keyboardToolbarActionText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+
+  /* ADDED TEACHER PORTAL & TEST EDIT/DELETE STYLES */
+  drawerBadgeGreen: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+    marginRight: 6,
+  },
+  drawerBadgeGreenText: {
+    color: '#059669',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  teacherStatsGridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  teacherStatBox3Col: {
+    width: '31%',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  webhookBannerCard: {
+    backgroundColor: '#312E81',
+    borderRadius: 16,
+    padding: 14,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: '#4338CA',
+  },
+  webhookHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  webhookOnlineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#34D399',
+  },
+  webhookBannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  webhookSubText: {
+    fontSize: 11,
+    color: '#C7D2FE',
+    marginBottom: 6,
+  },
+  webhookUrlText: {
+    fontSize: 11,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    color: '#6EE7B7',
+    backgroundColor: 'rgba(0,0,0,0.28)',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  webhookCopyBtn: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  webhookCopyBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  toggleFormPill: {
+    backgroundColor: '#EEF2FF',
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+  },
+  toggleFormPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#4338CA',
+  },
+  secondaryCancelBtn: {
+    backgroundColor: '#F1F5F9',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  secondaryCancelBtnText: {
+    color: '#475569',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  searchBoxWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 14,
+    gap: 8,
+  },
+  searchBoxInput: {
+    flex: 1,
+    fontSize: 13,
+    color: '#0F172A',
+    padding: 0,
+  },
+  directoryCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  directoryCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  directoryTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  directorySub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 4,
+  },
+  idPill: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  idPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#4338CA',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  appStatusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  appStatusConnected: {
+    backgroundColor: '#DCFCE7',
+  },
+  appStatusPending: {
+    backgroundColor: '#FEF3C7',
+  },
+  appStatusText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  appStatusConnectedText: {
+    color: '#166534',
+  },
+  appStatusPendingText: {
+    color: '#92400E',
+  },
+  cardActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  testCardActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  cardActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  cardActionBtnIndigo: {
+    backgroundColor: '#EEF2FF',
+    borderColor: '#C7D2FE',
+  },
+  cardActionBtnBlue: {
+    backgroundColor: '#E0F2FE',
+    borderColor: '#BAE6FD',
+  },
+  cardActionBtnRed: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FECACA',
+  },
+  cardActionBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  gradePctChip: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+  },
+  gradePctChipText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#4338CA',
+  },
+  clearScoreBtn: {
+    backgroundColor: '#FEE2E2',
+    padding: 5,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  teacherModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  teacherModalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    elevation: 20,
   },
 });

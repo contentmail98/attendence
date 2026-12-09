@@ -357,6 +357,470 @@ export function CheckIcon({ size = 16, color = '#4F46E5' }) {
   );
 }
 
+/**
+ * 16. Departure Shield / Early Exit Vector Icon (Replacing 🚨)
+ * Crisp security shield with directional exit arrow
+ */
+export function DepartureShieldIcon({ size = 20, color = '#EF4444' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      {/* Outer Shield Shell */}
+      <View
+        style={{
+          width: s * 0.85,
+          height: s * 0.9,
+          borderWidth: 1.8,
+          borderColor: color,
+          borderTopLeftRadius: s * 0.2,
+          borderTopRightRadius: s * 0.2,
+          borderBottomLeftRadius: s * 0.45,
+          borderBottomRightRadius: s * 0.45,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: 'transparent',
+        }}
+      >
+        {/* Centered Exit Arrow */}
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ width: s * 0.35, height: 1.8, backgroundColor: color }} />
+          <View
+            style={{
+              width: s * 0.2,
+              height: s * 0.2,
+              borderTopWidth: 1.8,
+              borderRightWidth: 1.8,
+              borderColor: color,
+              transform: [{ rotate: '45deg' }],
+              marginLeft: -2,
+            }}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 17. Megaphone Notice Vector Icon (Replacing 📢)
+ * Modern geometric broadcast speaker horn
+ */
+export function MegaphoneNoticeIcon({ size = 20, color = '#F59E0B' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', transform: [{ rotate: '-15deg' }] }}>
+        {/* Back Chamber */}
+        <View
+          style={{
+            width: s * 0.25,
+            height: s * 0.35,
+            backgroundColor: color,
+            borderRadius: 2,
+            marginRight: 1,
+          }}
+        />
+        {/* Flare Horn */}
+        <View
+          style={{
+            width: 0,
+            height: 0,
+            borderTopWidth: s * 0.3,
+            borderBottomWidth: s * 0.3,
+            borderRightWidth: s * 0.45,
+            borderTopColor: 'transparent',
+            borderBottomColor: 'transparent',
+            borderRightColor: color,
+          }}
+        />
+        {/* Sound Waves */}
+        <View style={{ marginLeft: 2, justifyContent: 'center' }}>
+          <View
+            style={{
+              width: s * 0.2,
+              height: s * 0.35,
+              borderRightWidth: 1.8,
+              borderTopWidth: 1.8,
+              borderBottomWidth: 1.8,
+              borderLeftWidth: 0,
+              borderColor: color,
+              borderTopRightRadius: s * 0.2,
+              borderBottomRightRadius: s * 0.2,
+            }}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 18. Schedule Calendar Vector Icon (Replacing 🗓️)
+ * Weekly timetable matrix with dual binder loops
+ */
+export function ScheduleCalendarIcon({ size = 20, color = '#0284C7' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      {/* Binder Loops */}
+      <View style={{ flexDirection: 'row', width: s * 0.65, justifyContent: 'space-between', zIndex: 2, marginBottom: -s * 0.08 }}>
+        <View style={{ width: 2.2, height: s * 0.22, backgroundColor: color, borderRadius: 1 }} />
+        <View style={{ width: 2.2, height: s * 0.22, backgroundColor: color, borderRadius: 1 }} />
+      </View>
+      {/* Main Calendar Sheet */}
+      <View
+        style={{
+          width: s * 0.85,
+          height: s * 0.78,
+          borderWidth: 1.8,
+          borderColor: color,
+          borderRadius: 3,
+          backgroundColor: 'transparent',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Top Banner Strip */}
+        <View style={{ width: '100%', height: s * 0.22, backgroundColor: color }} />
+        {/* Schedule Grid Dots */}
+        <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', padding: 2, justifyContent: 'space-around', alignItems: 'center' }}>
+          <View style={{ width: s * 0.12, height: s * 0.12, backgroundColor: color, borderRadius: 1 }} />
+          <View style={{ width: s * 0.12, height: s * 0.12, backgroundColor: color, borderRadius: 1 }} />
+          <View style={{ width: s * 0.12, height: s * 0.12, backgroundColor: color, borderRadius: 1 }} />
+          <View style={{ width: s * 0.12, height: s * 0.12, backgroundColor: color, borderRadius: 1 }} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 19. Grade Clipboard Vector Icon (Replacing 📝)
+ * Examination evaluation sheet with header clip and check lines
+ */
+export function GradeClipboardIcon({ size = 20, color = '#7C3AED' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      {/* Top Clip */}
+      <View
+        style={{
+          width: s * 0.35,
+          height: s * 0.12,
+          backgroundColor: color,
+          borderTopLeftRadius: 2,
+          borderTopRightRadius: 2,
+          marginBottom: -1,
+          zIndex: 2,
+        }}
+      />
+      {/* Board Base */}
+      <View
+        style={{
+          width: s * 0.78,
+          height: s * 0.85,
+          borderWidth: 1.8,
+          borderColor: color,
+          borderRadius: 3,
+          padding: 2.5,
+          alignItems: 'center',
+          justifyContent: 'space-around',
+        }}
+      >
+        <View style={{ width: s * 0.45, height: 1.8, backgroundColor: color, borderRadius: 1, marginTop: 2 }} />
+        <View style={{ width: s * 0.45, height: 1.8, backgroundColor: color, borderRadius: 1 }} />
+        <View style={{ width: s * 0.3, height: 1.8, backgroundColor: color, borderRadius: 1 }} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 20. Attendance Punches Vector Icon (Replacing 📅)
+ * Identity biometric card with entry/exit punch lines
+ */
+export function AttendancePunchesIcon({ size = 20, color = '#4338CA' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      {/* Badge Top Loop */}
+      <View
+        style={{
+          width: s * 0.32,
+          height: 2.2,
+          backgroundColor: color,
+          borderRadius: 1,
+          marginBottom: 1.5,
+        }}
+      />
+      {/* ID Badge Card */}
+      <View
+        style={{
+          width: s * 0.8,
+          height: s * 0.74,
+          borderWidth: 1.8,
+          borderColor: color,
+          borderRadius: 3.5,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <View style={{ width: s * 0.44, height: 1.8, backgroundColor: color, borderRadius: 1, marginBottom: 2.5 }} />
+        <View style={{ width: s * 0.28, height: 1.8, backgroundColor: color, borderRadius: 1 }} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 21. Analytics Trend Vector Icon (Replacing 📈)
+ * 3-bar performance growth chart with ascending crest
+ */
+export function AnalyticsTrendIcon({ size = 20, color = '#6366F1' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: s * 0.75, width: s * 0.8, justifyContent: 'space-between', paddingBottom: 1, borderBottomWidth: 1.8, borderBottomColor: color }}>
+        {/* Bar 1 (Short) */}
+        <View style={{ width: s * 0.18, height: s * 0.28, backgroundColor: color, borderRadius: 1 }} />
+        {/* Bar 2 (Medium) */}
+        <View style={{ width: s * 0.18, height: s * 0.46, backgroundColor: color, borderRadius: 1 }} />
+        {/* Bar 3 (Tall) */}
+        <View style={{ width: s * 0.18, height: s * 0.65, backgroundColor: color, borderRadius: 1 }} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 22. Sleek Chevron Back Button (For Sub-headers)
+ */
+export function ChevronBackIcon({ size = 18, color = '#4338CA' }) {
+  const s = size;
+  const thickness = 2.2;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: s * 0.45,
+          height: s * 0.45,
+          borderLeftWidth: thickness,
+          borderBottomWidth: thickness,
+          borderColor: color,
+          transform: [{ rotate: '45deg' }],
+          marginLeft: s * 0.12,
+          borderRadius: 1,
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * 23. Search Magnifier Glass Icon
+ */
+export function SearchMagnifierIcon({ size = 16, color = '#64748B' }) {
+  const s = size;
+  const glassSize = Math.round(s * 0.68);
+  const handleLen = Math.round(s * 0.38);
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: glassSize,
+          height: glassSize,
+          borderRadius: glassSize / 2,
+          borderWidth: 1.8,
+          borderColor: color,
+          marginBottom: 2,
+          marginRight: 2,
+        }}
+      />
+      <View
+        style={{
+          position: 'absolute',
+          right: 1,
+          bottom: 1,
+          width: 2,
+          height: handleLen,
+          backgroundColor: color,
+          borderRadius: 1,
+          transform: [{ rotate: '-45deg' }],
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * 24. Students Directory Vector Icon
+ */
+export function UsersDirectoryIcon({ size = 20, color = '#4F46E5' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: s * 0.36,
+          height: s * 0.36,
+          borderRadius: s * 0.18,
+          backgroundColor: color,
+          marginBottom: s * 0.08,
+        }}
+      />
+      <View
+        style={{
+          width: s * 0.72,
+          height: s * 0.34,
+          borderTopLeftRadius: s * 0.34,
+          borderTopRightRadius: s * 0.34,
+          backgroundColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * 25. Faculty Members Vector Icon
+ */
+export function FacultyTieIcon({ size = 20, color = '#7C3AED' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: s * 0.36,
+          height: s * 0.36,
+          borderRadius: s * 0.18,
+          borderWidth: 1.8,
+          borderColor: color,
+          marginBottom: s * 0.08,
+        }}
+      />
+      <View
+        style={{
+          width: s * 0.72,
+          height: s * 0.36,
+          borderTopLeftRadius: s * 0.3,
+          borderTopRightRadius: s * 0.3,
+          borderWidth: 1.8,
+          borderBottomWidth: 0,
+          borderColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * 26. Live Biometric Pulse Icon
+ */
+export function LivePulseIcon({ size = 20, color = '#059669' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: s * 0.84,
+          height: s * 0.84,
+          borderRadius: s * 0.42,
+          borderWidth: 1.8,
+          borderColor: color,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <View
+          style={{
+            width: s * 0.42,
+            height: s * 0.42,
+            borderRadius: s * 0.21,
+            backgroundColor: color,
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 27. Edit Pencil Icon
+ */
+export function EditPencilIcon({ size = 14, color = '#4F46E5' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: s * 0.72,
+          height: Math.max(3, s * 0.24),
+          backgroundColor: color,
+          borderRadius: 1.5,
+          transform: [{ rotate: '-45deg' }],
+        }}
+      />
+      <View
+        style={{
+          position: 'absolute',
+          left: s * 0.14,
+          bottom: s * 0.14,
+          width: s * 0.2,
+          height: s * 0.2,
+          backgroundColor: color,
+          transform: [{ rotate: '-45deg' }],
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * 28. Trash Delete Icon
+ */
+export function TrashDeleteIcon({ size = 14, color = '#DC2626' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: s * 0.34,
+          height: 1.8,
+          backgroundColor: color,
+          borderRadius: 1,
+          marginBottom: 1.5,
+        }}
+      />
+      <View
+        style={{
+          width: s * 0.72,
+          height: 1.8,
+          backgroundColor: color,
+          borderRadius: 1,
+          marginBottom: 1.5,
+        }}
+      />
+      <View
+        style={{
+          width: s * 0.56,
+          height: s * 0.52,
+          borderWidth: 1.6,
+          borderTopWidth: 0,
+          borderColor: color,
+          borderBottomLeftRadius: 2,
+          borderBottomRightRadius: 2,
+          flexDirection: 'row',
+          justifyContent: 'space-evenly',
+          alignItems: 'center',
+          paddingBottom: 1,
+        }}
+      >
+        <View style={{ width: 1.4, height: s * 0.28, backgroundColor: color }} />
+        <View style={{ width: 1.4, height: s * 0.28, backgroundColor: color }} />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   // 1. Academy Emblem
   emblemContainer: {

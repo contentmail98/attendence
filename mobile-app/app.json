@@ -21,7 +21,8 @@
       },
       "usesCleartextTraffic": true,
       "package": "com.arpitjainofficialsteam.studentattendancetracker",
-      "googleServicesFile": "./google-services.json"
+      "googleServicesFile": "./google-services.json",
+      "softwareKeyboardLayoutMode": "resize"
     },
     "updates": {
       "url": "https://u.expo.dev/d7b8e82d-8623-49d0-ad6c-41d6df76473f"

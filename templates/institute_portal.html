@@ -230,7 +230,7 @@
                   type="text"
                   id="name"
                   required
-                  placeholder="e.g. Aman Sharma"
+                  placeholder="e.g. Rahul Sharma"
                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
                 />
               </div>
@@ -345,7 +345,7 @@
                   type="text"
                   id="teacher_name"
                   required
-                  placeholder="e.g. Dr. Verma / Arup Sir"
+                  placeholder="e.g. Dr. Verma / Kunal Sir"
                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 transition"
                 />
               </div>
@@ -847,6 +847,45 @@
     </div>
   </div>
 
+  <!-- 4. EDIT TEST MODAL -->
+  <div id="modalEditTest" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+        <div class="flex items-center gap-2 text-indigo-600 font-bold">
+          <i class="fa-solid fa-pen-to-square text-lg"></i>
+          <h3 class="text-base text-slate-900">Edit Test Details</h3>
+        </div>
+        <button onclick="closeEditTestModal()" class="text-slate-400 hover:text-slate-600 text-lg">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form id="editTestForm" onsubmit="handleUpdateTest(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Test Title *</label>
+          <input type="text" id="edit_test_name" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Subject *</label>
+          <input type="text" id="edit_test_subject" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Max Marks *</label>
+            <input type="number" id="edit_test_max" required min="1" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Date (YYYY-MM-DD)</label>
+            <input type="date" id="edit_test_date" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+          </div>
+        </div>
+        <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl text-sm transition shadow flex items-center justify-center gap-2">
+          <i class="fa-solid fa-check"></i> Save Test Changes
+        </button>
+      </form>
+    </div>
+  </div>
+
   <script>
     const pathParts = window.location.pathname.split('/');
     const instituteCode = pathParts[pathParts.length - 1] || 'apex';
@@ -1302,14 +1341,91 @@
               ${t.class_average_pct ? ` • Class Average: <span class="font-bold text-indigo-600">${t.class_average_pct}%</span>` : ''}
             </p>
           </div>
-          <button
-            onclick="openGradingModal(${t.id}, '${escapeHtml(t.name)}', ${t.max_marks})"
-            class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition flex items-center gap-1.5"
-          >
-            <i class="fa-solid fa-pen-to-square"></i> Enter Marks & Publish
-          </button>
+          <div class="flex items-center gap-2">
+            <button
+              onclick="openGradingModal(${t.id}, '${escapeHtml(t.name)}', ${t.max_marks})"
+              class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition flex items-center gap-1.5"
+            >
+              <i class="fa-solid fa-pen-to-square"></i> Enter Marks & Publish
+            </button>
+            <button
+              onclick="openEditTestModal(${t.id})"
+              class="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition flex items-center gap-1"
+              title="Edit Test"
+            >
+              <i class="fa-solid fa-pen"></i> Edit
+            </button>
+            <button
+              onclick="deleteTest(${t.id}, '${escapeHtml(t.name)}')"
+              class="px-3 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-600 transition flex items-center gap-1"
+              title="Delete Test"
+            >
+              <i class="fa-solid fa-trash"></i> Delete
+            </button>
+          </div>
         </div>
       `).join('');
+    }
+
+    let editingTestId = null;
+
+    function openEditTestModal(testId) {
+      const test = testsList.find(t => t.id === testId);
+      if (!test) return;
+      editingTestId = testId;
+      document.getElementById('edit_test_name').value = test.name || '';
+      document.getElementById('edit_test_subject').value = test.subject || '';
+      document.getElementById('edit_test_max').value = test.max_marks || 100;
+      document.getElementById('edit_test_date').value = test.test_date || '';
+      document.getElementById('modalEditTest').classList.remove('hidden');
+    }
+
+    function closeEditTestModal() {
+      editingTestId = null;
+      document.getElementById('modalEditTest').classList.add('hidden');
+    }
+
+    async function handleUpdateTest(e) {
+      e.preventDefault();
+      if (!editingTestId) return;
+      const payload = {
+        name: document.getElementById('edit_test_name').value.trim(),
+        subject: document.getElementById('edit_test_subject').value.trim(),
+        max_marks: parseInt(document.getElementById('edit_test_max').value, 10) || 100,
+        test_date: document.getElementById('edit_test_date').value || undefined,
+      };
+      try {
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/tests/${editingTestId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.detail || 'Failed to update test');
+          return;
+        }
+        closeEditTestModal();
+        await fetchTests();
+      } catch (err) {
+        alert('Network error updating test');
+      }
+    }
+
+    async function deleteTest(testId, testName) {
+      if (!confirm(`Permanently delete "${testName}" and all its student scores?`)) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/tests/${testId}`, {
+          method: 'DELETE'
+        });
+        if (!res.ok) {
+          alert('Failed to delete test');
+          return;
+        }
+        await fetchTests();
+      } catch (err) {
+        alert('Network error deleting test');
+      }
     }
 
     async function handleCreateTest(e) {
@@ -1601,6 +1717,12 @@
       try {
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/recent-punches`);
         const logs = await res.json();
+        const todayStr = new Date().toDateString();
+        const todayCount = Array.isArray(logs)
+          ? logs.filter(l => l.punch_time && new Date(l.punch_time).toDateString() === todayStr).length
+          : 0;
+        const todayEl = document.getElementById('statTodayPunches');
+        if (todayEl) todayEl.innerText = todayCount;
         const container = document.getElementById('livePunchesList');
 
         if (logs.length === 0) {

@@ -141,6 +141,14 @@ class TestCreate(BaseModel):
     grade: Optional[str] = "All"
 
 
+class TestUpdate(BaseModel):
+    name: Optional[str] = None
+    subject: Optional[str] = None
+    test_date: Optional[str] = None
+    max_marks: Optional[int] = None
+    grade: Optional[str] = None
+
+
 class SingleScoreEntry(BaseModel):
     student_id: str
     marks_obtained: int
@@ -210,7 +218,7 @@ def seed_default_institutes():
             # Seed Teacher if none exist
             if db.query(Teacher).filter(Teacher.institute_id == inst.id).count() == 0:
                 teacher_phone = inst.contact_phone or "9832041529"
-                teacher_name = inst.contact_person or "Arup Sir"
+                teacher_name = inst.contact_person or "Kunal Sir"
                 t1 = Teacher(
                     institute_id=inst.id,
                     name=teacher_name,
@@ -220,13 +228,13 @@ def seed_default_institutes():
                 db.add(t1)
                 db.commit()
 
-            # Ensure Arup Sir (9832041529) is always present for prepx
+            # Ensure Kunal Sir (9832041529) is always present for prepx
             if inst.code.lower() == "prepx":
-                arup = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.phone == "9832041529").first()
-                if not arup:
+                kunal = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.phone == "9832041529").first()
+                if not kunal:
                     db.add(Teacher(
                         institute_id=inst.id,
-                        name="Arup Sir",
+                        name="Kunal Sir",
                         phone="9832041529",
                         subject="Physics & Chemistry",
                     ))
@@ -250,7 +258,7 @@ def seed_default_institutes():
                     description="Wednesday Chemistry doubt clearing class moved to 05:00 PM - 06:30 PM in Room 1.",
                     effective_date="Wednesday 05:00 PM",
                     batch_grade="Class 12",
-                    created_by="Arup Sir",
+                    created_by="Kunal Sir",
                 )
                 a3 = Announcement(
                     institute_id=inst.id,
@@ -267,16 +275,16 @@ def seed_default_institutes():
             # Seed Weekly Timetable if none exist
             if db.query(TimetableSlot).filter(TimetableSlot.institute_id == inst.id).count() == 0:
                 slots = [
-                    TimetableSlot(institute_id=inst.id, day="Monday", subject="Chemistry - Physical", time_slot="04:00 PM - 05:15 PM", teacher="Arup Sir", room="Room 1", grade="All"),
+                    TimetableSlot(institute_id=inst.id, day="Monday", subject="Chemistry - Physical", time_slot="04:00 PM - 05:15 PM", teacher="Kunal Sir", room="Room 1", grade="All"),
                     TimetableSlot(institute_id=inst.id, day="Monday", subject="Mathematics - Calculus", time_slot="05:30 PM - 06:45 PM", teacher="Prof. Roy", room="Room 2", grade="All"),
                     TimetableSlot(institute_id=inst.id, day="Tuesday", subject="Physics - Mechanics", time_slot="04:00 PM - 05:15 PM", teacher="Dr. Verma", room="Room 1", grade="All"),
                     TimetableSlot(institute_id=inst.id, day="Tuesday", subject="Biology / Logic", time_slot="05:30 PM - 06:45 PM", teacher="Ms. Sen", room="Room 3", grade="All"),
-                    TimetableSlot(institute_id=inst.id, day="Wednesday", subject="Chemistry - Lab & Problem Solving", time_slot="04:00 PM - 05:30 PM", teacher="Arup Sir", room="Room 1", grade="All"),
+                    TimetableSlot(institute_id=inst.id, day="Wednesday", subject="Chemistry - Lab & Problem Solving", time_slot="04:00 PM - 05:30 PM", teacher="Kunal Sir", room="Room 1", grade="All"),
                     TimetableSlot(institute_id=inst.id, day="Thursday", subject="Mathematics - Algebra", time_slot="04:00 PM - 05:15 PM", teacher="Prof. Roy", room="Room 2", grade="All"),
                     TimetableSlot(institute_id=inst.id, day="Thursday", subject="Physics - Electrodynamics", time_slot="05:30 PM - 06:45 PM", teacher="Dr. Verma", room="Room 1", grade="All"),
                     TimetableSlot(institute_id=inst.id, day="Friday", subject="Revision & Doubt Clearing", time_slot="04:30 PM - 06:00 PM", teacher="All Faculty", room="Main Hall", grade="All"),
                     TimetableSlot(institute_id=inst.id, day="Saturday", subject="Weekly Test Series", time_slot="10:00 AM - 12:00 PM", teacher="Exam Incharge", room="Hall A", grade="All"),
-                    TimetableSlot(institute_id=inst.id, day="Sunday", subject="Test Discussion & Mentorship", time_slot="10:00 AM - 11:30 AM", teacher="Arup Sir", room="Room 1", grade="All"),
+                    TimetableSlot(institute_id=inst.id, day="Sunday", subject="Test Discussion & Mentorship", time_slot="10:00 AM - 11:30 AM", teacher="Kunal Sir", room="Room 1", grade="All"),
                 ]
                 db.add_all(slots)
                 db.commit()
@@ -801,6 +809,12 @@ def delete_institute_student(
         AttendanceRecord.institute_id == inst.id,
         AttendanceRecord.student_id == student_id,
     ).delete()
+    inst_test_ids = [t.id for t in db.query(Test.id).filter(Test.institute_id == inst.id).all()]
+    if inst_test_ids:
+        db.query(TestScore).filter(
+            TestScore.test_id.in_(inst_test_ids),
+            TestScore.student_id == student_id,
+        ).delete(synchronize_session=False)
     db.delete(student)
     db.commit()
     return {"status": "ok"}
@@ -1369,6 +1383,78 @@ def create_test(
     return {"status": "ok", "test_id": test.id}
 
 
+@app.put("/api/institutes/{institute_code}/tests/{test_id}")
+def update_test(
+    institute_code: str,
+    test_id: int,
+    req: TestUpdate,
+    db: Session = Depends(get_db)
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+
+    test = db.query(Test).filter(Test.institute_id == inst.id, Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    if req.name is not None and req.name.strip():
+        test.name = req.name.strip()
+    if req.subject is not None and req.subject.strip():
+        test.subject = req.subject.strip()
+    if req.grade is not None:
+        test.grade = req.grade.strip() or "All"
+    if req.test_date is not None and req.test_date.strip():
+        try:
+            test.test_date = datetime.strptime(req.test_date.strip()[:10], "%Y-%m-%d")
+        except Exception:
+            pass
+
+    max_marks_changed = False
+    if req.max_marks is not None and req.max_marks > 0 and req.max_marks != test.max_marks:
+        test.max_marks = req.max_marks
+        max_marks_changed = True
+
+    if max_marks_changed:
+        scores = db.query(TestScore).filter(TestScore.test_id == test.id).all()
+        for sc in scores:
+            sc.percentage = round((sc.marks_obtained / test.max_marks) * 100) if test.max_marks > 0 else 0
+
+    db.commit()
+    db.refresh(test)
+    return {
+        "status": "ok",
+        "test": {
+            "id": test.id,
+            "name": test.name,
+            "subject": test.subject,
+            "test_date": test.test_date.strftime("%Y-%m-%d") if test.test_date else None,
+            "max_marks": test.max_marks,
+            "grade": test.grade,
+        },
+    }
+
+
+@app.delete("/api/institutes/{institute_code}/tests/{test_id}")
+def delete_test(
+    institute_code: str,
+    test_id: int,
+    db: Session = Depends(get_db)
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+
+    test = db.query(Test).filter(Test.institute_id == inst.id, Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    db.query(TestScore).filter(TestScore.test_id == test.id).delete()
+    db.delete(test)
+    db.commit()
+    return {"status": "ok"}
+
+
 @app.get("/api/institutes/{institute_code}/tests/{test_id}/scores")
 def get_test_scores(
     institute_code: str,
@@ -1486,6 +1572,34 @@ def submit_test_scores(
         "saved_scores": saved_count,
         "notified_parents": notified_parents,
     }
+
+
+@app.delete("/api/institutes/{institute_code}/tests/{test_id}/scores/{student_id}")
+def delete_test_score(
+    institute_code: str,
+    test_id: int,
+    student_id: str,
+    db: Session = Depends(get_db)
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+
+    test = db.query(Test).filter(Test.institute_id == inst.id, Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    score = (
+        db.query(TestScore)
+        .filter(TestScore.test_id == test.id, TestScore.student_id == student_id)
+        .first()
+    )
+    if not score:
+        raise HTTPException(status_code=404, detail="Test score not found")
+
+    db.delete(score)
+    db.commit()
+    return {"status": "ok"}
 
 
 @app.get("/api/institutes/{institute_code}/students/{student_id}/tests")
@@ -1617,6 +1731,25 @@ def add_teacher(
     db.commit()
     db.refresh(teacher)
     return {"status": "ok", "teacher_id": teacher.id}
+
+
+@app.delete("/api/institutes/{institute_code}/teachers/{teacher_id}")
+def delete_teacher(
+    institute_code: str,
+    teacher_id: int,
+    db: Session = Depends(get_db)
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+
+    teacher = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.id == teacher_id).first()
+    if not teacher:
+        raise HTTPException(status_code=404, detail="Faculty member not found")
+
+    db.delete(teacher)
+    db.commit()
+    return {"status": "ok"}
 
 
 @app.get("/ping", response_class=PlainTextResponse)
