@@ -4475,15 +4475,13 @@ export default function App() {
                   behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                   style={{ flex: 1 }}
                 >
-                  <TouchableOpacity
-                    style={styles.teacherModalBackdrop}
-                    activeOpacity={1}
-                    onPress={() => setEditingTest(null)}
-                  >
-                    <View
-                      style={styles.teacherModalCard}
-                      onStartShouldSetResponder={() => true}
-                    >
+                  <View style={styles.teacherModalBackdrop}>
+                    <TouchableOpacity
+                      style={StyleSheet.absoluteFillObject}
+                      activeOpacity={1}
+                      onPress={() => setEditingTest(null)}
+                    />
+                    <View style={[styles.teacherModalCard, { maxHeight: '85%' }]}>
                       <View style={styles.dropdownModalHeader}>
                         <View style={{ flex: 1 }}>
                           <Text style={styles.dropdownModalTitle}>Edit Test Details</Text>
@@ -4497,7 +4495,13 @@ export default function App() {
                         </TouchableOpacity>
                       </View>
 
-                      <ScrollView style={{ marginTop: 12 }} keyboardShouldPersistTaps="handled">
+                      <ScrollView
+                        style={{ marginTop: 12, flexShrink: 1 }}
+                        contentContainerStyle={{ paddingBottom: 12 }}
+                        keyboardShouldPersistTaps="handled"
+                        nestedScrollEnabled={true}
+                        showsVerticalScrollIndicator={true}
+                      >
                         <Text style={styles.formLabel}>TEST TITLE *</Text>
                         <TextInput
                           style={styles.textInputFull}
@@ -4565,7 +4569,7 @@ export default function App() {
                         </View>
                       </ScrollView>
                     </View>
-                  </TouchableOpacity>
+                  </View>
                 </KeyboardAvoidingView>
               </Modal>
 
@@ -4576,15 +4580,13 @@ export default function App() {
                 animationType="fade"
                 onRequestClose={() => setCumModalVisible(false)}
               >
-                <TouchableOpacity
-                  style={styles.teacherModalBackdrop}
-                  activeOpacity={1}
-                  onPress={() => setCumModalVisible(false)}
-                >
-                  <View
-                    style={[styles.teacherModalCard, { maxHeight: '85%' }]}
-                    onStartShouldSetResponder={() => true}
-                  >
+                <View style={styles.teacherModalBackdrop}>
+                  <TouchableOpacity
+                    style={StyleSheet.absoluteFillObject}
+                    activeOpacity={1}
+                    onPress={() => setCumModalVisible(false)}
+                  />
+                  <View style={[styles.teacherModalCard, { maxHeight: '85%' }]}>
                     <View style={styles.dropdownModalHeader}>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.dropdownModalTitle} numberOfLines={1}>
@@ -4602,7 +4604,12 @@ export default function App() {
                       </TouchableOpacity>
                     </View>
 
-                    <ScrollView style={{ marginTop: 12 }} showsVerticalScrollIndicator={false}>
+                    <ScrollView
+                      style={{ marginTop: 12, flexShrink: 1 }}
+                      contentContainerStyle={{ paddingBottom: 16 }}
+                      nestedScrollEnabled={true}
+                      showsVerticalScrollIndicator={true}
+                    >
                       {cumModalLoading ? (
                         <View style={{ paddingVertical: 32, alignItems: 'center' }}>
                           <ActivityIndicator size="large" color="#4F46E5" />
@@ -4731,7 +4738,7 @@ export default function App() {
                       )}
                     </ScrollView>
                   </View>
-                </TouchableOpacity>
+                </View>
               </Modal>
             </View>
           )}
