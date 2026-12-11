@@ -1,7 +1,9 @@
 import os
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, create_engine, UniqueConstraint, text, inspect
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from dotenv import load_dotenv
 
@@ -20,8 +22,20 @@ DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./attendance.db")
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
-connect_args = {"check_same_thread": False} if "sqlite" in DATABASE_URL else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args)
+is_sqlite = "sqlite" in DATABASE_URL
+connect_args = {"check_same_thread": False} if is_sqlite else {}
+engine_kwargs = {"connect_args": connect_args}
+if not is_sqlite:
+    # Keep per-worker connections tiny for Supabase session pooler (max 15 total clients)
+    engine_kwargs.update({
+        "pool_size": int(os.getenv("DB_POOL_SIZE", "2")),
+        "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "1")),
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+        "pool_timeout": 15,
+    })
+
+engine = create_engine(DATABASE_URL, **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -161,7 +175,16 @@ class TestScore(Base):
 
 
 def init_db():
-    Base.metadata.create_all(bind=engine)
+    # Retry briefly if Supabase pooler is draining connections from an overlapping deploy
+    for attempt in range(5):
+        try:
+            Base.metadata.create_all(bind=engine)
+            break
+        except OperationalError as e:
+            if attempt == 4:
+                raise
+            print(f"DB startup retry ({attempt + 1}/4) after transient error: {e}")
+            time.sleep(2)
 
     # Safe schema migration — adds missing columns without breaking startup
     is_sqlite = "sqlite" in DATABASE_URL
