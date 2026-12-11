@@ -1,8 +1,10 @@
 import os
+import threading
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, create_engine, UniqueConstraint, text, inspect
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from sqlalchemy.pool import NullPool
@@ -26,9 +28,22 @@ if DATABASE_URL.startswith("postgres://"):
 is_sqlite = "sqlite" in DATABASE_URL
 connect_args = {"check_same_thread": False} if is_sqlite else {}
 engine_kwargs = {"connect_args": connect_args}
+engine_target = DATABASE_URL
+
 if not is_sqlite:
+    parsed_url = make_url(DATABASE_URL)
+    # Supabase Session Pooler (port 5432) caps total clients at 15 (EMAXCONNSESSION).
+    # Transaction Pooler (port 6543) on the exact same Supabase pooler host supports 200+ clients.
+    if (
+        parsed_url.host
+        and "pooler.supabase.com" in parsed_url.host
+        and parsed_url.port == 5432
+        and os.getenv("SUPABASE_USE_TX_POOLER", "true").lower() == "true"
+    ):
+        parsed_url = parsed_url.set(port=6543)
+        engine_target = parsed_url
+
     # Supabase Supavisor already pools connections; NullPool closes idle clients immediately
-    # so multiple Gunicorn workers and overlapping deploys don't hit EMAXCONNSESSION (limit 15).
     use_null_pool = os.getenv("DB_USE_NULL_POOL", "true").lower() == "true"
     if use_null_pool:
         engine_kwargs["poolclass"] = NullPool
@@ -40,10 +55,11 @@ if not is_sqlite:
             "pool_recycle": 300,
             "pool_timeout": 15,
         })
-    if ":6543" in DATABASE_URL and "psycopg" in DATABASE_URL:
+
+    if parsed_url.port == 6543 and parsed_url.drivername == "postgresql+psycopg":
         connect_args["prepare_threshold"] = None
 
-engine = create_engine(DATABASE_URL, **engine_kwargs)
+engine = create_engine(engine_target, **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -239,21 +255,38 @@ def _run_init_db():
             print(f"Attendance deduplication skipped: {e}")
 
 
-def init_db():
-    # Retry briefly if Supabase pooler is draining connections from an overlapping deploy
-    for attempt in range(8):
-        try:
-            _run_init_db()
-            return
-        except OperationalError as e:
-            engine.dispose()
-            if attempt == 7:
-                raise
-            print(f"DB startup retry ({attempt + 1}/7) after transient error: {e}")
-            time.sleep(3)
+_init_lock = threading.Lock()
+_db_initialized = False
+
+
+def init_db(raise_on_error: bool = True) -> bool:
+    global _db_initialized
+    if _db_initialized:
+        return True
+    with _init_lock:
+        if _db_initialized:
+            return True
+        # Retry briefly if Supabase pooler is draining connections from an overlapping deploy
+        for attempt in range(5):
+            try:
+                _run_init_db()
+                _db_initialized = True
+                return True
+            except OperationalError as e:
+                engine.dispose()
+                if attempt == 4:
+                    if raise_on_error:
+                        raise
+                    print(f"DB startup deferred after transient error: {e}")
+                    return False
+                print(f"DB startup retry ({attempt + 1}/4) after transient error: {e}")
+                time.sleep(2)
+    return False
 
 
 def get_db():
+    if not _db_initialized:
+        init_db(raise_on_error=True)
     db = SessionLocal()
     try:
         yield db

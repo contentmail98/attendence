@@ -60,8 +60,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("MultiTenantServer")
 
-# Initialize database tables
-init_db()
+# Initialize database tables (non-fatal if DB pool is still draining during deploy swap)
+_db_ready_at_boot = init_db(raise_on_error=False)
 
 app = FastAPI(
     title="Multi-Tenant Biometric Attendance Platform",
@@ -368,7 +368,8 @@ def seed_default_institutes():
         engine.dispose()
 
 
-seed_default_institutes()
+if _db_ready_at_boot:
+    seed_default_institutes()
 
 
 # ---------------------------------------------------------
