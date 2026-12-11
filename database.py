@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, create_engine, UniqueConstraint, text, inspect
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
+from sqlalchemy.pool import NullPool
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -26,14 +27,21 @@ is_sqlite = "sqlite" in DATABASE_URL
 connect_args = {"check_same_thread": False} if is_sqlite else {}
 engine_kwargs = {"connect_args": connect_args}
 if not is_sqlite:
-    # Keep per-worker connections tiny for Supabase session pooler (max 15 total clients)
-    engine_kwargs.update({
-        "pool_size": int(os.getenv("DB_POOL_SIZE", "2")),
-        "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "1")),
-        "pool_pre_ping": True,
-        "pool_recycle": 300,
-        "pool_timeout": 15,
-    })
+    # Supabase Supavisor already pools connections; NullPool closes idle clients immediately
+    # so multiple Gunicorn workers and overlapping deploys don't hit EMAXCONNSESSION (limit 15).
+    use_null_pool = os.getenv("DB_USE_NULL_POOL", "true").lower() == "true"
+    if use_null_pool:
+        engine_kwargs["poolclass"] = NullPool
+    else:
+        engine_kwargs.update({
+            "pool_size": int(os.getenv("DB_POOL_SIZE", "2")),
+            "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "1")),
+            "pool_pre_ping": True,
+            "pool_recycle": 300,
+            "pool_timeout": 15,
+        })
+    if ":6543" in DATABASE_URL and "psycopg" in DATABASE_URL:
+        connect_args["prepare_threshold"] = None
 
 engine = create_engine(DATABASE_URL, **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -174,17 +182,8 @@ class TestScore(Base):
     test = relationship("Test", back_populates="scores")
 
 
-def init_db():
-    # Retry briefly if Supabase pooler is draining connections from an overlapping deploy
-    for attempt in range(5):
-        try:
-            Base.metadata.create_all(bind=engine)
-            break
-        except OperationalError as e:
-            if attempt == 4:
-                raise
-            print(f"DB startup retry ({attempt + 1}/4) after transient error: {e}")
-            time.sleep(2)
+def _run_init_db():
+    Base.metadata.create_all(bind=engine)
 
     # Safe schema migration — adds missing columns without breaking startup
     is_sqlite = "sqlite" in DATABASE_URL
@@ -238,6 +237,20 @@ def init_db():
             conn.commit()
         except Exception as e:
             print(f"Attendance deduplication skipped: {e}")
+
+
+def init_db():
+    # Retry briefly if Supabase pooler is draining connections from an overlapping deploy
+    for attempt in range(8):
+        try:
+            _run_init_db()
+            return
+        except OperationalError as e:
+            engine.dispose()
+            if attempt == 7:
+                raise
+            print(f"DB startup retry ({attempt + 1}/7) after transient error: {e}")
+            time.sleep(3)
 
 
 def get_db():
