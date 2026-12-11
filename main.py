@@ -456,6 +456,9 @@ def legacy_all_students(db: Session = Depends(get_db)):
             "parent_name": s.parent_name,
             "parent_phone": s.parent_phone,
             "parent_fcm_token": s.parent_fcm_token,
+            "last_login_at": format_punch_time(s.last_login_at),
+            "app_connected": bool(s.parent_fcm_token or s.last_login_at),
+            "push_connected": bool(s.parent_fcm_token),
         }
         for s in students
     ]
@@ -816,6 +819,9 @@ def get_institute_students(institute_code: str, db: Session = Depends(get_db)):
             "parent_name": s.parent_name,
             "parent_phone": s.parent_phone,
             "parent_fcm_token": s.parent_fcm_token,
+            "last_login_at": format_punch_time(s.last_login_at),
+            "app_connected": bool(s.parent_fcm_token or s.last_login_at),
+            "push_connected": bool(s.parent_fcm_token),
         }
         for s in students
     ]
@@ -995,6 +1001,12 @@ def institute_unified_login(
             detail=f"Mobile number '{clean_phone}' is not registered as a Teacher or Parent under {inst.name}."
         )
 
+    if students:
+        login_now = get_ist_now()
+        for s in students:
+            s.last_login_at = login_now
+        db.commit()
+
     teacher_data = None
     if teachers:
         t = teachers[0]
@@ -1071,17 +1083,23 @@ def get_parent_students_by_institute(
 
 @app.post("/api/parents/register-token")
 def register_parent_token(req: ParentTokenRegister, db: Session = Depends(get_db)):
-    inst = db.query(Institute).filter(Institute.code == req.institute_code.lower()).first()
+    clean_code = req.institute_code.lower().strip()
+    clean_phone = req.parent_phone.strip()
+    clean_token = req.expo_push_token.strip()
+
+    inst = db.query(Institute).filter(Institute.code == clean_code).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Invalid Institute Code")
 
     students = (
         db.query(Student)
-        .filter(Student.institute_id == inst.id, Student.parent_phone == req.parent_phone)
+        .filter(Student.institute_id == inst.id, Student.parent_phone == clean_phone)
         .all()
     )
     for s in students:
-        s.parent_fcm_token = req.expo_push_token
+        s.parent_fcm_token = clean_token
+        if not s.last_login_at:
+            s.last_login_at = get_ist_now()
     db.commit()
     return {"status": "ok", "updated": len(students)}
 

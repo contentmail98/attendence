@@ -73,6 +73,7 @@ class Student(Base):
     parent_name = Column(String, nullable=True)
     parent_phone = Column(String, index=True, nullable=False)
     parent_fcm_token = Column(String, nullable=True)  # Device token for push notifications
+    last_login_at = Column(DateTime, nullable=True)  # Timestamp when parent last logged into the app
     created_at = Column(DateTime, default=get_ist_now)
 
     # Scoped uniqueness: Student ID must be unique within an institute
@@ -170,6 +171,7 @@ def init_db():
         ],
         "students": [
             ("institute_id", "INTEGER DEFAULT 1"),
+            ("last_login_at", "DATETIME" if is_sqlite else "TIMESTAMP WITHOUT TIME ZONE"),
         ],
         "attendance_records": [
             ("institute_id", "INTEGER DEFAULT 1"),

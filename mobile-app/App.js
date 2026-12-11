@@ -19,6 +19,7 @@ import {
   KeyboardAvoidingView,
   Keyboard,
   BackHandler,
+  AppState,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
@@ -713,6 +714,9 @@ export default function App() {
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [instituteMeta, setInstituteMeta] = useState(null);
   const [deviceToken, setDeviceToken] = useState(null);
+  const [pushStatus, setPushStatus] = useState('checking');
+  const [pushErrorReason, setPushErrorReason] = useState('');
+  const [loginSlowHint, setLoginSlowHint] = useState(false);
 
   // Active navigation tab (Default to icon-based 'home')
   // Parent Tabs: 'home' | 'attendance' | 'announcements' | 'timetable' | 'tests'
@@ -877,23 +881,64 @@ export default function App() {
   const [editTestGrade, setEditTestGrade] = useState('All');
   const [editTestSubmitting, setEditTestSubmitting] = useState(false);
 
-  // Sync push token to server
+  // Sync push token to server with retry (handles Render cold starts & transient network drops)
   const syncPushTokenToServer = useCallback(async (tokenToSync, instCode, userPhone) => {
-    if (!tokenToSync || !instCode || !userPhone) return;
-    try {
-      await fetch(`${SERVER_URL}/api/parents/register-token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          institute_code: instCode.trim().toLowerCase(),
-          parent_phone: userPhone.trim(),
-          expo_push_token: tokenToSync,
-        }),
-      });
-      console.log('Push token synced to server for:', userPhone);
-    } catch (e) {
-      console.log('Push token sync error:', e);
+    if (!tokenToSync || !instCode || !userPhone) return false;
+    const cleanCode = instCode.trim().toLowerCase();
+    const cleanPhone = userPhone.trim();
+    let lastErr = null;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetchWithTimeout(
+          `${SERVER_URL}/api/parents/register-token`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              institute_code: cleanCode,
+              parent_phone: cleanPhone,
+              expo_push_token: tokenToSync,
+            }),
+          },
+          15000
+        );
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.detail || `Server returned status ${res.status}`);
+        }
+
+        setPushStatus('connected');
+        setPushErrorReason('');
+        console.log('Push token synced to server for:', cleanPhone);
+        return true;
+      } catch (e) {
+        lastErr = e;
+        console.log(`Push token sync attempt ${attempt + 1} error:`, e?.message || e);
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        }
+      }
     }
+
+    setPushStatus('sync_failed');
+    setPushErrorReason(lastErr?.message || 'Could not sync push token with server.');
+    return false;
+  }, []);
+
+  const ensurePushToken = useCallback(async () => {
+    setPushStatus('checking');
+    const result = await registerForPushNotificationsAsync();
+    if (result?.token) {
+      setDeviceToken(result.token);
+      setPushStatus('connected');
+      setPushErrorReason('');
+      return result.token;
+    }
+    setPushStatus(result?.status || 'error');
+    setPushErrorReason(result?.reason || 'Unable to generate push notification token.');
+    return null;
   }, []);
 
   // Restore session on app launch
@@ -915,7 +960,7 @@ export default function App() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ phone: savedPhone.trim() }),
               },
-              8000
+              35000
             );
 
             if (res.ok) {
@@ -941,6 +986,10 @@ export default function App() {
               }
 
               setIsLoggedIn(true);
+
+              if (data.roles?.includes('parent') && !deviceToken) {
+                await ensurePushToken();
+              }
             }
           }
         }
@@ -975,19 +1024,31 @@ export default function App() {
     checkForOTAUpdate();
   }, []);
 
-  // Register push notifications
+  // Register push notifications on launch
   useEffect(() => {
-    registerForPushNotificationsAsync().then((token) => {
-      if (token) setDeviceToken(token);
-    });
-  }, []);
+    ensurePushToken();
+  }, [ensurePushToken]);
 
-  // Keep server updated with push token
+  // Re-check push registration when returning from Settings / background
   useEffect(() => {
-    if (isLoggedIn && deviceToken && instituteCode && phone) {
+    const sub = AppState.addEventListener('change', async (nextState) => {
+      if (nextState === 'active' && isLoggedIn && roles.includes('parent')) {
+        if (!deviceToken) {
+          await ensurePushToken();
+        } else if (pushStatus !== 'connected' && instituteCode && phone) {
+          syncPushTokenToServer(deviceToken, instituteCode, phone);
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [isLoggedIn, roles, deviceToken, pushStatus, instituteCode, phone, ensurePushToken, syncPushTokenToServer]);
+
+  // Keep server updated with push token for parent accounts
+  useEffect(() => {
+    if (isLoggedIn && deviceToken && instituteCode && phone && roles.includes('parent')) {
       syncPushTokenToServer(deviceToken, instituteCode, phone);
     }
-  }, [isLoggedIn, deviceToken, instituteCode, phone, syncPushTokenToServer]);
+  }, [isLoggedIn, deviceToken, instituteCode, phone, roles, syncPushTokenToServer]);
 
   // Live polling for biometric attendance updates
   useEffect(() => {
@@ -1058,7 +1119,6 @@ export default function App() {
   }, [isLoggedIn, activeRole, instituteCode]);
 
   async function registerForPushNotificationsAsync() {
-    let token = null;
     if (Platform.OS === 'android') {
       try {
         await Notifications.setNotificationChannelAsync('attendance-alerts', {
@@ -1077,33 +1137,73 @@ export default function App() {
       }
     }
 
-    if (Device.isDevice) {
-      try {
-        const { status: existingStatus } = await Notifications.getPermissionsAsync();
-        let finalStatus = existingStatus;
-        if (existingStatus !== 'granted') {
-          const { status } = await Notifications.requestPermissionsAsync();
-          finalStatus = status;
-        }
-
-        if (finalStatus !== 'granted') return null;
-
-        const projectId =
-          Constants?.expoConfig?.extra?.eas?.projectId ??
-          Constants?.easConfig?.projectId;
-
-        try {
-          const expoTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
-          token = expoTokenData?.data;
-        } catch (pushErr) {
-          const fallbackToken = await Notifications.getExpoPushTokenAsync();
-          token = fallbackToken?.data;
-        }
-      } catch (deviceErr) {
-        console.error('Push registration error:', deviceErr);
-      }
+    if (!Device.isDevice) {
+      return {
+        token: null,
+        status: 'unavailable',
+        reason: 'Push alerts require a physical Android/iPhone device.',
+      };
     }
-    return token;
+
+    try {
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      let finalStatus = existingStatus;
+      if (existingStatus !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+
+      if (finalStatus !== 'granted') {
+        return {
+          token: null,
+          status: 'denied',
+          reason: 'Notifications are disabled. Enable them in phone Settings to stay connected.',
+        };
+      }
+
+      const projectId =
+        Constants?.expoConfig?.extra?.eas?.projectId ??
+        Constants?.easConfig?.projectId;
+
+      let token = null;
+      try {
+        const expoTokenData = await Notifications.getExpoPushTokenAsync(
+          projectId ? { projectId } : undefined
+        );
+        token = expoTokenData?.data || null;
+      } catch (pushErr) {
+        try {
+          const fallbackToken = await Notifications.getExpoPushTokenAsync();
+          token = fallbackToken?.data || null;
+        } catch (fallbackErr) {
+          return {
+            token: null,
+            status: 'error',
+            reason:
+              fallbackErr?.message ||
+              pushErr?.message ||
+              'Failed to generate push token. Make sure you are using the latest app build.',
+          };
+        }
+      }
+
+      if (!token) {
+        return {
+          token: null,
+          status: 'error',
+          reason: 'Device returned an empty push token.',
+        };
+      }
+
+      return { token, status: 'connected', reason: '' };
+    } catch (deviceErr) {
+      console.error('Push registration error:', deviceErr);
+      return {
+        token: null,
+        status: 'error',
+        reason: deviceErr?.message || 'Push registration failed on this device.',
+      };
+    }
   }
 
   // Unified Login
@@ -1121,6 +1221,8 @@ export default function App() {
     }
 
     setLoading(true);
+    setLoginSlowHint(false);
+    const slowTimer = setTimeout(() => setLoginSlowHint(true), 5000);
     try {
       const res = await fetchWithTimeout(
         `${SERVER_URL}/api/institutes/${cleanCode}/auth/login`,
@@ -1129,7 +1231,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ phone: cleanPhone }),
         },
-        10000
+        40000
       );
 
       if (!res.ok) {
@@ -1174,12 +1276,14 @@ export default function App() {
         })
       );
 
-      if (deviceToken) {
-        syncPushTokenToServer(deviceToken, cleanCode, cleanPhone);
+      if (userRoles.includes('parent') && !deviceToken) {
+        await ensurePushToken();
       }
     } catch (err) {
       Alert.alert('Login Failed', err.message || 'Unable to connect to server.');
     } finally {
+      clearTimeout(slowTimer);
+      setLoginSlowHint(false);
       setLoading(false);
     }
   };
@@ -1372,11 +1476,13 @@ export default function App() {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     if (activeRole === 'parent' && selectedStudent) {
+      const resolvedToken = deviceToken || (await ensurePushToken());
       await Promise.all([
         fetchAttendance(selectedStudent.student_id, instituteCode),
         fetchAnnouncements(instituteCode),
         fetchTimetable(instituteCode),
         fetchCumulativeTests(selectedStudent.student_id, instituteCode),
+        resolvedToken ? syncPushTokenToServer(resolvedToken, instituteCode, phone) : Promise.resolve(),
       ]);
     } else if (activeRole === 'teacher') {
       await Promise.all([
@@ -1389,7 +1495,7 @@ export default function App() {
       ]);
     }
     setRefreshing(false);
-  }, [activeRole, selectedStudent, instituteCode]);
+  }, [activeRole, selectedStudent, instituteCode, phone, deviceToken, ensurePushToken, syncPushTokenToServer]);
 
   // Test sound function
   const handleTestSound = async () => {
@@ -2179,7 +2285,14 @@ export default function App() {
                 activeOpacity={0.85}
               >
                 {loading ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <ActivityIndicator color="#FFFFFF" />
+                    {loginSlowHint && (
+                      <Text style={[styles.signInButtonText, { fontSize: 13 }]}>
+                        Waking up server...
+                      </Text>
+                    )}
+                  </View>
                 ) : (
                   <Text style={styles.signInButtonText}>Enter Institute Portal</Text>
                 )}
@@ -2353,6 +2466,44 @@ export default function App() {
                       <StatusCrest status={todayLatest ? todayLatest.punch_type : 'NONE'} size={40} />
                     </View>
                   </View>
+
+                  {/* Push Alert Connection Warning Banner (shown when token is missing or sync failed) */}
+                  {(pushStatus === 'denied' ||
+                    pushStatus === 'error' ||
+                    pushStatus === 'sync_failed' ||
+                    pushStatus === 'unavailable') && (
+                    <View style={styles.pushAlertBanner}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.pushAlertTitle}>Push Alerts Not Connected</Text>
+                        <Text style={styles.pushAlertDesc}>
+                          {pushErrorReason || 'Enable notifications to receive instant check-in/out alerts.'}
+                        </Text>
+                      </View>
+                      <View style={styles.pushAlertActions}>
+                        {pushStatus === 'denied' && (
+                          <TouchableOpacity
+                            style={styles.pushAlertBtnSecondary}
+                            onPress={() => Linking.openSettings()}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={styles.pushAlertBtnSecondaryText}>Settings</Text>
+                          </TouchableOpacity>
+                        )}
+                        <TouchableOpacity
+                          style={styles.pushAlertBtnPrimary}
+                          onPress={async () => {
+                            const t = deviceToken || (await ensurePushToken());
+                            if (t && instituteCode && phone) {
+                              await syncPushTokenToServer(t, instituteCode, phone);
+                            }
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.pushAlertBtnPrimaryText}>Retry</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
 
                   {/* Section Title */}
                   <View style={styles.sectionHeaderRow}>
@@ -2911,7 +3062,7 @@ export default function App() {
               {/* ================= TEACHER TAB: HOME (ICON-BASED DASHBOARD) ================= */}
               {teacherTab === 'home' && (() => {
                 const uniqueParentsCount = new Set(allStudents.map((s) => s.parent_phone).filter(Boolean)).size;
-                const appConnectedCount = allStudents.filter((s) => !!s.parent_fcm_token).length;
+                const appConnectedCount = allStudents.filter((s) => !!(s.app_connected || s.parent_fcm_token)).length;
                 const todayStr = new Date().toDateString();
                 const todayPunchesCount = livePunches.filter(
                   (p) => p.punch_time && new Date(p.punch_time).toDateString() === todayStr
@@ -3552,7 +3703,8 @@ export default function App() {
                     </View>
                   ) : (
                     filteredStudents.map((s) => {
-                      const isConnected = !!s.parent_fcm_token;
+                      const isConnected = !!(s.app_connected || s.parent_fcm_token);
+                      const hasPush = !!s.parent_fcm_token;
                       return (
                         <View key={s.student_id} style={styles.directoryCard}>
                           <View style={styles.directoryCardTop}>
@@ -3565,6 +3717,7 @@ export default function App() {
                               </View>
                               <Text style={styles.directorySub}>
                                 {s.grade || 'General'} • Parent: {s.parent_name || 'Parent'} ({s.parent_phone})
+                                {isConnected && !hasPush ? ' • Push off' : ''}
                               </Text>
                             </View>
                             <View style={[styles.appStatusPill, isConnected ? styles.appStatusConnected : styles.appStatusPending]}>
@@ -6990,5 +7143,56 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     color: '#4338CA',
+  },
+  pushAlertBanner: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  pushAlertTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#92400E',
+    marginBottom: 2,
+  },
+  pushAlertDesc: {
+    fontSize: 11.5,
+    color: '#78350F',
+    lineHeight: 16,
+  },
+  pushAlertActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pushAlertBtnPrimary: {
+    backgroundColor: '#D97706',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  pushAlertBtnPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  pushAlertBtnSecondary: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D97706',
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  pushAlertBtnSecondaryText: {
+    color: '#92400E',
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

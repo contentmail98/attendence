@@ -971,7 +971,7 @@
       }
 
       tbody.innerHTML = list.map(s => {
-        const isConnected = !!s.parent_fcm_token;
+        const isConnected = !!(s.app_connected || s.parent_fcm_token);
         const statusBadge = isConnected
           ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800"><i class="fa-solid fa-circle-check text-[10px]"></i> Connected</span>`
           : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800"><i class="fa-regular fa-clock text-[10px]"></i> Pending Login</span>`;
@@ -1810,7 +1810,7 @@
       document.getElementById('statStudents').innerText = studentsList.length;
       const parents = new Set(studentsList.map(s => s.parent_phone)).size;
       document.getElementById('statParents').innerText = parents;
-      const connected = studentsList.filter(s => !!s.parent_fcm_token).length;
+      const connected = studentsList.filter(s => !!(s.app_connected || s.parent_fcm_token)).length;
       document.getElementById('statConnected').innerText = connected;
     }
 

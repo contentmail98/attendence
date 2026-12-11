@@ -299,7 +299,7 @@
       }
 
       tbody.innerHTML = students.map(s => {
-        const hasToken = !!s.parent_fcm_token;
+        const hasToken = !!(s.app_connected || s.parent_fcm_token);
         const appStatusBadge = hasToken 
           ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
                <i class="fa-solid fa-circle-check text-[10px]"></i> App Connected
