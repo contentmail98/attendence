@@ -241,18 +241,79 @@ def _run_init_db():
                 except Exception as e:
                     print(f"Migration skipped [{table}.{col_name}]: {e}")
 
-        # Clean up historical duplicate attendance punches (same institute, student, timestamp, type)
+        # Clean up historical duplicate attendance punches within the 5-minute debounce buffer
+        # (including same-second ENTRY/EXIT bursts) and re-normalize affected days.
+        try:
+            debounce_seconds = float(os.getenv("DEBOUNCE_MINUTES", "5.0")) * 60.0
+            rows = conn.execute(text(
+                "SELECT id, institute_id, student_id, punch_time, punch_type, is_early_exit "
+                "FROM attendance_records "
+                "ORDER BY institute_id ASC, student_id ASC, punch_time ASC, id ASC"
+            )).fetchall()
+
+            def _as_dt(val):
+                if isinstance(val, datetime):
+                    return val
+                return datetime.fromisoformat(str(val))
+
+            last_kept_by_student = {}
+            dup_ids = []
+            affected_days = set()
+
+            for row in rows:
+                row_id, inst_id, sid, raw_pt, ptype, early = row
+                pt = _as_dt(raw_pt)
+                key = (inst_id, sid)
+                prev_pt = last_kept_by_student.get(key)
+                if prev_pt is not None:
+                    delta = (pt - prev_pt).total_seconds()
+                    is_same_ts = pt == prev_pt
+                    if is_same_ts or (not bool(early) and delta < debounce_seconds):
+                        dup_ids.append(row_id)
+                        affected_days.add((inst_id, sid, pt.strftime("%Y-%m-%d")))
+                        continue
+                last_kept_by_student[key] = pt
+
+            if dup_ids:
+                for i in range(0, len(dup_ids), 200):
+                    chunk = dup_ids[i:i + 200]
+                    placeholders = ", ".join(f":id_{j}" for j in range(len(chunk)))
+                    params = {f"id_{j}": val for j, val in enumerate(chunk)}
+                    conn.execute(text(f"DELETE FROM attendance_records WHERE id IN ({placeholders})"), params)
+
+                for inst_id, sid, day_str in affected_days:
+                    day_start = datetime.strptime(day_str, "%Y-%m-%d")
+                    day_end = datetime(day_start.year, day_start.month, day_start.day, 23, 59, 59, 999999)
+                    day_rows = conn.execute(text(
+                        "SELECT id, punch_type, is_early_exit FROM attendance_records "
+                        "WHERE institute_id = :inst_id AND student_id = :sid "
+                        "AND punch_time >= :day_start AND punch_time <= :day_end "
+                        "ORDER BY punch_time ASC, id ASC"
+                    ), {"inst_id": inst_id, "sid": sid, "day_start": day_start, "day_end": day_end}).fetchall()
+                    expected = "ENTRY"
+                    for dr_id, dr_type, dr_early in day_rows:
+                        new_type = "EXIT" if bool(dr_early) else expected
+                        if dr_type != new_type:
+                            conn.execute(
+                                text("UPDATE attendance_records SET punch_type = :pt WHERE id = :id"),
+                                {"pt": new_type, "id": dr_id},
+                            )
+                        expected = "ENTRY" if new_type == "EXIT" else "EXIT"
+
+                conn.commit()
+                print(f"Cleaned up {len(dup_ids)} duplicate attendance punches within {debounce_seconds:.0f}s buffer.")
+        except Exception as e:
+            print(f"Attendance deduplication skipped: {e}")
+
+        # Prevent exact same-timestamp duplicate punches at the database level
         try:
             conn.execute(text(
-                "DELETE FROM attendance_records "
-                "WHERE id NOT IN ("
-                "  SELECT MIN(id) FROM attendance_records "
-                "  GROUP BY institute_id, student_id, punch_time, punch_type"
-                ")"
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_inst_student_time "
+                "ON attendance_records (institute_id, student_id, punch_time)"
             ))
             conn.commit()
         except Exception as e:
-            print(f"Attendance deduplication skipped: {e}")
+            print(f"Attendance unique index skipped: {e}")
 
 
 _init_lock = threading.Lock()

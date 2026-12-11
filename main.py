@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func
 import uvicorn
 from dotenv import load_dotenv
@@ -90,6 +91,43 @@ def _get_punch_lock(institute_id: int, student_id: str) -> threading.Lock:
         if key not in _punch_locks:
             _punch_locks[key] = threading.Lock()
         return _punch_locks[key]
+
+
+def _deduplicate_punches_by_buffer(items, get_record=lambda x: x, buffer_minutes: float = DEBOUNCE_MINUTES):
+    """Filter out duplicate punches for the same student within the debounce buffer, keeping the earliest."""
+    debounce_seconds = buffer_minutes * 60.0
+    ordered = sorted(
+        items,
+        key=lambda item: (
+            get_record(item).punch_time or datetime.min,
+            get_record(item).id or 0,
+        ),
+    )
+    last_kept_by_student: Dict[str, datetime] = {}
+    kept = []
+    for item in ordered:
+        rec = get_record(item)
+        pt = rec.punch_time
+        if pt is None:
+            kept.append(item)
+            continue
+        prev_pt = last_kept_by_student.get(rec.student_id)
+        if prev_pt is not None:
+            is_same_ts = pt == prev_pt
+            delta = (pt - prev_pt).total_seconds()
+            if is_same_ts or (not bool(rec.is_early_exit) and delta < debounce_seconds):
+                continue
+        last_kept_by_student[rec.student_id] = pt
+        kept.append(item)
+
+    kept.sort(
+        key=lambda item: (
+            get_record(item).punch_time or datetime.min,
+            get_record(item).id or 0,
+        ),
+        reverse=True,
+    )
+    return kept
 
 
 # ---------------------------------------------------------
@@ -703,7 +741,17 @@ async def receive_biometric_event(
                 device_name=device_name,
             )
             db.add(record)
-            db.flush()
+            try:
+                db.flush()
+            except IntegrityError:
+                db.rollback()
+                logger.warning(
+                    "Unique timestamp constraint ignored duplicate punch for student %s in %s at %s",
+                    student_id,
+                    inst.name,
+                    now.isoformat(),
+                )
+                return {"status": "success", "processed": False, "punch_type": "DEBOUNCED"}
 
             # If an offline/delayed punch arrived before later punches on the same day,
             # re-normalize the day's chronological ENTRY/EXIT alternation
@@ -739,7 +787,35 @@ async def receive_biometric_event(
                         dr.punch_type = expected
                         expected = "EXIT" if expected == "ENTRY" else "ENTRY"
 
-            db.commit()
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                return {"status": "success", "processed": False, "punch_type": "DEBOUNCED"}
+
+            # Cross-worker 5-minute safety check: if another process committed an earlier punch
+            # within the debounce window concurrently, roll back this later duplicate.
+            earliest_nearby = (
+                db.query(AttendanceRecord)
+                .filter(
+                    AttendanceRecord.institute_id == inst.id,
+                    AttendanceRecord.student_id == student_id,
+                    AttendanceRecord.punch_time >= (now - debounce_window),
+                    AttendanceRecord.punch_time <= (now + debounce_window),
+                )
+                .order_by(AttendanceRecord.punch_time.asc(), AttendanceRecord.id.asc())
+                .first()
+            )
+            if earliest_nearby and earliest_nearby.id != record.id and earliest_nearby.id < record.id:
+                db.delete(record)
+                db.commit()
+                logger.warning(
+                    "Cross-worker debounce removed duplicate punch for student %s in %s at %s",
+                    student_id,
+                    inst.name,
+                    now.isoformat(),
+                )
+                return {"status": "success", "processed": False, "punch_type": "DEBOUNCED"}
 
         # Send push notification to parents registered under this institute
         student = (
@@ -932,15 +1008,11 @@ def get_institute_recent_punches(
         .all()
     )
 
+    deduped = _deduplicate_punches_by_buffer(records, get_record=lambda row: row[0])
     out = []
-    seen = set()
-    for r in records:
+    for r in deduped[:limit]:
         rec = r[0]
         student_name = r[1]
-        dedup_key = (rec.student_id, rec.punch_time, rec.punch_type)
-        if dedup_key in seen:
-            continue
-        seen.add(dedup_key)
         out.append({
             "id": rec.id,
             "student_id": rec.student_id,
@@ -1140,14 +1212,9 @@ def get_student_attendance_history(
         .limit(200)
         .all()
     )
-    out = []
-    seen = set()
-    for log in logs:
-        dedup_key = (log.punch_time, log.punch_type)
-        if dedup_key in seen:
-            continue
-        seen.add(dedup_key)
-        out.append({
+    deduped_logs = _deduplicate_punches_by_buffer(logs)
+    return [
+        {
             "id": log.id,
             "student_id": log.student_id,
             "punch_time": format_punch_time(log.punch_time),
@@ -1156,10 +1223,9 @@ def get_student_attendance_history(
             "reason": log.reason,
             "is_early_exit": bool(log.is_early_exit),
             "notes": log.notes,
-        })
-        if len(out) >= 100:
-            break
-    return out
+        }
+        for log in deduped_logs[:100]
+    ]
 
 
 # ---------------------------------------------------------

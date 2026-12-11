@@ -1337,6 +1337,38 @@ export default function App() {
     fetchTeacherTests(c);
   };
 
+  const deduplicatePunchesByBuffer = (items, bufferMs = 5 * 60 * 1000) => {
+    if (!Array.isArray(items)) return [];
+    const asc = [...items].sort((a, b) => {
+      const ta = a.punch_time ? new Date(a.punch_time).getTime() : 0;
+      const tb = b.punch_time ? new Date(b.punch_time).getTime() : 0;
+      if (ta !== tb) return ta - tb;
+      return (a.id || 0) - (b.id || 0);
+    });
+    const lastKeptByStudent = {};
+    const kept = [];
+    asc.forEach((p) => {
+      const sid = String(p.student_id || '');
+      const t = p.punch_time ? new Date(p.punch_time).getTime() : 0;
+      const prevT = lastKeptByStudent[sid];
+      if (prevT !== undefined && !Number.isNaN(t) && !Number.isNaN(prevT)) {
+        const isSameTs = t === prevT;
+        const withinBuffer = t - prevT < bufferMs;
+        if (isSameTs || (!p.is_early_exit && withinBuffer)) {
+          return;
+        }
+      }
+      lastKeptByStudent[sid] = t;
+      kept.push(p);
+    });
+    return kept.sort((a, b) => {
+      const ta = a.punch_time ? new Date(a.punch_time).getTime() : 0;
+      const tb = b.punch_time ? new Date(b.punch_time).getTime() : 0;
+      if (tb !== ta) return tb - ta;
+      return (b.id || 0) - (a.id || 0);
+    });
+  };
+
   const fetchAttendance = async (studentId, code) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     try {
@@ -1347,7 +1379,7 @@ export default function App() {
       );
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) setAttendanceLogs(data);
+        if (Array.isArray(data)) setAttendanceLogs(deduplicatePunchesByBuffer(data));
       }
     } catch (e) {
       console.log('Error fetching attendance:', e);
@@ -1449,23 +1481,7 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) {
-          // Deduplicate & sort descending by punch_time then id so no duplicate bursts appear
-          const seen = new Set();
-          const cleaned = [];
-          const sorted = [...data].sort((a, b) => {
-            const ta = a.punch_time ? new Date(a.punch_time).getTime() : 0;
-            const tb = b.punch_time ? new Date(b.punch_time).getTime() : 0;
-            if (tb !== ta) return tb - ta;
-            return (b.id || 0) - (a.id || 0);
-          });
-          sorted.forEach((p) => {
-            const key = `${p.student_id}|${p.punch_time}|${p.punch_type}`;
-            if (!seen.has(key)) {
-              seen.add(key);
-              cleaned.push(p);
-            }
-          });
-          setLivePunches(cleaned);
+          setLivePunches(deduplicatePunchesByBuffer(data));
         }
       }
     } catch (e) {
