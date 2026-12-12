@@ -155,6 +155,12 @@ class ParentTokenRegister(BaseModel):
     expo_push_token: str
 
 
+class ParentTokenUnregister(BaseModel):
+    expo_push_token: str
+    institute_code: Optional[str] = None
+    parent_phone: Optional[str] = None
+
+
 class LoginRequest(BaseModel):
     phone: str
 
@@ -1164,6 +1170,19 @@ def register_parent_token(req: ParentTokenRegister, db: Session = Depends(get_db
     if not inst:
         raise HTTPException(status_code=404, detail="Invalid Institute Code")
 
+    # Detach this device token from any other parent/institute first (handles shared devices)
+    if clean_token:
+        stale_students = (
+            db.query(Student)
+            .filter(
+                Student.parent_fcm_token == clean_token,
+                (Student.institute_id != inst.id) | (Student.parent_phone != clean_phone),
+            )
+            .all()
+        )
+        for stale in stale_students:
+            stale.parent_fcm_token = None
+
     students = (
         db.query(Student)
         .filter(Student.institute_id == inst.id, Student.parent_phone == clean_phone)
@@ -1175,6 +1194,28 @@ def register_parent_token(req: ParentTokenRegister, db: Session = Depends(get_db
             s.last_login_at = get_ist_now()
     db.commit()
     return {"status": "ok", "updated": len(students)}
+
+
+@app.post("/api/parents/unregister-token")
+def unregister_parent_token(req: ParentTokenUnregister, db: Session = Depends(get_db)):
+    """Clears push token bindings for this device on logout or non-parent login."""
+    clean_token = req.expo_push_token.strip()
+    if not clean_token:
+        return {"status": "ok", "cleared": 0}
+
+    query = db.query(Student).filter(Student.parent_fcm_token == clean_token)
+    if req.institute_code:
+        inst = db.query(Institute).filter(Institute.code == req.institute_code.lower().strip()).first()
+        if inst:
+            query = query.filter(Student.institute_id == inst.id)
+    if req.parent_phone:
+        query = query.filter(Student.parent_phone == req.parent_phone.strip())
+
+    students = query.all()
+    for s in students:
+        s.parent_fcm_token = None
+    db.commit()
+    return {"status": "ok", "cleared": len(students)}
 
 
 @app.get("/api/institutes/{institute_code}/students/{student_id}/attendance")

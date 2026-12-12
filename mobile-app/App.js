@@ -927,6 +927,24 @@ export default function App() {
     return false;
   }, []);
 
+  const unregisterPushTokenFromServer = useCallback(async (tokenToClear) => {
+    if (!tokenToClear) return;
+    try {
+      await fetchWithTimeout(
+        `${SERVER_URL}/api/parents/unregister-token`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expo_push_token: tokenToClear }),
+        },
+        6000
+      );
+      console.log('Push token unregistered from server');
+    } catch (e) {
+      console.log('Push token unregister error:', e?.message || e);
+    }
+  }, []);
+
   const ensurePushToken = useCallback(async () => {
     setPushStatus('checking');
     const result = await registerForPushNotificationsAsync();
@@ -1043,12 +1061,17 @@ export default function App() {
     return () => sub.remove();
   }, [isLoggedIn, roles, deviceToken, pushStatus, instituteCode, phone, ensurePushToken, syncPushTokenToServer]);
 
-  // Keep server updated with push token for parent accounts
+  // Keep server updated with push token for parent accounts; clear stale parent token on non-parent logins
   useEffect(() => {
-    if (isLoggedIn && deviceToken && instituteCode && phone && roles.includes('parent')) {
-      syncPushTokenToServer(deviceToken, instituteCode, phone);
+    if (!isLoggedIn || !deviceToken) return;
+    if (roles.includes('parent')) {
+      if (instituteCode && phone) {
+        syncPushTokenToServer(deviceToken, instituteCode, phone);
+      }
+    } else if (roles.length > 0) {
+      unregisterPushTokenFromServer(deviceToken);
     }
-  }, [isLoggedIn, deviceToken, instituteCode, phone, roles, syncPushTokenToServer]);
+  }, [isLoggedIn, deviceToken, instituteCode, phone, roles, syncPushTokenToServer, unregisterPushTokenFromServer]);
 
   // Live polling for biometric attendance updates
   useEffect(() => {
@@ -1289,6 +1312,9 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    if (deviceToken) {
+      await unregisterPushTokenFromServer(deviceToken);
+    }
     try {
       await AsyncStorage.removeItem('@auth_session');
     } catch (e) {}
@@ -1311,6 +1337,8 @@ export default function App() {
     setCumModalVisible(false);
     setParentTab('home');
     setTeacherTab('home');
+    setPushStatus('checking');
+    setPushErrorReason('');
   };
 
   // Load all student/parent dashboard data
