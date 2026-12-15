@@ -57,13 +57,36 @@ import {
   TrashDeleteIcon,
 } from './components/CustomIcons';
 
+// Tracks active auth session role so foreground handler blocks student alerts during Teacher login
+let _authSnapshot = { isLoggedIn: false, activeRole: 'parent' };
+
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-    priority: Notifications.AndroidNotificationPriority.MAX,
-  }),
+  handleNotification: async (notification) => {
+    const data = notification?.request?.content?.data || {};
+    const allowAlert =
+      Boolean(data.isLocalSystemTest) ||
+      (_authSnapshot.isLoggedIn && _authSnapshot.activeRole === 'parent');
+
+    if (!allowAlert) {
+      return {
+        shouldShowAlert: false,
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+        priority: Notifications.AndroidNotificationPriority.MIN,
+      };
+    }
+
+    return {
+      shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+      priority: Notifications.AndroidNotificationPriority.MAX,
+    };
+  },
 });
 
 // Production Render Server URL
@@ -717,6 +740,8 @@ export default function App() {
   const [pushStatus, setPushStatus] = useState('checking');
   const [pushErrorReason, setPushErrorReason] = useState('');
   const [loginSlowHint, setLoginSlowHint] = useState(false);
+  const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
+  const unregisteredTokenRef = useRef(null);
 
   // Active navigation tab (Default to icon-based 'home')
   // Parent Tabs: 'home' | 'attendance' | 'announcements' | 'timetable' | 'tests'
@@ -928,20 +953,52 @@ export default function App() {
   }, []);
 
   const unregisterPushTokenFromServer = useCallback(async (tokenToClear) => {
-    if (!tokenToClear) return;
+    if (!tokenToClear) return false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetchWithTimeout(
+          `${SERVER_URL}/api/parents/unregister-token`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ expo_push_token: tokenToClear }),
+          },
+          15000
+        );
+        if (res.ok) {
+          unregisteredTokenRef.current = tokenToClear;
+          console.log('Push token unregistered from server');
+          return true;
+        }
+      } catch (e) {
+        console.log(`Push token unregister attempt ${attempt + 1} error:`, e?.message || e);
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        }
+      }
+    }
+    return false;
+  }, []);
+
+  const silentGetExistingPushToken = useCallback(async () => {
+    if (!Device.isDevice) return null;
     try {
-      await fetchWithTimeout(
-        `${SERVER_URL}/api/parents/unregister-token`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ expo_push_token: tokenToClear }),
-        },
-        6000
-      );
-      console.log('Push token unregistered from server');
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      if (existingStatus !== 'granted') return null;
+      const projectId =
+        Constants?.expoConfig?.extra?.eas?.projectId ??
+        Constants?.easConfig?.projectId;
+      try {
+        const expoTokenData = await Notifications.getExpoPushTokenAsync(
+          projectId ? { projectId } : undefined
+        );
+        return expoTokenData?.data || null;
+      } catch (e) {
+        const fallback = await Notifications.getExpoPushTokenAsync();
+        return fallback?.data || null;
+      }
     } catch (e) {
-      console.log('Push token unregister error:', e?.message || e);
+      return null;
     }
   }, []);
 
@@ -971,12 +1028,20 @@ export default function App() {
             setInstituteCode(savedCode);
             setPhone(savedPhone);
 
+            const existingToken = await silentGetExistingPushToken();
+            if (existingToken) {
+              setDeviceToken(existingToken);
+            }
+
             const res = await fetchWithTimeout(
               `${SERVER_URL}/api/institutes/${savedCode.trim().toLowerCase()}/auth/login`,
               {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone: savedPhone.trim() }),
+                body: JSON.stringify({
+                  phone: savedPhone.trim(),
+                  expo_push_token: existingToken || undefined,
+                }),
               },
               35000
             );
@@ -986,6 +1051,7 @@ export default function App() {
               const isTeacher = data.roles?.includes('teacher');
               const roleToSet = isTeacher ? 'teacher' : 'parent';
 
+              _authSnapshot = { isLoggedIn: true, activeRole: roleToSet };
               setRoles(data.roles || ['parent']);
               setActiveRole(roleToSet);
               setInstituteMeta(data.institute);
@@ -994,6 +1060,9 @@ export default function App() {
 
               if (roleToSet === 'teacher') {
                 loadTeacherData(savedCode);
+                if (existingToken) {
+                  unregisteredTokenRef.current = existingToken;
+                }
               } else if (Array.isArray(data.students) && data.students.length > 0) {
                 const matched = selectedStudentId
                   ? data.students.find((s) => s.student_id === selectedStudentId)
@@ -1005,7 +1074,7 @@ export default function App() {
 
               setIsLoggedIn(true);
 
-              if (data.roles?.includes('parent') && !deviceToken) {
+              if (roleToSet === 'parent' && !existingToken) {
                 await ensurePushToken();
               }
             }
@@ -1042,47 +1111,114 @@ export default function App() {
     checkForOTAUpdate();
   }, []);
 
-  // Register push notifications on launch
+  // Keep module-level auth snapshot updated for foreground notification filtering
   useEffect(() => {
-    ensurePushToken();
-  }, [ensurePushToken]);
+    _authSnapshot = { isLoggedIn, activeRole };
+  }, [isLoggedIn, activeRole]);
 
-  // Re-check push registration when returning from Settings / background
+  // Register push token on launch only if not logged in as teacher
+  useEffect(() => {
+    if (!isRestoringSession && activeRole === 'parent') {
+      ensurePushToken();
+    } else if (!isRestoringSession && !deviceToken) {
+      silentGetExistingPushToken().then((t) => {
+        if (t) setDeviceToken(t);
+      });
+    }
+  }, [isRestoringSession, activeRole, deviceToken, ensurePushToken, silentGetExistingPushToken]);
+
+  // Track foreground state, re-check parent push registration, and ensure teacher token stays unregistered
   useEffect(() => {
     const sub = AppState.addEventListener('change', async (nextState) => {
-      if (nextState === 'active' && isLoggedIn && roles.includes('parent')) {
+      const active = nextState === 'active';
+      setAppIsActive(active);
+      if (!active || !isLoggedIn) return;
+
+      if (activeRole === 'parent') {
         if (!deviceToken) {
           await ensurePushToken();
         } else if (pushStatus !== 'connected' && instituteCode && phone) {
           syncPushTokenToServer(deviceToken, instituteCode, phone);
         }
+        if (selectedStudent && instituteCode) {
+          fetchAttendance(selectedStudent.student_id, instituteCode, 20, true);
+        }
+      } else if (activeRole === 'teacher') {
+        const tok = deviceToken || (await silentGetExistingPushToken());
+        if (tok && unregisteredTokenRef.current !== tok) {
+          unregisterPushTokenFromServer(tok);
+        }
+        if (instituteCode && (teacherTab === 'home' || teacherTab === 'live_feed')) {
+          fetchLivePunches(instituteCode);
+        }
       }
     });
     return () => sub.remove();
-  }, [isLoggedIn, roles, deviceToken, pushStatus, instituteCode, phone, ensurePushToken, syncPushTokenToServer]);
+  }, [
+    isLoggedIn,
+    activeRole,
+    deviceToken,
+    pushStatus,
+    instituteCode,
+    phone,
+    selectedStudent,
+    teacherTab,
+    ensurePushToken,
+    silentGetExistingPushToken,
+    syncPushTokenToServer,
+    unregisterPushTokenFromServer,
+  ]);
 
-  // Keep server updated with push token for parent accounts; clear stale parent token on non-parent logins
+  // Sync push token ONLY when activeRole === 'parent'; actively clear token for teacher accounts
   useEffect(() => {
     if (!isLoggedIn || !deviceToken) return;
-    if (roles.includes('parent')) {
+    if (activeRole === 'parent') {
+      unregisteredTokenRef.current = null;
       if (instituteCode && phone) {
         syncPushTokenToServer(deviceToken, instituteCode, phone);
       }
-    } else if (roles.length > 0) {
+    } else {
       unregisterPushTokenFromServer(deviceToken);
     }
-  }, [isLoggedIn, deviceToken, instituteCode, phone, roles, syncPushTokenToServer, unregisterPushTokenFromServer]);
+  }, [isLoggedIn, activeRole, deviceToken, instituteCode, phone, syncPushTokenToServer, unregisterPushTokenFromServer]);
 
-  // Live polling for biometric attendance updates
+  // Instant foreground in-app refresh when a push notification arrives for Parent Portal
   useEffect(() => {
-    if (!isLoggedIn || !selectedStudent || activeRole !== 'parent') return;
+    if (!isLoggedIn || activeRole !== 'parent' || !selectedStudent || !instituteCode) return;
+
+    const sub = Notifications.addNotificationReceivedListener((notification) => {
+      const data = notification?.request?.content?.data || {};
+      const c = instituteCode.trim().toLowerCase();
+      if (data.type === 'ANNOUNCEMENT') {
+        fetchAnnouncements(c);
+      } else if (data.type === 'TEST_RESULT') {
+        fetchCumulativeTests(selectedStudent.student_id, c);
+      } else {
+        fetchAttendance(selectedStudent.student_id, c, 20, true);
+      }
+    });
+
+    return () => sub.remove();
+  }, [isLoggedIn, activeRole, selectedStudent, instituteCode]);
+
+  // Smart fallback polling for Parent biometric attendance (30s, foreground & relevant tabs only; Render caches reads)
+  useEffect(() => {
+    if (
+      !isLoggedIn ||
+      !selectedStudent ||
+      activeRole !== 'parent' ||
+      !appIsActive ||
+      (parentTab !== 'home' && parentTab !== 'attendance')
+    ) {
+      return;
+    }
 
     let lastKnownPunchId = null;
 
     const pollInterval = setInterval(async () => {
       try {
         const res = await fetchWithTimeout(
-          `${SERVER_URL}/api/institutes/${instituteCode.trim().toLowerCase()}/students/${selectedStudent.student_id}/attendance`,
+          `${SERVER_URL}/api/institutes/${instituteCode.trim().toLowerCase()}/students/${selectedStudent.student_id}/attendance?limit=20`,
           {},
           5000
         );
@@ -1094,7 +1230,7 @@ export default function App() {
             lastKnownPunchId = latest.id;
           } else if (latest.id !== lastKnownPunchId) {
             lastKnownPunchId = latest.id;
-            setAttendanceLogs(logs);
+            setAttendanceLogs((prev) => deduplicatePunchesByBuffer([...logs, ...prev]));
 
             try {
               const isEntry = latest.punch_type === 'ENTRY';
@@ -1125,21 +1261,29 @@ export default function App() {
       } catch (err) {
         // silent polling
       }
-    }, 4000);
+    }, 30000);
 
     return () => clearInterval(pollInterval);
-  }, [isLoggedIn, selectedStudent, instituteCode, activeRole]);
+  }, [isLoggedIn, selectedStudent, instituteCode, activeRole, appIsActive, parentTab]);
 
-  // Live polling for teacher live biometric feed (every 5s, matching web portal)
+  // Smart polling for Teacher live biometric feed (15s, foreground & home/live_feed tabs only; Render caches reads)
   useEffect(() => {
-    if (!isLoggedIn || activeRole !== 'teacher' || !instituteCode) return;
+    if (
+      !isLoggedIn ||
+      activeRole !== 'teacher' ||
+      !instituteCode ||
+      !appIsActive ||
+      (teacherTab !== 'home' && teacherTab !== 'live_feed')
+    ) {
+      return;
+    }
 
     const pollInterval = setInterval(() => {
       fetchLivePunches(instituteCode);
-    }, 5000);
+    }, 15000);
 
     return () => clearInterval(pollInterval);
-  }, [isLoggedIn, activeRole, instituteCode]);
+  }, [isLoggedIn, activeRole, instituteCode, appIsActive, teacherTab]);
 
   async function registerForPushNotificationsAsync() {
     if (Platform.OS === 'android') {
@@ -1247,12 +1391,20 @@ export default function App() {
     setLoginSlowHint(false);
     const slowTimer = setTimeout(() => setLoginSlowHint(true), 5000);
     try {
+      const existingToken = deviceToken || (await silentGetExistingPushToken());
+      if (existingToken && !deviceToken) {
+        setDeviceToken(existingToken);
+      }
+
       const res = await fetchWithTimeout(
         `${SERVER_URL}/api/institutes/${cleanCode}/auth/login`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: cleanPhone }),
+          body: JSON.stringify({
+            phone: cleanPhone,
+            expo_push_token: existingToken || undefined,
+          }),
         },
         40000
       );
@@ -1267,6 +1419,7 @@ export default function App() {
       const isTeacher = userRoles.includes('teacher');
       const chosenRole = isTeacher ? 'teacher' : 'parent';
 
+      _authSnapshot = { isLoggedIn: true, activeRole: chosenRole };
       setRoles(userRoles);
       setActiveRole(chosenRole);
       setInstituteMeta(data.institute);
@@ -1280,6 +1433,9 @@ export default function App() {
       let firstStudent = null;
       if (chosenRole === 'teacher') {
         loadTeacherData(cleanCode);
+        if (existingToken) {
+          unregisteredTokenRef.current = existingToken;
+        }
       } else if (Array.isArray(data.students) && data.students.length > 0) {
         firstStudent = data.students[0];
         setSelectedStudent(firstStudent);
@@ -1299,8 +1455,10 @@ export default function App() {
         })
       );
 
-      if (userRoles.includes('parent') && !deviceToken) {
+      if (chosenRole === 'parent' && !existingToken) {
         await ensurePushToken();
+      } else if (chosenRole === 'teacher' && existingToken) {
+        unregisterPushTokenFromServer(existingToken);
       }
     } catch (err) {
       Alert.alert('Login Failed', err.message || 'Unable to connect to server.');
@@ -1312,9 +1470,11 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (deviceToken) {
-      await unregisterPushTokenFromServer(deviceToken);
+    const tokenToClear = deviceToken || (await silentGetExistingPushToken());
+    if (tokenToClear) {
+      await unregisterPushTokenFromServer(tokenToClear);
     }
+    _authSnapshot = { isLoggedIn: false, activeRole: 'parent' };
     try {
       await AsyncStorage.removeItem('@auth_session');
     } catch (e) {}
@@ -1397,17 +1557,23 @@ export default function App() {
     });
   };
 
-  const fetchAttendance = async (studentId, code) => {
+  const fetchAttendance = async (studentId, code, limit = 100, mergeExisting = false) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     try {
       const res = await fetchWithTimeout(
-        `${SERVER_URL}/api/institutes/${c}/students/${studentId}/attendance`,
+        `${SERVER_URL}/api/institutes/${c}/students/${studentId}/attendance?limit=${limit}`,
         {},
         8000
       );
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) setAttendanceLogs(deduplicatePunchesByBuffer(data));
+        if (Array.isArray(data)) {
+          if (mergeExisting) {
+            setAttendanceLogs((prev) => deduplicatePunchesByBuffer([...data, ...prev]));
+          } else {
+            setAttendanceLogs(deduplicatePunchesByBuffer(data));
+          }
+        }
       }
     } catch (e) {
       console.log('Error fetching attendance:', e);
@@ -1552,6 +1718,7 @@ export default function App() {
           sound: 'default',
           channelId: 'attendance-alerts',
           priority: Notifications.AndroidNotificationPriority.MAX,
+          data: { isLocalSystemTest: true },
         },
         trigger: null,
       });

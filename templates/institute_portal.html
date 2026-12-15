@@ -914,7 +914,11 @@
         fetchLivePunches(),
       ]);
 
-      setInterval(fetchLivePunches, 5000);
+      setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          fetchLivePunches();
+        }
+      }, 10000);
     }
 
     // --- TAB SWITCHER ---

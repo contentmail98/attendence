@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, Request, Response, Depends, HTTPException, status
@@ -93,6 +94,26 @@ def _get_punch_lock(institute_id: int, student_id: str) -> threading.Lock:
         return _punch_locks[key]
 
 
+# Short-lived in-memory read cache (single-worker Procfile) to avoid redundant DB egress on polling
+PUNCH_CACHE_TTL_SECONDS = float(os.getenv("PUNCH_CACHE_TTL_SECONDS", "20.0"))
+_cache_lock = threading.Lock()
+_recent_punches_cache: Dict[str, Any] = {}  # key: f"{inst_id}:{limit}" -> (expires_at, data)
+_student_attendance_cache: Dict[str, Any] = {}  # key: f"{inst_id}:{student_id}:{since}:{limit}" -> (expires_at, data)
+
+
+def _invalidate_punch_caches(institute_id: int, student_id: Optional[str] = None):
+    with _cache_lock:
+        recent_prefix = f"{institute_id}:"
+        for k in list(_recent_punches_cache.keys()):
+            if k.startswith(recent_prefix):
+                _recent_punches_cache.pop(k, None)
+
+        student_prefix = f"{institute_id}:{student_id}:" if student_id is not None else f"{institute_id}:"
+        for k in list(_student_attendance_cache.keys()):
+            if k.startswith(student_prefix):
+                _student_attendance_cache.pop(k, None)
+
+
 def _deduplicate_punches_by_buffer(items, get_record=lambda x: x, buffer_minutes: float = DEBOUNCE_MINUTES):
     """Filter out duplicate punches for the same student within the debounce buffer, keeping the earliest."""
     debounce_seconds = buffer_minutes * 60.0
@@ -163,6 +184,7 @@ class ParentTokenUnregister(BaseModel):
 
 class LoginRequest(BaseModel):
     phone: str
+    expo_push_token: Optional[str] = None
 
 
 class EarlyExitRequest(BaseModel):
@@ -608,11 +630,13 @@ def set_integration_date(institute_code: str, request_body: dict, db: Session = 
     if not date_str:
         inst.integration_date = None
         db.commit()
+        _invalidate_punch_caches(inst.id)
         return {"status": "ok", "message": f"Integration date cleared for {inst.code}"}
 
     try:
         inst.integration_date = datetime.strptime(date_str, "%Y-%m-%d")
         db.commit()
+        _invalidate_punch_caches(inst.id)
         return {"status": "ok", "institute": inst.code, "integration_date": date_str}
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
@@ -823,6 +847,8 @@ async def receive_biometric_event(
                 )
                 return {"status": "success", "processed": False, "punch_type": "DEBOUNCED"}
 
+        _invalidate_punch_caches(inst.id, student_id)
+
         # Send push notification to parents registered under this institute
         student = (
             db.query(Student)
@@ -943,6 +969,7 @@ def create_institute_student(
         student.parent_phone = data.parent_phone
 
     db.commit()
+    _invalidate_punch_caches(inst.id, data.student_id)
     return {"status": "ok", "student_id": student.student_id}
 
 
@@ -976,6 +1003,7 @@ def delete_institute_student(
         ).delete(synchronize_session=False)
     db.delete(student)
     db.commit()
+    _invalidate_punch_caches(inst.id, student_id)
     return {"status": "ok"}
 
 
@@ -994,6 +1022,13 @@ def get_institute_recent_punches(
 
     if not inst:
         return []
+
+    cache_key = f"{inst.id}:{limit}"
+    now_ts = time.monotonic()
+    with _cache_lock:
+        cached = _recent_punches_cache.get(cache_key)
+        if cached and cached[0] > now_ts:
+            return cached[1]
 
     query = (
         db.query(AttendanceRecord, Student.name)
@@ -1033,6 +1068,9 @@ def get_institute_recent_punches(
         })
         if len(out) >= limit:
             break
+
+    with _cache_lock:
+        _recent_punches_cache[cache_key] = (time.monotonic() + PUNCH_CACHE_TTL_SECONDS, out)
     return out
 
 
@@ -1080,7 +1118,18 @@ def institute_unified_login(
             detail=f"Mobile number '{clean_phone}' is not registered as a Teacher or Parent under {inst.name}."
         )
 
-    if students:
+    # If logging in as a Teacher (primary_role == "teacher"), immediately detach any stale parent push token
+    # from this device so the teacher's phone never receives student/parent push notifications.
+    if teachers and req.expo_push_token and req.expo_push_token.strip():
+        clean_token = req.expo_push_token.strip()
+        stale_bindings = db.query(Student).filter(Student.parent_fcm_token == clean_token).all()
+        for sb in stale_bindings:
+            sb.parent_fcm_token = None
+        if stale_bindings:
+            db.commit()
+            logger.info("Cleared %d stale parent push token(s) on teacher login (%s)", len(stale_bindings), clean_phone)
+
+    if students and not teachers:
         login_now = get_ist_now()
         for s in students:
             s.last_login_at = login_now
@@ -1170,6 +1219,21 @@ def register_parent_token(req: ParentTokenRegister, db: Session = Depends(get_db
     if not inst:
         raise HTTPException(status_code=404, detail="Invalid Institute Code")
 
+    # Teachers always log into Teacher Portal — never bind a teacher's device token to a student
+    active_teacher = (
+        db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.phone == clean_phone, Teacher.is_active == True)
+        .first()
+    )
+    if active_teacher:
+        if clean_token:
+            stale = db.query(Student).filter(Student.parent_fcm_token == clean_token).all()
+            for s in stale:
+                s.parent_fcm_token = None
+            if stale:
+                db.commit()
+        return {"status": "skipped", "reason": "teacher_account", "updated": 0}
+
     # Detach this device token from any other parent/institute first (handles shared devices)
     if clean_token:
         stale_students = (
@@ -1223,11 +1287,20 @@ def get_student_attendance_history(
     institute_code: str,
     student_id: str,
     since: Optional[str] = None,
+    limit: int = 100,
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Invalid Institute Code")
+
+    safe_limit = max(1, min(limit, 100))
+    cache_key = f"{inst.id}:{student_id}:{since or ''}:{safe_limit}"
+    now_ts = time.monotonic()
+    with _cache_lock:
+        cached = _student_attendance_cache.get(cache_key)
+        if cached and cached[0] > now_ts:
+            return cached[1]
 
     query = (
         db.query(AttendanceRecord)
@@ -1250,11 +1323,11 @@ def get_student_attendance_history(
     logs = (
         query
         .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
-        .limit(200)
+        .limit(max(safe_limit * 2, 40))
         .all()
     )
     deduped_logs = _deduplicate_punches_by_buffer(logs)
-    return [
+    result = [
         {
             "id": log.id,
             "student_id": log.student_id,
@@ -1265,8 +1338,11 @@ def get_student_attendance_history(
             "is_early_exit": bool(log.is_early_exit),
             "notes": log.notes,
         }
-        for log in deduped_logs[:100]
+        for log in deduped_logs[:safe_limit]
     ]
+    with _cache_lock:
+        _student_attendance_cache[cache_key] = (time.monotonic() + PUNCH_CACHE_TTL_SECONDS, result)
+    return result
 
 
 # ---------------------------------------------------------
@@ -1304,6 +1380,7 @@ def record_early_exit(
     db.add(record)
     db.commit()
     db.refresh(record)
+    _invalidate_punch_caches(inst.id, req.student_id)
 
     # Send immediate notification to student's parent
     title = f"🚨 Early Departure Alert • {inst.name}"
