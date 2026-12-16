@@ -64,6 +64,7 @@ import {
 import ParentBillingCard from './components/ParentBillingCard';
 import EarlyExitAlarmModal from './components/EarlyExitAlarmModal';
 import ClassManagementScreen from './components/ClassManagementScreen';
+import InstituteBrandingModal from './components/InstituteBrandingModal';
 import {
   TeacherBillingScreen,
   TeacherPayrollScreen,
@@ -357,6 +358,7 @@ function SidebarDrawer({
   onLogout,
   onTestSound,
   onRefresh,
+  onOpenBranding,
   counts = {},
   studentsList = [],
   selectedStudentId,
@@ -755,6 +757,18 @@ function SidebarDrawer({
 
             <Text style={styles.drawerSectionLabel}>SYSTEM ACTIONS</Text>
 
+            {!isParent && onOpenBranding && (
+              <TouchableOpacity
+                style={styles.drawerActionItem}
+                onPress={() => { onClose(); onOpenBranding(); }}
+              >
+                <View style={{ width: 24, alignItems: 'center', marginRight: 10 }}>
+                  <BillingReceiptIcon size={16} color="#4338CA" />
+                </View>
+                <Text style={styles.drawerActionText}>Institute Logo & PDF Header</Text>
+              </TouchableOpacity>
+            )}
+
             <TouchableOpacity
               style={styles.drawerActionItem}
               onPress={() => { onTestSound && onTestSound(); }}
@@ -814,6 +828,8 @@ export default function App() {
   const [activeRole, setActiveRole] = useState('parent'); // 'parent' or 'teacher'
   const [teacherData, setTeacherData] = useState(null);
   const [teacherSessionToken, setTeacherSessionToken] = useState(null);
+  const [brandingModalVisible, setBrandingModalVisible] = useState(false);
+  const [brandingFirstTimePrompt, setBrandingFirstTimePrompt] = useState(false);
   const [otpChallenge, setOtpChallenge] = useState(null);
   const [otpInput, setOtpInput] = useState('');
   const [parentBilling, setParentBilling] = useState(null);
@@ -1280,6 +1296,21 @@ export default function App() {
     }
     checkForOTAUpdate();
   }, []);
+
+  // Ask faculty once on opening to configure Institute Logo & Payslip Header if not yet set
+  useEffect(() => {
+    if (!isLoggedIn || activeRole !== 'teacher' || !instituteMeta || !instituteCode) return;
+    if (instituteMeta.branding_configured) return;
+    const cleanCode = instituteCode.trim().toLowerCase();
+    AsyncStorage.getItem(`@branding_prompted_${cleanCode}`)
+      .then((seen) => {
+        if (!seen) {
+          setBrandingFirstTimePrompt(true);
+          setBrandingModalVisible(true);
+        }
+      })
+      .catch(() => {});
+  }, [isLoggedIn, activeRole, instituteMeta, instituteCode]);
 
   // Keep module-level auth snapshot updated & cancel any early-exit alarm if role leaves parent
   useEffect(() => {
@@ -1885,6 +1916,8 @@ export default function App() {
     setActiveRole('parent');
     setTeacherData(null);
     setTeacherSessionToken(null);
+    setBrandingModalVisible(false);
+    setBrandingFirstTimePrompt(false);
     Vibration.cancel();
     setEarlyExitAlarm(null);
     setOtpChallenge(null);
@@ -3395,6 +3428,8 @@ export default function App() {
                   <ParentBillingCard
                     billing={parentBilling}
                     instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
+                    serverUrl={SERVER_URL}
+                    parentPhone={phone}
                   />
 
                   {/* Push Alert Connection Warning Banner (shown when token is missing or sync failed) */}
@@ -3953,6 +3988,10 @@ export default function App() {
                 onLogout={handleLogout}
                 onTestSound={handleTestSound}
                 onRefresh={onRefresh}
+                onOpenBranding={() => {
+                  setBrandingFirstTimePrompt(false);
+                  setBrandingModalVisible(true);
+                }}
                 counts={{
                   announcements: announcements.length,
                   classes: timetableSlots.length,
@@ -5773,8 +5812,13 @@ export default function App() {
                   serverUrl={SERVER_URL}
                   instituteCode={instituteCode}
                   instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
+                  instituteMeta={instituteMeta}
                   teacherToken={teacherSessionToken}
                   allStudents={allStudents}
+                  onEditBranding={() => {
+                    setBrandingFirstTimePrompt(false);
+                    setBrandingModalVisible(true);
+                  }}
                   onAuthInvalid={handleLogout}
                 />
               )}
@@ -5785,8 +5829,13 @@ export default function App() {
                   serverUrl={SERVER_URL}
                   instituteCode={instituteCode}
                   instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
+                  instituteMeta={instituteMeta}
                   teacherToken={teacherSessionToken}
                   teachersList={teachersList}
+                  onEditBranding={() => {
+                    setBrandingFirstTimePrompt(false);
+                    setBrandingModalVisible(true);
+                  }}
                   onAuthInvalid={handleLogout}
                 />
               )}
@@ -5988,6 +6037,10 @@ export default function App() {
                 onLogout={handleLogout}
                 onTestSound={handleTestSound}
                 onRefresh={onRefresh}
+                onOpenBranding={() => {
+                  setBrandingFirstTimePrompt(false);
+                  setBrandingModalVisible(true);
+                }}
                 counts={{
                   classesGroup: instituteClasses.length,
                   students: allStudents.length,
@@ -6311,6 +6364,32 @@ export default function App() {
                   </View>
                 </View>
               </Modal>
+
+              <InstituteBrandingModal
+                visible={brandingModalVisible}
+                serverUrl={SERVER_URL}
+                instituteCode={instituteCode}
+                instituteMeta={instituteMeta}
+                teacherToken={teacherSessionToken}
+                isFirstTimePrompt={brandingFirstTimePrompt}
+                onSaved={async (updatedMeta) => {
+                  if (updatedMeta) setInstituteMeta(updatedMeta);
+                  const cleanCode = (instituteCode || '').trim().toLowerCase();
+                  if (cleanCode) {
+                    try { await AsyncStorage.setItem(`@branding_prompted_${cleanCode}`, '1'); } catch (e) {}
+                  }
+                  setBrandingFirstTimePrompt(false);
+                  setBrandingModalVisible(false);
+                }}
+                onSkipOrClose={async () => {
+                  const cleanCode = (instituteCode || '').trim().toLowerCase();
+                  if (cleanCode) {
+                    try { await AsyncStorage.setItem(`@branding_prompted_${cleanCode}`, '1'); } catch (e) {}
+                  }
+                  setBrandingFirstTimePrompt(false);
+                  setBrandingModalVisible(false);
+                }}
+              />
             </View>
           )}
         </View>

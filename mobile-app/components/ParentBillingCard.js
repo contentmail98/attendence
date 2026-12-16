@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  Alert,
+  Linking,
   Modal,
   ScrollView,
   Share,
@@ -13,7 +15,12 @@ import {
  * Parent-only Course Billing Countdown & Receipts View.
  * Renders NOTHING (returns null) if the institute/student has no billing plans.
  */
-export default function ParentBillingCard({ billing, instituteName }) {
+export default function ParentBillingCard({
+  billing,
+  instituteName,
+  serverUrl,
+  parentPhone,
+}) {
   const [modalVisible, setModalVisible] = useState(false);
 
   if (!billing || !billing.has_billing) {
@@ -179,6 +186,19 @@ export default function ParentBillingCard({ billing, instituteName }) {
                           <Text style={styles.receiptAmt}>
                             ₹{Number(rcpt.amount_paid).toLocaleString()}
                           </Text>
+                          {!!(serverUrl && rcpt.pdf_url && parentPhone) && (
+                            <TouchableOpacity
+                              style={[styles.shareBtn, { backgroundColor: '#DC2626', marginLeft: 6 }]}
+                              onPress={() => {
+                                const url = `${serverUrl}${rcpt.pdf_url}?parent_phone=${encodeURIComponent(parentPhone)}`;
+                                Linking.openURL(url).catch(() =>
+                                  Alert.alert('PDF Error', 'Unable to open PDF viewer.')
+                                );
+                              }}
+                            >
+                              <Text style={styles.shareBtnText}>PDF</Text>
+                            </TouchableOpacity>
+                          )}
                           <TouchableOpacity
                             style={styles.shareBtn}
                             onPress={() => handleShareReceipt(plan, rcpt)}

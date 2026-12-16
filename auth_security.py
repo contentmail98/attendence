@@ -163,6 +163,26 @@ def verify_session_token(db: Session, token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def serialize_institute_meta(inst: Institute) -> Dict[str, Any]:
+    has_logo = bool(getattr(inst, "logo_data", None))
+    logo_tag = len(inst.logo_data) if has_logo else 0
+    return {
+        "id": inst.id,
+        "code": inst.code,
+        "name": inst.name,
+        "contact_phone": inst.contact_phone or "",
+        "contact_email": inst.contact_email or "",
+        "address": inst.address or "",
+        "payslip_tagline": getattr(inst, "payslip_tagline", None) or "",
+        "payslip_reg_no": getattr(inst, "payslip_reg_no", None) or "",
+        "payslip_signatory": getattr(inst, "payslip_signatory", None) or "",
+        "payslip_footer": getattr(inst, "payslip_footer", None) or "",
+        "branding_configured": bool(getattr(inst, "branding_configured", False)),
+        "has_logo": has_logo,
+        "logo_url": f"/api/institutes/{inst.code}/branding/logo?v={logo_tag}" if has_logo else None,
+    }
+
+
 def serialize_teacher_summary(t: Teacher) -> Dict[str, Any]:
     return {
         "id": t.id,

@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
+  Keyboard,
+  Linking,
   Modal,
   RefreshControl,
   ScrollView,
@@ -31,6 +34,127 @@ function addMonthsYmd(baseYmd, months) {
   return d.toISOString().slice(0, 10);
 }
 
+function BrandingHeaderStrip({ serverUrl, instituteMeta, onEditBranding }) {
+  if (!onEditBranding) return null;
+  const hasLogo = !!(instituteMeta?.has_logo && instituteMeta?.logo_url);
+  return (
+    <TouchableOpacity style={styles.brandingStrip} onPress={onEditBranding} activeOpacity={0.85}>
+      {hasLogo ? (
+        <Image source={{ uri: `${serverUrl}${instituteMeta.logo_url}` }} style={styles.brandingLogoImg} resizeMode="contain" />
+      ) : (
+        <View style={styles.brandingLogoFallback}>
+          <Text style={styles.brandingLogoFallbackTxt}>
+            {(instituteMeta?.name || 'I').charAt(0).toUpperCase()}
+          </Text>
+        </View>
+      )}
+      <View style={{ flex: 1, marginLeft: 10 }}>
+        <Text style={styles.brandingTitle} numberOfLines={1}>
+          {instituteMeta?.name || 'Institute PDF Header'}
+        </Text>
+        <Text style={styles.brandingSub} numberOfLines={1}>
+          {hasLogo ? 'Logo & Address configured for PDF' : 'Tap to upload Institute Logo & Header details'}
+        </Text>
+      </View>
+      <Text style={styles.brandingEditBtn}>Edit Logo ›</Text>
+    </TouchableOpacity>
+  );
+}
+
+function SearchableSelector({
+  label,
+  valueLabel,
+  placeholder,
+  options,
+  selectedValue,
+  onSelect,
+  searchPlaceholder = 'Search...',
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const filtered = (options || []).filter((opt) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (opt.label || '').toLowerCase().includes(q) ||
+      (opt.subLabel || '').toLowerCase().includes(q) ||
+      String(opt.value || '').toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <View style={{ marginBottom: 10 }}>
+      <Text style={styles.fieldLbl}>{label}</Text>
+      <TouchableOpacity
+        style={styles.selectorTrigger}
+        onPress={() => {
+          Keyboard.dismiss();
+          setQuery('');
+          setOpen(true);
+        }}
+        activeOpacity={0.8}
+      >
+        <Text
+          style={[styles.selectorValueTxt, !selectedValue && { color: '#94A3B8', fontWeight: '600' }]}
+          numberOfLines={1}
+        >
+          {valueLabel || placeholder}
+        </Text>
+        <Text style={styles.selectorArrow}>▼</Text>
+      </TouchableOpacity>
+
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { maxHeight: '78%' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={styles.cardHeading}>{label.replace(' *', '')}</Text>
+              <TouchableOpacity onPress={() => setOpen(false)} style={{ padding: 6 }}>
+                <Text style={{ fontSize: 16, fontWeight: '900', color: '#64748B' }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput
+              style={styles.input}
+              placeholder={searchPlaceholder}
+              value={query}
+              onChangeText={setQuery}
+            />
+            <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
+              {filtered.length === 0 ? (
+                <Text style={{ textAlign: 'center', color: '#94A3B8', fontSize: 12, paddingVertical: 20 }}>
+                  No matching entries found.
+                </Text>
+              ) : (
+                filtered.map((opt) => {
+                  const active = String(opt.value) === String(selectedValue);
+                  return (
+                    <TouchableOpacity
+                      key={String(opt.value)}
+                      style={[styles.selectorOption, active && styles.selectorOptionActive]}
+                      onPress={() => {
+                        onSelect(opt.value);
+                        setOpen(false);
+                      }}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.selectorOptTitle, active && { color: '#3730A3' }]}>
+                          {opt.label}
+                        </Text>
+                        {!!opt.subLabel && <Text style={styles.selectorOptSub}>{opt.subLabel}</Text>}
+                      </View>
+                      {active && <Text style={{ color: '#4F46E5', fontWeight: '900' }}>✓</Text>}
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
 // =====================================================================
 // 1. TEACHER COURSE BILLING & INSTALLMENTS SCREEN
 // =====================================================================
@@ -38,8 +162,10 @@ export function TeacherBillingScreen({
   serverUrl,
   instituteCode,
   instituteName,
+  instituteMeta,
   teacherToken,
   allStudents,
+  onEditBranding,
   onAuthInvalid,
 }) {
   const [plans, setPlans] = useState([]);
@@ -49,7 +175,6 @@ export function TeacherBillingScreen({
   const [showCreateForm, setShowCreateForm] = useState(false);
 
   // Create Fee Plan form state
-  const [studentQuery, setStudentQuery] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState(
     allStudents[0]?.student_id || ''
   );
@@ -255,7 +380,20 @@ export function TeacherBillingScreen({
     );
   };
 
+  const openReceiptPdf = (plan, receipt) => {
+    const path =
+      receipt.pdf_url ||
+      `/api/institutes/${instituteCode}/billing/plans/${plan.id}/receipts/${receipt.id}/pdf`;
+    const url = `${serverUrl}${path}?token=${encodeURIComponent(teacherToken || '')}`;
+    Linking.openURL(url).catch(() =>
+      Alert.alert('PDF Error', 'Could not open PDF viewer on this device.')
+    );
+  };
+
   const shareReceipt = async (plan, receipt) => {
+    const path =
+      receipt.pdf_url ||
+      `/api/institutes/${instituteCode}/billing/plans/${plan.id}/receipts/${receipt.id}/pdf`;
     const text = [
       `${instituteName || instituteCode.toUpperCase()} - COURSE FEE PAYSLIP`,
       `Receipt No: ${receipt.receipt_no}`,
@@ -266,15 +404,21 @@ export function TeacherBillingScreen({
       `Total Paid: ₹${Number(plan.total_paid).toLocaleString()} / ₹${Number(plan.net_fee).toLocaleString()}`,
       `Remaining Balance: ₹${Number(plan.balance_due).toLocaleString()}`,
       `Status: ${plan.paid_in_full ? 'PAID IN FULL' : 'INSTALLMENT'}`,
+      `PDF Receipt: ${serverUrl}${path}`,
     ].join('\n');
     try {
       await Share.share({ message: text });
     } catch (e) {}
   };
 
+  const selectedStudentObj = (allStudents || []).find(
+    (s) => String(s.student_id) === String(selectedStudentId)
+  );
+
   return (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -287,6 +431,12 @@ export function TeacherBillingScreen({
         />
       }
     >
+      <BrandingHeaderStrip
+        serverUrl={serverUrl}
+        instituteMeta={instituteMeta}
+        onEditBranding={onEditBranding}
+      />
+
       {/* KPI Summary */}
       <View style={styles.kpiRow}>
         <View style={styles.kpiBox}>
@@ -326,47 +476,34 @@ export function TeacherBillingScreen({
       {showCreateForm && (
         <View style={styles.formCard}>
           <Text style={styles.cardHeading}>Admission Course Billing</Text>
-          <Text style={styles.fieldLbl}>SELECT STUDENT *</Text>
-          {allStudents.length > 5 && (
-            <TextInput
-              style={styles.input}
-              placeholder="Search student by name or ID..."
-              value={studentQuery}
-              onChangeText={setStudentQuery}
-            />
-          )}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              {allStudents
-                .filter((s) => {
-                  const q = studentQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    (s.name || '').toLowerCase().includes(q) ||
-                    (s.student_id || '').toLowerCase().includes(q)
-                  );
-                })
-                .map((s) => {
-                const active = selectedStudentId === s.student_id;
-                return (
-                  <TouchableOpacity
-                    key={s.student_id}
-                    onPress={() => setSelectedStudentId(s.student_id)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      #{s.student_id} {s.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </ScrollView>
+          <SearchableSelector
+            label="ENROLLMENT NO / STUDENT *"
+            placeholder="Select Student Enrollment No..."
+            searchPlaceholder="Search by Enrollment # or Student Name..."
+            selectedValue={selectedStudentId}
+            valueLabel={
+              selectedStudentObj
+                ? `#${selectedStudentObj.student_id} • ${selectedStudentObj.name}${selectedStudentObj.grade ? ` (${selectedStudentObj.grade})` : ''}`
+                : ''
+            }
+            options={allStudents.map((s) => ({
+              value: s.student_id,
+              label: `#${s.student_id} • ${s.name}`,
+              subLabel: `${s.grade || 'General'} • Parent: ${s.parent_phone || '-'}`,
+            }))}
+            onSelect={(sid) => {
+              setSelectedStudentId(sid);
+              const matched = allStudents.find((x) => String(x.student_id) === String(sid));
+              if (matched?.grade && !courseName.trim()) {
+                setCourseName(matched.grade);
+              }
+            }}
+          />
 
           <Text style={styles.fieldLbl}>COURSE NAME *</Text>
           <TextInput
             style={styles.input}
-            placeholder="e.g. JEE Target 2026"
+            placeholder="e.g. Class 12 JEE Target 2026"
             value={courseName}
             onChangeText={setCourseName}
           />
@@ -552,17 +689,30 @@ export function TeacherBillingScreen({
             ))}
 
             {(p.receipts || []).length > 0 && (
-              <View style={{ marginTop: 6, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              <View style={{ marginTop: 8, gap: 6 }}>
                 {p.receipts.map((r) => (
-                  <TouchableOpacity
-                    key={r.id}
-                    style={styles.receiptChip}
-                    onPress={() => shareReceipt(p, r)}
-                  >
-                    <Text style={styles.receiptChipText}>
-                      Share {r.receipt_no} (₹{Number(r.amount_paid).toLocaleString()})
-                    </Text>
-                  </TouchableOpacity>
+                  <View key={r.id} style={styles.receiptActionBar}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.receiptChipText}>
+                        {r.receipt_no} • ₹{Number(r.amount_paid).toLocaleString()}
+                      </Text>
+                      <Text style={{ fontSize: 10, color: '#64748B' }}>
+                        {r.payment_date} • {r.payment_method}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.pdfBtnSmall}
+                      onPress={() => openReceiptPdf(p, r)}
+                    >
+                      <Text style={styles.pdfBtnSmallTxt}>PDF</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.receiptChip}
+                      onPress={() => shareReceipt(p, r)}
+                    >
+                      <Text style={styles.receiptChipText}>Share</Text>
+                    </TouchableOpacity>
+                  </View>
                 ))}
               </View>
             )}
@@ -666,8 +816,10 @@ export function TeacherPayrollScreen({
   serverUrl,
   instituteCode,
   instituteName,
+  instituteMeta,
   teacherToken,
   teachersList,
+  onEditBranding,
   onAuthInvalid,
 }) {
   const [payslips, setPayslips] = useState([]);
@@ -792,6 +944,14 @@ export function TeacherPayrollScreen({
     ]);
   };
 
+  const openPayslipPdf = (p) => {
+    const path = p.pdf_url || `/api/institutes/${instituteCode}/faculty-payslips/${p.id}/pdf`;
+    const url = `${serverUrl}${path}?token=${encodeURIComponent(teacherToken || '')}`;
+    Linking.openURL(url).catch(() =>
+      Alert.alert('PDF Error', 'Could not open PDF viewer on this device.')
+    );
+  };
+
   const sharePayslip = async (p) => {
     const text = [
       `${instituteName || instituteCode.toUpperCase()} - FACULTY SALARY PAYSLIP`,
@@ -810,9 +970,14 @@ export function TeacherPayrollScreen({
     } catch (e) {}
   };
 
+  const selectedFacultyObj = (teachersList || []).find(
+    (t) => Number(t.id) === Number(selectedTeacherId)
+  );
+
   return (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -825,6 +990,12 @@ export function TeacherPayrollScreen({
         />
       }
     >
+      <BrandingHeaderStrip
+        serverUrl={serverUrl}
+        instituteMeta={instituteMeta}
+        onEditBranding={onEditBranding}
+      />
+
       <View
         style={[
           styles.authBanner,
@@ -871,25 +1042,23 @@ export function TeacherPayrollScreen({
       {canGenerate && showForm && (
         <View style={styles.formCard}>
           <Text style={styles.cardHeading}>Issue Faculty Salary Slip</Text>
-          <Text style={styles.fieldLbl}>SELECT FACULTY MEMBER *</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              {teachersList.map((t) => {
-                const active = selectedTeacherId === t.id;
-                return (
-                  <TouchableOpacity
-                    key={t.id}
-                    onPress={() => setSelectedTeacherId(t.id)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {t.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </ScrollView>
+          <SearchableSelector
+            label="SELECT FACULTY MEMBER *"
+            placeholder="Choose Faculty Member..."
+            searchPlaceholder="Search faculty by name or phone..."
+            selectedValue={selectedTeacherId}
+            valueLabel={
+              selectedFacultyObj
+                ? `${selectedFacultyObj.name} (${selectedFacultyObj.phone})`
+                : ''
+            }
+            options={teachersList.map((t) => ({
+              value: t.id,
+              label: t.name,
+              subLabel: `${t.phone} • ${t.subject || 'Faculty'}`,
+            }))}
+            onSelect={(id) => setSelectedTeacherId(id)}
+          />
 
           <View style={styles.twoCol}>
             <View style={{ flex: 1 }}>
@@ -1026,6 +1195,9 @@ export function TeacherPayrollScreen({
               </View>
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+              <TouchableOpacity style={styles.pdfBtnSmall} onPress={() => openPayslipPdf(p)}>
+                <Text style={styles.pdfBtnSmallTxt}>PDF Payslip</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.receiptChip} onPress={() => sharePayslip(p)}>
                 <Text style={styles.receiptChipText}>Share Slip</Text>
               </TouchableOpacity>
@@ -1569,4 +1741,78 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     padding: 18,
   },
+  brandingStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    marginBottom: 12,
+  },
+  brandingLogoImg: {
+    width: 38,
+    height: 38,
+    borderRadius: 9,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  brandingLogoFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: 9,
+    backgroundColor: '#4338CA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandingLogoFallbackTxt: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  brandingTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  brandingSub: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  brandingEditBtn: { fontSize: 11, fontWeight: '800', color: '#4F46E5', marginLeft: 8 },
+  selectorTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  selectorValueTxt: { fontSize: 13, fontWeight: '700', color: '#0F172A', flex: 1, marginRight: 8 },
+  selectorArrow: { fontSize: 11, color: '#64748B' },
+  selectorOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 11,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 7,
+    backgroundColor: '#FFFFFF',
+  },
+  selectorOptionActive: { borderColor: '#4F46E5', backgroundColor: '#EEF2FF' },
+  selectorOptTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  selectorOptSub: { fontSize: 11, color: '#64748B', marginTop: 1 },
+  receiptActionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  pdfBtnSmall: {
+    backgroundColor: '#DC2626',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  pdfBtnSmallTxt: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
 });

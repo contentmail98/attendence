@@ -51,6 +51,7 @@ from database import (
 from auth_security import (
     generate_six_digit_otp,
     issue_session_token,
+    serialize_institute_meta,
     serialize_teacher_summary,
 )
 from portal_finance_routes import (
@@ -945,13 +946,7 @@ def get_institute_meta(institute_code: str, db: Session = Depends(get_db)):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
-    return {
-        "id": inst.id,
-        "code": inst.code,
-        "name": inst.name,
-        "address": inst.address,
-        "contact_phone": inst.contact_phone,
-    }
+    return serialize_institute_meta(inst)
 
 
 @app.get("/api/institutes/{institute_code}/students")
@@ -1245,11 +1240,7 @@ def institute_unified_login(
                 "pushed_to_trusted_device": pushed_to_trusted,
                 "delivery_hint": hint,
                 "teacher_name": t.name,
-                "institute": {
-                    "id": inst.id,
-                    "code": inst.code,
-                    "name": inst.name,
-                },
+                "institute": serialize_institute_meta(inst),
             }
 
         teacher_data = serialize_teacher_summary(t)
@@ -1275,13 +1266,7 @@ def institute_unified_login(
 
     return {
         "status": "ok",
-        "institute": {
-            "id": inst.id,
-            "code": inst.code,
-            "name": inst.name,
-            "contact_phone": inst.contact_phone,
-            "address": inst.address,
-        },
+        "institute": serialize_institute_meta(inst),
         "roles": roles,
         "primary_role": roles[0],
         "teacher": teacher_data,

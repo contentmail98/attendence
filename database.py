@@ -74,6 +74,13 @@ class Institute(Base):
     contact_phone = Column(String, nullable=True)
     contact_email = Column(String, nullable=True)
     address = Column(String, nullable=True)
+    logo_data = Column(LargeBinary, nullable=True)
+    logo_content_type = Column(String, nullable=True)
+    payslip_tagline = Column(String, nullable=True)
+    payslip_reg_no = Column(String, nullable=True)
+    payslip_signatory = Column(String, nullable=True)
+    payslip_footer = Column(String, nullable=True)
+    branding_configured = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)
     integration_date = Column(DateTime, nullable=True)  # Only show attendance records from this date onwards
     created_at = Column(DateTime, default=get_ist_now)
@@ -364,6 +371,13 @@ def _run_init_db():
     migrations = {
         "institutes": [
             ("integration_date", "DATETIME" if is_sqlite else "TIMESTAMP WITHOUT TIME ZONE"),
+            ("logo_data", "BLOB" if is_sqlite else "BYTEA"),
+            ("logo_content_type", "VARCHAR"),
+            ("payslip_tagline", "VARCHAR"),
+            ("payslip_reg_no", "VARCHAR"),
+            ("payslip_signatory", "VARCHAR"),
+            ("payslip_footer", "VARCHAR"),
+            ("branding_configured", "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"),
         ],
         "students": [
             ("institute_id", "INTEGER DEFAULT 1"),

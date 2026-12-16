@@ -22,10 +22,16 @@ from auth_security import (
     issue_session_token,
     require_payroll_admin_session,
     require_teacher_session,
+    serialize_institute_meta,
     serialize_teacher_summary,
     verify_pin,
     verify_session_token,
     verify_totp_code,
+)
+from pdf_generator import (
+    build_course_receipt_pdf,
+    build_faculty_payslip_pdf,
+    normalize_logo_upload,
 )
 from database import (
     Announcement,
@@ -204,7 +210,12 @@ def _next_payslip_no(inst_code: str, payslip_id: int) -> str:
     return f"SAL-{inst_code.upper()}-{year}-{payslip_id:04d}"
 
 
-def _serialize_fee_plan(plan: StudentFeePlan, student_name: Optional[str] = None, student_grade: Optional[str] = None) -> Dict[str, Any]:
+def _serialize_fee_plan(
+    plan: StudentFeePlan,
+    student_name: Optional[str] = None,
+    student_grade: Optional[str] = None,
+    inst_code: str = "",
+) -> Dict[str, Any]:
     today_date = get_ist_now().date()
     installments_out = []
     total_paid = round(sum(float(r.amount_paid or 0.0) for r in plan.receipts), 2)
@@ -245,6 +256,7 @@ def _serialize_fee_plan(plan: StudentFeePlan, student_name: Optional[str] = None
             "payment_date": r.payment_date,
             "remarks": r.remarks,
             "collected_by": r.collected_by,
+            "pdf_url": f"/api/institutes/{inst_code}/billing/plans/{plan.id}/receipts/{r.id}/pdf" if inst_code else None,
         }
         for r in plan.receipts
     ]
@@ -645,13 +657,7 @@ def verify_payroll_teacher_otp(
 
     return {
         "status": "ok",
-        "institute": {
-            "id": inst.id,
-            "code": inst.code,
-            "name": inst.name,
-            "contact_phone": inst.contact_phone,
-            "address": inst.address,
-        },
+        "institute": serialize_institute_meta(inst),
         "roles": roles,
         "primary_role": "teacher",
         "teacher": serialize_teacher_summary(teacher),
@@ -704,6 +710,7 @@ def list_billing_plans(
             p,
             student_name=students[p.student_id].name if p.student_id in students else None,
             student_grade=students[p.student_id].grade if p.student_id in students else None,
+            inst_code=inst.code,
         )
         for p in plans
     ]
@@ -905,7 +912,7 @@ def create_billing_plan(
 
     return {
         "status": "ok",
-        "plan": _serialize_fee_plan(plan, student_name=student.name, student_grade=student.grade),
+        "plan": _serialize_fee_plan(plan, student_name=student.name, student_grade=student.grade, inst_code=inst.code),
     }
 
 
@@ -1064,6 +1071,7 @@ def record_installment_payment(
             plan,
             student_name=student.name if student else None,
             student_grade=student.grade if student else None,
+            inst_code=inst.code,
         ),
     }
 
@@ -1123,7 +1131,7 @@ def get_student_billing_for_parent(
         pass
 
     serialized = [
-        _serialize_fee_plan(p, student_name=student.name, student_grade=student.grade)
+        _serialize_fee_plan(p, student_name=student.name, student_grade=student.grade, inst_code=inst.code)
         for p in plans
     ]
     total_fee = round(sum(p["net_fee"] for p in serialized), 2)
@@ -1163,7 +1171,7 @@ def get_student_billing_for_parent(
 # ---------------------------------------------------------
 # Feature 2: Faculty Payslips (Super Admin-Assigned Teacher Only for Generate/Track All)
 # ---------------------------------------------------------
-def _serialize_payslip(p: FacultyPayslip) -> Dict[str, Any]:
+def _serialize_payslip(p: FacultyPayslip, inst_code: str = "") -> Dict[str, Any]:
     return {
         "id": p.id,
         "teacher_id": p.teacher_id,
@@ -1183,6 +1191,7 @@ def _serialize_payslip(p: FacultyPayslip) -> Dict[str, Any]:
         "notes": p.notes,
         "generated_by_name": p.generated_by_name,
         "created_at": p.created_at.strftime("%Y-%m-%d %I:%M %p") if p.created_at else None,
+        "pdf_url": f"/api/institutes/{inst_code}/faculty-payslips/{p.id}/pdf" if inst_code else None,
     }
 
 
@@ -1204,7 +1213,7 @@ def list_faculty_payslips(
         query = query.filter(FacultyPayslip.pay_month == pay_month.strip())
 
     rows = query.order_by(FacultyPayslip.pay_month.desc(), FacultyPayslip.id.desc()).all()
-    items = [_serialize_payslip(r) for r in rows]
+    items = [_serialize_payslip(r, inst_code=inst.code) for r in rows]
 
     return {
         "can_generate": bool(teacher.is_payroll_admin),
@@ -1270,7 +1279,7 @@ def generate_faculty_payslip(
     slip.payslip_no = _next_payslip_no(inst.code, slip.id)
     db.commit()
     db.refresh(slip)
-    return {"status": "ok", "payslip": _serialize_payslip(slip)}
+    return {"status": "ok", "payslip": _serialize_payslip(slip, inst_code=inst.code)}
 
 
 @router.put("/api/institutes/{institute_code}/faculty-payslips/{payslip_id}")
@@ -1313,7 +1322,7 @@ def update_faculty_payslip(
 
     db.commit()
     db.refresh(slip)
-    return {"status": "ok", "payslip": _serialize_payslip(slip)}
+    return {"status": "ok", "payslip": _serialize_payslip(slip, inst_code=inst.code)}
 
 
 @router.delete("/api/institutes/{institute_code}/faculty-payslips/{payslip_id}")
@@ -1949,5 +1958,233 @@ def delete_institute_class(
     db.delete(cls)
     db.commit()
     return {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Feature 7: Institute Branding Header, Logo & Official PDF Receipts / Payslips
+# ---------------------------------------------------------
+def _resolve_teacher_from_header_or_query(
+    db: Session,
+    inst_id: int,
+    raw_token: Optional[str],
+) -> Optional[Teacher]:
+    if not raw_token:
+        return None
+    claims = verify_session_token(db, raw_token)
+    if not claims or claims.get("inst_id") != inst_id:
+        return None
+    teacher = (
+        db.query(Teacher)
+        .filter(
+            Teacher.id == claims.get("teacher_id"),
+            Teacher.institute_id == inst_id,
+            Teacher.is_active == True,
+        )
+        .first()
+    )
+    if not teacher:
+        return None
+    if teacher.is_payroll_admin and teacher.bound_device_id:
+        tok_dev = (claims.get("device_id") or "").strip()
+        if not tok_dev or tok_dev != teacher.bound_device_id:
+            return None
+    return teacher
+
+
+@router.get("/api/institutes/{institute_code}/branding")
+def get_institute_branding(institute_code: str, db: Session = Depends(get_db)):
+    inst = _get_institute_or_404(db, institute_code)
+    return serialize_institute_meta(inst)
+
+
+@router.get("/api/institutes/{institute_code}/branding/logo")
+def get_institute_logo_binary(institute_code: str, db: Session = Depends(get_db)):
+    inst = _get_institute_or_404(db, institute_code)
+    if not inst.logo_data:
+        raise HTTPException(status_code=404, detail="Institute logo not uploaded yet.")
+    etag = hashlib.md5(inst.logo_data).hexdigest()
+    return Response(
+        content=inst.logo_data,
+        media_type=inst.logo_content_type or "image/png",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "ETag": f'"{etag}"',
+        },
+    )
+
+
+@router.put("/api/institutes/{institute_code}/branding")
+@router.post("/api/institutes/{institute_code}/branding")
+async def update_institute_branding(
+    institute_code: str,
+    request: Request,
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    if x_teacher_token:
+        teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token)
+        if not teacher:
+            raise HTTPException(status_code=401, detail="Invalid or expired teacher session.")
+
+    ct_hdr = request.headers.get("content-type", "")
+    fields: Dict[str, Any] = {}
+    logo_bytes: Optional[bytes] = None
+
+    if "multipart/form-data" in ct_hdr:
+        form = await request.form()
+        for key in (
+            "name",
+            "address",
+            "contact_phone",
+            "contact_email",
+            "payslip_tagline",
+            "payslip_reg_no",
+            "payslip_signatory",
+            "payslip_footer",
+            "mark_configured",
+            "remove_logo",
+        ):
+            if key in form:
+                fields[key] = form.get(key)
+        upload = form.get("file") or form.get("logo")
+        if upload is not None and hasattr(upload, "read"):
+            raw = await upload.read()
+            if raw:
+                logo_bytes = raw
+    else:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Invalid branding payload.")
+        fields = payload
+        b64_logo = (payload.get("logo_base64") or "").strip()
+        if b64_logo:
+            if "," in b64_logo:
+                b64_logo = b64_logo.split(",", 1)[1]
+            try:
+                logo_bytes = base64.b64decode(b64_logo)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid base64 logo image.") from exc
+
+    if logo_bytes is not None:
+        try:
+            norm_bytes, norm_mime = normalize_logo_upload(logo_bytes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        inst.logo_data = norm_bytes
+        inst.logo_content_type = norm_mime
+    elif str(fields.get("remove_logo") or "").lower() in ("true", "1", "yes"):
+        inst.logo_data = None
+        inst.logo_content_type = None
+
+    if fields.get("name") is not None and str(fields["name"]).strip():
+        inst.name = str(fields["name"]).strip()
+    if "address" in fields and fields["address"] is not None:
+        inst.address = str(fields["address"]).strip() or None
+    if "contact_phone" in fields and fields["contact_phone"] is not None:
+        inst.contact_phone = str(fields["contact_phone"]).strip() or None
+    if "contact_email" in fields and fields["contact_email"] is not None:
+        inst.contact_email = str(fields["contact_email"]).strip() or None
+    if "payslip_tagline" in fields and fields["payslip_tagline"] is not None:
+        inst.payslip_tagline = str(fields["payslip_tagline"]).strip() or None
+    if "payslip_reg_no" in fields and fields["payslip_reg_no"] is not None:
+        inst.payslip_reg_no = str(fields["payslip_reg_no"]).strip() or None
+    if "payslip_signatory" in fields and fields["payslip_signatory"] is not None:
+        inst.payslip_signatory = str(fields["payslip_signatory"]).strip() or None
+    if "payslip_footer" in fields and fields["payslip_footer"] is not None:
+        inst.payslip_footer = str(fields["payslip_footer"]).strip() or None
+
+    mark_flag = fields.get("mark_configured")
+    inst.branding_configured = True if mark_flag is None else str(mark_flag).lower() not in ("false", "0", "no")
+
+    db.commit()
+    db.refresh(inst)
+    return {"status": "ok", "institute": serialize_institute_meta(inst)}
+
+
+@router.get("/api/institutes/{institute_code}/billing/plans/{plan_id}/receipts/{receipt_id}/pdf")
+def download_course_receipt_pdf(
+    institute_code: str,
+    plan_id: int,
+    receipt_id: int,
+    token: Optional[str] = Query(default=None),
+    parent_phone: Optional[str] = Query(default=None),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    plan = (
+        db.query(StudentFeePlan)
+        .filter(StudentFeePlan.institute_id == inst.id, StudentFeePlan.id == plan_id)
+        .first()
+    )
+    if not plan:
+        raise HTTPException(status_code=404, detail="Course billing plan not found.")
+    receipt = (
+        db.query(FeePaymentReceipt)
+        .filter(
+            FeePaymentReceipt.institute_id == inst.id,
+            FeePaymentReceipt.plan_id == plan.id,
+            FeePaymentReceipt.id == receipt_id,
+        )
+        .first()
+    )
+    if not receipt:
+        raise HTTPException(status_code=404, detail="Receipt not found.")
+
+    student = (
+        db.query(Student)
+        .filter(Student.institute_id == inst.id, Student.student_id == plan.student_id)
+        .first()
+    )
+    teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or token)
+    if not teacher:
+        clean_pphone = (parent_phone or "").strip()
+        if not student or not clean_pphone or clean_pphone != (student.parent_phone or "").strip():
+            raise HTTPException(status_code=403, detail="Teacher session or matching parent phone required to download receipt PDF.")
+
+    pdf_bytes = build_course_receipt_pdf(inst, student, plan, receipt)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="Receipt_{receipt.receipt_no}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/api/institutes/{institute_code}/faculty-payslips/{payslip_id}/pdf")
+def download_faculty_payslip_pdf(
+    institute_code: str,
+    payslip_id: int,
+    token: Optional[str] = Query(default=None),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or token)
+    if not teacher:
+        raise HTTPException(status_code=401, detail="Teacher authorization required to view payslip PDF.")
+
+    slip = (
+        db.query(FacultyPayslip)
+        .filter(FacultyPayslip.institute_id == inst.id, FacultyPayslip.id == payslip_id)
+        .first()
+    )
+    if not slip:
+        raise HTTPException(status_code=404, detail="Faculty payslip not found.")
+    if not teacher.is_payroll_admin and slip.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="Unauthorized to view another faculty member's payslip.")
+
+    pdf_bytes = build_faculty_payslip_pdf(inst, slip)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="Payslip_{slip.payslip_no}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 

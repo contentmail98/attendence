@@ -488,9 +488,12 @@
             <div class="pt-1 space-y-1">
               <div class="text-[10px] font-bold text-slate-500 uppercase">Generated Payslips / Receipts</div>
               ${p.receipts.map(r => `
-                <div class="flex justify-between bg-indigo-50 px-2.5 py-1.5 rounded-lg text-indigo-900 font-semibold">
+                <div class="flex items-center justify-between gap-2 bg-indigo-50 px-2.5 py-1.5 rounded-lg text-indigo-900 font-semibold">
                   <span>${escapeHtml(r.receipt_no)} • ${escapeHtml(r.payment_date)} (${escapeHtml(r.payment_method)})</span>
-                  <span>₹${Number(r.amount_paid).toLocaleString()}</span>
+                  <div class="flex items-center gap-2">
+                    <span>₹${Number(r.amount_paid).toLocaleString()}</span>
+                    ${r.pdf_url ? `<a href="${r.pdf_url}?parent_phone=${encodeURIComponent(currentPhone)}" target="_blank" class="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">PDF</a>` : ''}
+                  </div>
                 </div>
               `).join('')}
             </div>
