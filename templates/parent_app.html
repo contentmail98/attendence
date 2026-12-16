@@ -176,6 +176,37 @@
         </div>
       </div>
 
+      <!-- Optional Course Fee Countdown Card (Shown ONLY if billing exists AND installment due <= 15 days, or compact Paid/Due link) -->
+      <div id="parentBillingBanner" class="hidden rounded-2xl sm:rounded-3xl p-4 sm:p-5 border shadow-sm transition cursor-pointer" onclick="openParentBillingModal()"></div>
+
+      <!-- Parent Billing & Payslips Modal -->
+      <div id="parentBillingModal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 max-h-[85vh] overflow-y-auto space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Course Fees & Payslips</h3>
+              <p id="parentBillingModalSub" class="text-xs text-slate-500">--</p>
+            </div>
+            <button onclick="closeParentBillingModal()" class="text-slate-400 hover:text-slate-700 text-xl">&times;</button>
+          </div>
+          <div id="parentBillingModalBody" class="space-y-3 text-xs"></div>
+        </div>
+      </div>
+
+      <!-- Optional Weekly Timetable Poster Card (shown ONLY if faculty uploaded a timetable image) -->
+      <div id="parentTimetableImageCard" class="hidden bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200/80 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-[11px] font-black uppercase tracking-wider text-indigo-600">Class Schedule</p>
+            <h3 id="parentTimetableImageTitle" class="text-sm font-extrabold text-slate-900">Weekly Timetable</h3>
+          </div>
+          <a id="parentTimetableImageLink" href="#" target="_blank" class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 font-bold text-xs">Open Full Size ›</a>
+        </div>
+        <a id="parentTimetableImageWrapLink" href="#" target="_blank" class="block">
+          <img id="parentTimetableImageEl" src="" alt="Weekly Timetable" class="w-full max-h-80 object-contain rounded-xl border border-slate-100 bg-slate-50" />
+        </a>
+      </div>
+
       <!-- History Heading -->
       <div class="flex items-center justify-between pt-2 px-1">
         <h3 class="text-sm sm:text-base font-bold text-slate-800">Attendance Log</h3>
@@ -355,9 +386,122 @@
 
       // Initial Fetch & Start Polling
       fetchAttendance();
+      fetchParentBilling();
+      fetchParentTimetableImage();
 
       if (pollingInterval) clearInterval(pollingInterval);
       pollingInterval = setInterval(fetchAttendance, 3000);
+    }
+
+    async function fetchParentTimetableImage() {
+      const card = document.getElementById('parentTimetableImageCard');
+      if (!card || !currentCode || !currentStudent) return;
+      try {
+        const gradeParam = currentStudent.grade ? `?grade=${encodeURIComponent(currentStudent.grade)}` : '';
+        const res = await fetch(`/api/institutes/${currentCode}/timetable-images${gradeParam}`);
+        if (!res.ok) { card.classList.add('hidden'); return; }
+        const imgs = await res.json();
+        if (!Array.isArray(imgs) || imgs.length === 0) {
+          card.classList.add('hidden');
+          return;
+        }
+        const top = imgs[0];
+        document.getElementById('parentTimetableImageTitle').innerText = top.title || 'Weekly Timetable';
+        document.getElementById('parentTimetableImageEl').src = top.image_url;
+        document.getElementById('parentTimetableImageLink').href = top.image_url;
+        document.getElementById('parentTimetableImageWrapLink').href = top.image_url;
+        card.classList.remove('hidden');
+      } catch (e) {
+        card.classList.add('hidden');
+      }
+    }
+
+    let currentParentBilling = null;
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    async function fetchParentBilling() {
+      const banner = document.getElementById('parentBillingBanner');
+      if (!banner || !currentStudent || !currentCode || !currentPhone) return;
+      try {
+        const res = await fetch(`/api/institutes/${currentCode}/students/${encodeURIComponent(currentStudent.student_id)}/billing?parent_phone=${encodeURIComponent(currentPhone)}`);
+        if (!res.ok) { banner.classList.add('hidden'); return; }
+        const data = await res.json();
+        currentParentBilling = data;
+        if (!data.has_billing) {
+          banner.classList.add('hidden');
+          banner.innerHTML = '';
+          return;
+        }
+        const up = data.upcoming_due;
+        if (up && up.show_on_landing) {
+          const urgent = up.days_remaining <= 3;
+          banner.className = urgent
+            ? 'rounded-2xl sm:rounded-3xl p-4 sm:p-5 border border-rose-200 bg-rose-50 shadow-sm transition cursor-pointer'
+            : 'rounded-2xl sm:rounded-3xl p-4 sm:p-5 border border-amber-200 bg-amber-50 shadow-sm transition cursor-pointer';
+          banner.innerHTML = `
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <p class="text-[11px] font-black uppercase tracking-wider ${urgent ? 'text-rose-700' : 'text-amber-700'}">Installment Due Reminder</p>
+                <div class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">${escapeHtml(up.countdown_label)} • ₹${Number(up.remaining_amount).toLocaleString()}</div>
+                <p class="text-xs text-slate-600 mt-0.5">${escapeHtml(up.title)} • Due ${escapeHtml(up.due_date)}</p>
+              </div>
+              <span class="px-3 py-1.5 rounded-xl bg-white font-bold text-xs ${urgent ? 'text-rose-700 border border-rose-200' : 'text-amber-700 border border-amber-200'}">View Payslips ›</span>
+            </div>
+          `;
+          banner.classList.remove('hidden');
+          return;
+        }
+        // If billing exists but >15 days away or paid in full, keep a subtle compact summary pill
+        banner.className = 'rounded-2xl p-3.5 border border-indigo-100 bg-white shadow-sm transition cursor-pointer';
+        banner.innerHTML = `
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold text-slate-700">${data.paid_in_full ? '✅ Course Fee Paid in Full' : '📄 Course Fee Plan Active (Balance ₹' + Number(data.balance_due).toLocaleString() + ')'}</span>
+            <span class="font-bold text-indigo-600">View Payslips ›</span>
+          </div>
+        `;
+        banner.classList.remove('hidden');
+      } catch (e) {
+        banner.classList.add('hidden');
+      }
+    }
+
+    function openParentBillingModal() {
+      if (!currentParentBilling || !currentParentBilling.has_billing) return;
+      document.getElementById('parentBillingModalSub').innerText = `${currentParentBilling.student_name} • Paid ₹${Number(currentParentBilling.total_paid).toLocaleString()} / ₹${Number(currentParentBilling.total_fee).toLocaleString()}`;
+      document.getElementById('parentBillingModalBody').innerHTML = (currentParentBilling.plans || []).map(p => `
+        <div class="border border-slate-200 rounded-2xl p-3.5 space-y-2 bg-slate-50">
+          <div class="flex justify-between font-bold text-slate-900">
+            <span>${escapeHtml(p.course_name)}</span>
+            <span class="${p.paid_in_full ? 'text-emerald-700' : 'text-amber-700'}">${p.paid_in_full ? 'PAID IN FULL' : 'Due ₹' + Number(p.balance_due).toLocaleString()}</span>
+          </div>
+          ${(p.installments || []).map(i => `
+            <div class="flex justify-between bg-white px-2.5 py-1.5 rounded-lg border border-slate-100">
+              <span>${escapeHtml(i.title)} (Due ${escapeHtml(i.due_date)})</span>
+              <span class="font-bold ${i.status === 'PAID' ? 'text-emerald-700' : 'text-slate-700'}">₹${Number(i.amount).toLocaleString()} • ${escapeHtml(i.status)}</span>
+            </div>
+          `).join('')}
+          ${(p.receipts || []).length ? `
+            <div class="pt-1 space-y-1">
+              <div class="text-[10px] font-bold text-slate-500 uppercase">Generated Payslips / Receipts</div>
+              ${p.receipts.map(r => `
+                <div class="flex justify-between bg-indigo-50 px-2.5 py-1.5 rounded-lg text-indigo-900 font-semibold">
+                  <span>${escapeHtml(r.receipt_no)} • ${escapeHtml(r.payment_date)} (${escapeHtml(r.payment_method)})</span>
+                  <span>₹${Number(r.amount_paid).toLocaleString()}</span>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+      document.getElementById('parentBillingModal').classList.remove('hidden');
+    }
+
+    function closeParentBillingModal() {
+      document.getElementById('parentBillingModal').classList.add('hidden');
     }
 
     function switchStudent(studentId) {

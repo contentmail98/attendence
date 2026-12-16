@@ -20,6 +20,7 @@ import {
   Keyboard,
   BackHandler,
   AppState,
+  Image,
 } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
@@ -55,7 +56,19 @@ import {
   LivePulseIcon,
   EditPencilIcon,
   TrashDeleteIcon,
+  BillingReceiptIcon,
+  PayslipWalletIcon,
+  ExpenseChartIcon,
+  ShieldLockIcon,
 } from './components/CustomIcons';
+import ParentBillingCard from './components/ParentBillingCard';
+import EarlyExitAlarmModal from './components/EarlyExitAlarmModal';
+import ClassManagementScreen from './components/ClassManagementScreen';
+import {
+  TeacherBillingScreen,
+  TeacherPayrollScreen,
+  TeacherExpensesScreen,
+} from './components/TeacherFinanceScreens';
 
 // Tracks active auth session role so foreground handler blocks student alerts during Teacher login
 let _authSnapshot = { isLoggedIn: false, activeRole: 'parent' };
@@ -575,6 +588,25 @@ function SidebarDrawer({
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'classes_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('classes_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
+                    <ScheduleCalendarIcon size={18} color="#4F46E5" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'classes_mgmt' && styles.drawerNavTextActive]}>
+                      Classes & Batches
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Group students into Class 11, 12</Text>
+                  </View>
+                  <View style={styles.drawerBadgeBlue}>
+                    <Text style={styles.drawerBadgeBlueText}>{counts.classesGroup || 0}</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   style={[styles.drawerNavItem, activeTab === 'teachers_mgmt' && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('teachers_mgmt'); onClose(); }}
                 >
@@ -668,6 +700,54 @@ function SidebarDrawer({
                   </View>
                   <Text style={styles.drawerNavArrow}>›</Text>
                 </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'billing_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('billing_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
+                    <BillingReceiptIcon size={18} color="#4F46E5" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'billing_mgmt' && styles.drawerNavTextActive]}>
+                      Course Billing
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Admission fees & 15/3/0d alerts</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'payroll_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('payroll_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#DCFCE7' }]}>
+                    <PayslipWalletIcon size={18} color="#059669" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'payroll_mgmt' && styles.drawerNavTextActive]}>
+                      Faculty Payslips
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Super Admin teacher salary slips</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'expenses_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('expenses_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#FCE7F3' }]}>
+                    <ExpenseChartIcon size={18} color="#DB2777" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'expenses_mgmt' && styles.drawerNavTextActive]}>
+                      Company & Marketing
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Track operations & ad expenses</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
               </>
             )}
 
@@ -733,6 +813,12 @@ export default function App() {
   const [roles, setRoles] = useState([]); // ['teacher'] or ['parent']
   const [activeRole, setActiveRole] = useState('parent'); // 'parent' or 'teacher'
   const [teacherData, setTeacherData] = useState(null);
+  const [teacherSessionToken, setTeacherSessionToken] = useState(null);
+  const [otpChallenge, setOtpChallenge] = useState(null);
+  const [otpInput, setOtpInput] = useState('');
+  const [parentBilling, setParentBilling] = useState(null);
+  const [earlyExitAlarm, setEarlyExitAlarm] = useState(null);
+  const ackEarlyExitIdsRef = useRef(new Set());
   const [students, setStudents] = useState([]);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [instituteMeta, setInstituteMeta] = useState(null);
@@ -745,9 +831,31 @@ export default function App() {
 
   // Active navigation tab (Default to icon-based 'home')
   // Parent Tabs: 'home' | 'attendance' | 'announcements' | 'timetable' | 'tests'
-  // Teacher Tabs: 'home' | 'live_feed' | 'students_mgmt' | 'teachers_mgmt' | 'early_out' | 'notices' | 'timetable_mgmt' | 'tests_mgmt'
+  // Teacher Tabs: 'home' | 'live_feed' | 'students_mgmt' | 'teachers_mgmt' | 'early_out' | 'notices' | 'timetable_mgmt' | 'tests_mgmt' | 'billing_mgmt' | 'payroll_mgmt' | 'expenses_mgmt'
   const [parentTab, setParentTab] = useState('home');
   const [teacherTab, setTeacherTab] = useState('home');
+
+  const getPersistentDeviceId = useCallback(async () => {
+    try {
+      let existing = await AsyncStorage.getItem('@payroll_device_id');
+      if (!existing) {
+        existing = `mob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+        await AsyncStorage.setItem('@payroll_device_id', existing);
+      }
+      return existing;
+    } catch (e) {
+      return `mob_temp_${Platform.OS}`;
+    }
+  }, []);
+
+  const getDeviceLabel = () => {
+    try {
+      const parts = [Device.brand, Device.modelName || Device.deviceName].filter(Boolean);
+      return parts.length > 0 ? parts.join(' ') : `${Platform.OS} Device`;
+    } catch (e) {
+      return `${Platform.OS} Device`;
+    }
+  };
 
   // Dynamic Keyboard Tracking (Prevent keyboard from covering forms & buttons)
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -789,7 +897,11 @@ export default function App() {
         setIsSidebarOpen(false);
         return true;
       }
-      // 2. If teacher modals are open, close them
+      // 2. If modals are open, close them
+      if (fullscreenTtImageUrl) {
+        setFullscreenTtImageUrl(null);
+        return true;
+      }
       if (editingTest) {
         setEditingTest(null);
         return true;
@@ -825,6 +937,11 @@ export default function App() {
   const [attendanceLogs, setAttendanceLogs] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [timetableSlots, setTimetableSlots] = useState([]);
+  const [timetableImages, setTimetableImages] = useState([]);
+  const [ttImageUploading, setTtImageUploading] = useState(false);
+  const [ttImageTitle, setTtImageTitle] = useState('Weekly Timetable');
+  const [ttImageGrade, setTtImageGrade] = useState('');
+  const [fullscreenTtImageUrl, setFullscreenTtImageUrl] = useState(null);
   const [selectedTimetableDay, setSelectedTimetableDay] = useState(
     DAYS_OF_WEEK[new Date().getDay() === 0 ? 6 : new Date().getDay() - 1]
   );
@@ -833,6 +950,9 @@ export default function App() {
 
   // Teacher Management State
   const [allStudents, setAllStudents] = useState([]);
+  const [instituteClasses, setInstituteClasses] = useState([]);
+  const [studentClassFilter, setStudentClassFilter] = useState('All');
+  const [ttClassFilter, setTtClassFilter] = useState('All');
   const [teachersList, setTeachersList] = useState([]);
   const [livePunches, setLivePunches] = useState([]);
   const [liveFeedFilter, setLiveFeedFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'ENTRY' | 'EXIT' | 'EARLY_EXIT'
@@ -869,7 +989,7 @@ export default function App() {
   const [annTitle, setAnnTitle] = useState('');
   const [annCategory, setAnnCategory] = useState('HOLIDAY');
   const [annDate, setAnnDate] = useState('');
-  const [annBatchGrade, setAnnBatchGrade] = useState('All');
+  const [annBatchGrade, setAnnBatchGrade] = useState('');
   const [annDesc, setAnnDesc] = useState('');
   const [annSubmitting, setAnnSubmitting] = useState(false);
 
@@ -880,7 +1000,7 @@ export default function App() {
   const [ttTimeSlot, setTtTimeSlot] = useState('');
   const [ttTeacher, setTtTeacher] = useState('');
   const [ttRoom, setTtRoom] = useState('');
-  const [ttBatchGrade, setTtBatchGrade] = useState('All');
+  const [ttBatchGrade, setTtBatchGrade] = useState('');
   const [ttSubmitting, setTtSubmitting] = useState(false);
 
   // Teacher Tests & Grading Form
@@ -894,7 +1014,7 @@ export default function App() {
   const [newTestSubject, setNewTestSubject] = useState('');
   const [newTestMaxMarks, setNewTestMaxMarks] = useState('100');
   const [newTestDate, setNewTestDate] = useState('');
-  const [newTestGrade, setNewTestGrade] = useState('All');
+  const [newTestGrade, setNewTestGrade] = useState('');
   const [testSubmitting, setTestSubmitting] = useState(false);
 
   // Teacher Edit Test Modal
@@ -903,7 +1023,7 @@ export default function App() {
   const [editTestSubject, setEditTestSubject] = useState('');
   const [editTestMaxMarks, setEditTestMaxMarks] = useState('100');
   const [editTestDate, setEditTestDate] = useState('');
-  const [editTestGrade, setEditTestGrade] = useState('All');
+  const [editTestGrade, setEditTestGrade] = useState('');
   const [editTestSubmitting, setEditTestSubmitting] = useState(false);
 
   // Sync push token to server with retry (handles Render cold starts & transient network drops)
@@ -1023,7 +1143,7 @@ export default function App() {
         const savedSession = await AsyncStorage.getItem('@auth_session');
         if (savedSession) {
           const parsed = JSON.parse(savedSession);
-          const { instituteCode: savedCode, phone: savedPhone, selectedStudentId } = parsed;
+          const { instituteCode: savedCode, phone: savedPhone, selectedStudentId, sessionToken: savedToken, activeRole: savedRole } = parsed;
           if (savedCode && savedPhone) {
             setInstituteCode(savedCode);
             setPhone(savedPhone);
@@ -1033,6 +1153,42 @@ export default function App() {
               setDeviceToken(existingToken);
             }
 
+            // If Payroll Admin / Teacher has a saved signed sessionToken, validate it via /auth/me
+            if (savedRole === 'teacher' && savedToken) {
+              const meRes = await fetchWithTimeout(
+                `${SERVER_URL}/api/institutes/${savedCode.trim().toLowerCase()}/auth/me`,
+                { headers: { 'X-Teacher-Token': savedToken } },
+                25000
+              );
+              if (meRes.ok) {
+                const meData = await meRes.json();
+                const metaRes = await fetchWithTimeout(
+                  `${SERVER_URL}/api/institutes/${savedCode.trim().toLowerCase()}/meta`,
+                  {},
+                  20000
+                );
+                const metaJson = metaRes.ok ? await metaRes.json() : { code: savedCode, name: savedCode.toUpperCase() };
+                _authSnapshot = { isLoggedIn: true, activeRole: 'teacher' };
+                setRoles(['teacher']);
+                setActiveRole('teacher');
+                setTeacherData(meData.teacher || null);
+                setTeacherSessionToken(savedToken);
+                setInstituteMeta(metaJson);
+                loadTeacherData(savedCode);
+                if (existingToken) {
+                  unregisteredTokenRef.current = existingToken;
+                  unregisterPushTokenFromServer(existingToken);
+                }
+                setIsLoggedIn(true);
+                return;
+              }
+              if (meRes.status === 401) {
+                await AsyncStorage.removeItem('@auth_session');
+                return;
+              }
+            }
+
+            const devId = await getPersistentDeviceId();
             const res = await fetchWithTimeout(
               `${SERVER_URL}/api/institutes/${savedCode.trim().toLowerCase()}/auth/login`,
               {
@@ -1041,6 +1197,8 @@ export default function App() {
                 body: JSON.stringify({
                   phone: savedPhone.trim(),
                   expo_push_token: existingToken || undefined,
+                  device_id: devId,
+                  device_label: getDeviceLabel(),
                 }),
               },
               35000
@@ -1048,6 +1206,17 @@ export default function App() {
 
             if (res.ok) {
               const data = await res.json();
+              if (data.otp_required) {
+                setOtpChallenge({
+                  cleanCode: savedCode.trim().toLowerCase(),
+                  cleanPhone: savedPhone.trim(),
+                  existingToken,
+                  delivery_hint: data.delivery_hint,
+                  device_mismatch: !!data.device_mismatch,
+                  teacher_name: data.teacher_name,
+                });
+                return;
+              }
               const isTeacher = data.roles?.includes('teacher');
               const roleToSet = isTeacher ? 'teacher' : 'parent';
 
@@ -1056,6 +1225,7 @@ export default function App() {
               setActiveRole(roleToSet);
               setInstituteMeta(data.institute);
               setTeacherData(data.teacher || null);
+              setTeacherSessionToken(data.session_token || null);
               setStudents(data.students || []);
 
               if (roleToSet === 'teacher') {
@@ -1069,7 +1239,7 @@ export default function App() {
                   : data.students[0];
                 const active = matched || data.students[0];
                 setSelectedStudent(active);
-                loadStudentData(active.student_id, savedCode);
+                loadStudentData(active.student_id, savedCode, savedPhone);
               }
 
               setIsLoggedIn(true);
@@ -1111,10 +1281,69 @@ export default function App() {
     checkForOTAUpdate();
   }, []);
 
-  // Keep module-level auth snapshot updated for foreground notification filtering
+  // Keep module-level auth snapshot updated & cancel any early-exit alarm if role leaves parent
   useEffect(() => {
     _authSnapshot = { isLoggedIn, activeRole };
+    if (!isLoggedIn || activeRole !== 'parent') {
+      Vibration.cancel();
+      setEarlyExitAlarm(null);
+    }
   }, [isLoggedIn, activeRole]);
+
+  const maybeTriggerEarlyExitAlarm = useCallback(
+    async (eventInfo, { checkAgeWindowMs = 10 * 60 * 1000 } = {}) => {
+      if (!_authSnapshot.isLoggedIn || _authSnapshot.activeRole !== 'parent') return;
+      if (!eventInfo || !eventInfo.isEarlyExit) return;
+
+      const targetSid = String(eventInfo.studentId || '').trim();
+      if (targetSid && Array.isArray(students) && students.length > 0) {
+        const ownsStudent = students.some((s) => String(s.student_id) === targetSid);
+        if (!ownsStudent) return;
+      }
+
+      if (checkAgeWindowMs && eventInfo.punchTime) {
+        const ptMs = new Date(eventInfo.punchTime).getTime();
+        if (!Number.isNaN(ptMs) && Date.now() - ptMs > checkAgeWindowMs) {
+          return;
+        }
+      }
+
+      const ackKey = eventInfo.recordId
+        ? `rec_${eventInfo.recordId}`
+        : `ts_${targetSid}_${eventInfo.punchTime || eventInfo.departedAt || ''}`;
+
+      if (ackEarlyExitIdsRef.current.has(ackKey)) return;
+
+      try {
+        const storedRaw = await AsyncStorage.getItem('@ack_early_exit_ids');
+        if (storedRaw) {
+          const parsed = JSON.parse(storedRaw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((k) => ackEarlyExitIdsRef.current.add(k));
+            if (ackEarlyExitIdsRef.current.has(ackKey)) return;
+          }
+        }
+      } catch (e) {}
+
+      setEarlyExitAlarm({
+        ...eventInfo,
+        ackKey,
+      });
+    },
+    [students]
+  );
+
+  const acknowledgeEarlyExitAlarm = useCallback(async (alarmEvent) => {
+    Vibration.cancel();
+    setEarlyExitAlarm(null);
+    const ackKey = alarmEvent?.ackKey;
+    if (!ackKey) return;
+    ackEarlyExitIdsRef.current.add(ackKey);
+    try {
+      const list = Array.from(ackEarlyExitIdsRef.current).slice(-50);
+      await AsyncStorage.setItem('@ack_early_exit_ids', JSON.stringify(list));
+    } catch (e) {}
+  }, []);
 
   // Register push token on launch only if not logged in as teacher
   useEffect(() => {
@@ -1182,24 +1411,65 @@ export default function App() {
     }
   }, [isLoggedIn, activeRole, deviceToken, instituteCode, phone, syncPushTokenToServer, unregisterPushTokenFromServer]);
 
-  // Instant foreground in-app refresh when a push notification arrives for Parent Portal
+  // Instant foreground & tap-to-open handlers for Parent Portal (including 5-min Early Exit Alarm)
   useEffect(() => {
     if (!isLoggedIn || activeRole !== 'parent' || !selectedStudent || !instituteCode) return;
 
-    const sub = Notifications.addNotificationReceivedListener((notification) => {
-      const data = notification?.request?.content?.data || {};
+    const triggerFromNotificationContent = (content, enforceAge = true) => {
+      const data = content?.data || {};
       const c = instituteCode.trim().toLowerCase();
-      if (data.type === 'ANNOUNCEMENT') {
+      if (data.type === 'EARLY_EXIT' || data.is_early_exit) {
+        const matchedStudent =
+          students.find((s) => String(s.student_id) === String(data.student_id || '')) || selectedStudent;
+        maybeTriggerEarlyExitAlarm(
+          {
+            isEarlyExit: true,
+            recordId: data.record_id || null,
+            studentId: data.student_id || matchedStudent?.student_id || '',
+            studentName: data.student_name || matchedStudent?.name || 'Student',
+            instituteName: data.institute_name || instituteMeta?.name || c.toUpperCase(),
+            institutePhone: data.institute_phone || instituteMeta?.contact_phone || '',
+            reason: data.reason || 'Early departure recorded by institute',
+            notes: data.notes || '',
+            departedAt: data.departed_at || '',
+            punchTime: data.punch_time || new Date().toISOString(),
+          },
+          { checkAgeWindowMs: enforceAge ? 10 * 60 * 1000 : null }
+        );
+        fetchAttendance(selectedStudent.student_id, c, 20, true);
+      } else if (data.type === 'ANNOUNCEMENT') {
         fetchAnnouncements(c);
       } else if (data.type === 'TEST_RESULT') {
         fetchCumulativeTests(selectedStudent.student_id, c);
       } else {
         fetchAttendance(selectedStudent.student_id, c, 20, true);
       }
+    };
+
+    const sub = Notifications.addNotificationReceivedListener((notification) => {
+      triggerFromNotificationContent(notification?.request?.content, true);
     });
 
-    return () => sub.remove();
-  }, [isLoggedIn, activeRole, selectedStudent, instituteCode]);
+    const tapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      triggerFromNotificationContent(response?.notification?.request?.content, false);
+    });
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((lastResp) => {
+        if (lastResp?.notification?.request?.content) {
+          const data = lastResp.notification.request.content.data || {};
+          if (data.type === 'EARLY_EXIT' || data.is_early_exit) {
+            triggerFromNotificationContent(lastResp.notification.request.content, true);
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      sub.remove();
+      tapSub.remove();
+    };
+  }, [isLoggedIn, activeRole, selectedStudent, students, instituteCode, instituteMeta, maybeTriggerEarlyExitAlarm]);
 
   // Smart fallback polling for Parent biometric attendance (30s, foreground & relevant tabs only; Render caches reads)
   useEffect(() => {
@@ -1228,23 +1498,57 @@ export default function App() {
           const latest = logs[0];
           if (lastKnownPunchId === null) {
             lastKnownPunchId = latest.id;
+            if (latest.is_early_exit) {
+              maybeTriggerEarlyExitAlarm(
+                {
+                  isEarlyExit: true,
+                  recordId: latest.id,
+                  studentId: selectedStudent.student_id,
+                  studentName: selectedStudent.name,
+                  instituteName: instituteMeta?.name || instituteCode.toUpperCase(),
+                  institutePhone: instituteMeta?.contact_phone || '',
+                  reason: latest.reason || 'Early departure recorded by institute',
+                  notes: latest.notes || '',
+                  departedAt: latest.punch_time
+                    ? new Date(latest.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : '',
+                  punchTime: latest.punch_time,
+                },
+                { checkAgeWindowMs: 5 * 60 * 1000 }
+              );
+            }
           } else if (latest.id !== lastKnownPunchId) {
             lastKnownPunchId = latest.id;
             setAttendanceLogs((prev) => deduplicatePunchesByBuffer([...logs, ...prev]));
+
+            if (latest.is_early_exit) {
+              maybeTriggerEarlyExitAlarm(
+                {
+                  isEarlyExit: true,
+                  recordId: latest.id,
+                  studentId: selectedStudent.student_id,
+                  studentName: selectedStudent.name,
+                  instituteName: instituteMeta?.name || instituteCode.toUpperCase(),
+                  institutePhone: instituteMeta?.contact_phone || '',
+                  reason: latest.reason || 'Early departure recorded by institute',
+                  notes: latest.notes || '',
+                  departedAt: latest.punch_time
+                    ? new Date(latest.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : '',
+                  punchTime: latest.punch_time,
+                },
+                { checkAgeWindowMs: 5 * 60 * 1000 }
+              );
+              return;
+            }
 
             try {
               const isEntry = latest.punch_type === 'ENTRY';
               Vibration.vibrate([0, 500, 200, 500]);
               await Notifications.scheduleNotificationAsync({
                 content: {
-                  title: latest.is_early_exit
-                    ? 'Early Departure Recorded'
-                    : isEntry
-                    ? 'Student Check-In Verified'
-                    : 'Student Check-Out Verified',
-                  body: latest.is_early_exit
-                    ? `${selectedStudent.name} left early. Reason: ${latest.reason || 'Not specified'}.`
-                    : isEntry
+                  title: isEntry ? 'Student Check-In Verified' : 'Student Check-Out Verified',
+                  body: isEntry
                     ? `${selectedStudent.name} entered ${selectedStudent.institute_name || 'Center'}.`
                     : `${selectedStudent.name} has left the center.`,
                   sound: 'default',
@@ -1264,7 +1568,7 @@ export default function App() {
     }, 30000);
 
     return () => clearInterval(pollInterval);
-  }, [isLoggedIn, selectedStudent, instituteCode, activeRole, appIsActive, parentTab]);
+  }, [isLoggedIn, selectedStudent, instituteCode, instituteMeta, activeRole, appIsActive, parentTab, maybeTriggerEarlyExitAlarm]);
 
   // Smart polling for Teacher live biometric feed (15s, foreground & home/live_feed tabs only; Render caches reads)
   useEffect(() => {
@@ -1294,6 +1598,28 @@ export default function App() {
           sound: 'default',
           vibrationPattern: [0, 500, 250, 500, 250, 500],
           lightColor: '#4338CA',
+          enableLights: true,
+          enableVibrate: true,
+          showBadge: true,
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        });
+
+        await Notifications.setNotificationChannelAsync('early-exit-alarm', {
+          name: 'Urgent Early Exit Alarm',
+          description: 'Full-priority continuous vibrating alarm strictly for early student departures.',
+          importance: Notifications.AndroidImportance.MAX,
+          sound: 'default',
+          audioAttributes: {
+            usage: Notifications.AndroidAudioUsage.ALARM,
+            contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+            flags: { enforceAudibility: true },
+          },
+          bypassDnd: true,
+          vibrationPattern: [
+            0, 900, 300, 900, 300, 900, 300, 900, 300, 900,
+            300, 900, 300, 900, 300, 900, 300, 900, 300, 900,
+          ],
+          lightColor: '#DC2626',
           enableLights: true,
           enableVibrate: true,
           showBadge: true,
@@ -1373,6 +1699,58 @@ export default function App() {
     }
   }
 
+  const completeAuthenticatedLogin = async (data, cleanCode, cleanPhone, existingToken) => {
+    const userRoles = data.roles || ['parent'];
+    const isTeacher = userRoles.includes('teacher');
+    const chosenRole = isTeacher ? 'teacher' : 'parent';
+
+    _authSnapshot = { isLoggedIn: true, activeRole: chosenRole };
+    setRoles(userRoles);
+    setActiveRole(chosenRole);
+    setInstituteMeta(data.institute);
+    setTeacherData(data.teacher || null);
+    setTeacherSessionToken(data.session_token || null);
+    setStudents(data.students || []);
+    Vibration.cancel();
+    setEarlyExitAlarm(null);
+    setOtpChallenge(null);
+    setOtpInput('');
+
+    setParentTab('home');
+    setTeacherTab('home');
+
+    let firstStudent = null;
+    if (chosenRole === 'teacher') {
+      loadTeacherData(cleanCode);
+      if (existingToken) {
+        unregisteredTokenRef.current = existingToken;
+      }
+    } else if (Array.isArray(data.students) && data.students.length > 0) {
+      firstStudent = data.students[0];
+      setSelectedStudent(firstStudent);
+      loadStudentData(firstStudent.student_id, cleanCode, cleanPhone);
+    }
+
+    setIsLoggedIn(true);
+
+    await AsyncStorage.setItem(
+      '@auth_session',
+      JSON.stringify({
+        instituteCode: cleanCode,
+        phone: cleanPhone,
+        activeRole: chosenRole,
+        sessionToken: data.session_token || null,
+        selectedStudentId: firstStudent ? firstStudent.student_id : null,
+      })
+    );
+
+    if (chosenRole === 'parent' && !existingToken) {
+      await ensurePushToken();
+    } else if (chosenRole === 'teacher' && existingToken) {
+      unregisterPushTokenFromServer(existingToken);
+    }
+  };
+
   // Unified Login
   const handleLogin = async () => {
     const cleanCode = instituteCode.trim().toLowerCase();
@@ -1391,7 +1769,8 @@ export default function App() {
     setLoginSlowHint(false);
     const slowTimer = setTimeout(() => setLoginSlowHint(true), 5000);
     try {
-      const existingToken = deviceToken || (await silentGetExistingPushToken());
+      const devId = await getPersistentDeviceId();
+      const existingToken = deviceToken || (await silentGetExistingPushToken()) || (await ensurePushToken());
       if (existingToken && !deviceToken) {
         setDeviceToken(existingToken);
       }
@@ -1404,6 +1783,8 @@ export default function App() {
           body: JSON.stringify({
             phone: cleanPhone,
             expo_push_token: existingToken || undefined,
+            device_id: devId,
+            device_label: getDeviceLabel(),
           }),
         },
         40000
@@ -1415,56 +1796,77 @@ export default function App() {
       }
 
       const data = await res.json();
-      const userRoles = data.roles || ['parent'];
-      const isTeacher = userRoles.includes('teacher');
-      const chosenRole = isTeacher ? 'teacher' : 'parent';
-
-      _authSnapshot = { isLoggedIn: true, activeRole: chosenRole };
-      setRoles(userRoles);
-      setActiveRole(chosenRole);
-      setInstituteMeta(data.institute);
-      setTeacherData(data.teacher || null);
-      setStudents(data.students || []);
-
-      // Reset tabs to icon-based home
-      setParentTab('home');
-      setTeacherTab('home');
-
-      let firstStudent = null;
-      if (chosenRole === 'teacher') {
-        loadTeacherData(cleanCode);
-        if (existingToken) {
-          unregisteredTokenRef.current = existingToken;
-        }
-      } else if (Array.isArray(data.students) && data.students.length > 0) {
-        firstStudent = data.students[0];
-        setSelectedStudent(firstStudent);
-        loadStudentData(firstStudent.student_id, cleanCode);
+      if (data.otp_required) {
+        setOtpInput('');
+        setOtpChallenge({
+          cleanCode,
+          cleanPhone,
+          existingToken,
+          delivery_hint: data.delivery_hint,
+          device_mismatch: !!data.device_mismatch,
+          teacher_name: data.teacher_name,
+        });
+        return;
       }
 
-      setIsLoggedIn(true);
-
-      // Save persistent session
-      await AsyncStorage.setItem(
-        '@auth_session',
-        JSON.stringify({
-          instituteCode: cleanCode,
-          phone: cleanPhone,
-          activeRole: chosenRole,
-          selectedStudentId: firstStudent ? firstStudent.student_id : null,
-        })
-      );
-
-      if (chosenRole === 'parent' && !existingToken) {
-        await ensurePushToken();
-      } else if (chosenRole === 'teacher' && existingToken) {
-        unregisterPushTokenFromServer(existingToken);
-      }
+      await completeAuthenticatedLogin(data, cleanCode, cleanPhone, existingToken);
     } catch (err) {
       Alert.alert('Login Failed', err.message || 'Unable to connect to server.');
     } finally {
       clearTimeout(slowTimer);
       setLoginSlowHint(false);
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (!otpChallenge) return;
+    const cleanOtp = otpInput.trim();
+    if (!cleanOtp) {
+      Alert.alert('Required', 'Enter the 6-digit OTP, Authenticator TOTP, or Security PIN.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const devId = await getPersistentDeviceId();
+      const pushTok =
+        otpChallenge.existingToken ||
+        deviceToken ||
+        (await silentGetExistingPushToken()) ||
+        (await ensurePushToken());
+
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${otpChallenge.cleanCode}/auth/verify-otp`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: otpChallenge.cleanPhone,
+            otp: cleanOtp,
+            device_id: devId,
+            device_label: getDeviceLabel(),
+            expo_push_token: pushTok || undefined,
+          }),
+        },
+        30000
+      );
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.detail || 'OTP verification failed');
+      }
+
+      const data = await res.json();
+      await completeAuthenticatedLogin(
+        data,
+        otpChallenge.cleanCode,
+        otpChallenge.cleanPhone,
+        pushTok
+      );
+    } catch (err) {
+      Alert.alert('Verification Failed', err.message || 'Invalid OTP or security code.');
+    } finally {
       setLoading(false);
     }
   };
@@ -1482,13 +1884,24 @@ export default function App() {
     setRoles([]);
     setActiveRole('parent');
     setTeacherData(null);
+    setTeacherSessionToken(null);
+    Vibration.cancel();
+    setEarlyExitAlarm(null);
+    setOtpChallenge(null);
+    setOtpInput('');
+    setParentBilling(null);
     setStudents([]);
     setSelectedStudent(null);
     setAttendanceLogs([]);
     setAnnouncements([]);
     setTimetableSlots([]);
+    setTimetableImages([]);
+    setFullscreenTtImageUrl(null);
     setCumulativeTests(null);
     setAllStudents([]);
+    setInstituteClasses([]);
+    setStudentClassFilter('All');
+    setTtClassFilter('All');
     setTeachersList([]);
     setLivePunches([]);
     setTeacherTests([]);
@@ -1501,8 +1914,29 @@ export default function App() {
     setPushErrorReason('');
   };
 
+  const fetchParentBilling = async (studentId, code, parentPhoneVal) => {
+    const c = (code || instituteCode || '').trim().toLowerCase();
+    const ph = (parentPhoneVal || phone || '').trim();
+    if (!c || !studentId || !ph) return;
+    try {
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/students/${encodeURIComponent(studentId)}/billing?parent_phone=${encodeURIComponent(ph)}`,
+        {},
+        15000
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setParentBilling(data && data.has_billing ? data : null);
+      } else {
+        setParentBilling(null);
+      }
+    } catch (e) {
+      setParentBilling(null);
+    }
+  };
+
   // Load all student/parent dashboard data
-  const loadStudentData = async (studentId, code) => {
+  const loadStudentData = async (studentId, code, parentPhoneVal) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     if (!c || !studentId) return;
 
@@ -1510,6 +1944,45 @@ export default function App() {
     fetchAnnouncements(c);
     fetchTimetable(c);
     fetchCumulativeTests(studentId, c);
+    fetchParentBilling(studentId, c, parentPhoneVal);
+  };
+
+  const getClassDropdownOptions = ({ includeAll = true, ensureValue = '' } = {}) => {
+    const opts = [];
+    if (includeAll) {
+      opts.push({
+        value: 'All',
+        label: 'All Classes (Institute-Wide)',
+        subLabel: 'Applies to all enrolled batches',
+        icon: null,
+      });
+    }
+    const seen = new Set(['all']);
+    (instituteClasses || []).forEach((cls) => {
+      const name = (cls.name || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      const cnt = cls.student_count || 0;
+      opts.push({
+        value: name,
+        label: name,
+        subLabel: cls.description ? `${cls.description} (${cnt} students)` : `${cnt} student${cnt === 1 ? '' : 's'}`,
+        badge: `${cnt}`,
+        icon: null,
+      });
+    });
+    const cur = (ensureValue || '').trim();
+    if (cur && !seen.has(cur.toLowerCase())) {
+      opts.push({
+        value: cur,
+        label: cur,
+        subLabel: 'Existing batch assignment',
+        icon: null,
+      });
+    }
+    return opts;
   };
 
   // Load all teacher dashboard data
@@ -1518,6 +1991,7 @@ export default function App() {
     if (!c) return;
 
     fetchInstituteStudents(c);
+    fetchInstituteClasses(c);
     fetchTeachersList(c);
     fetchLivePunches(c);
     fetchAnnouncements(c);
@@ -1573,6 +2047,26 @@ export default function App() {
           } else {
             setAttendanceLogs(deduplicatePunchesByBuffer(data));
           }
+          const top = data[0];
+          if (top && top.is_early_exit && _authSnapshot.activeRole === 'parent') {
+            maybeTriggerEarlyExitAlarm(
+              {
+                isEarlyExit: true,
+                recordId: top.id,
+                studentId: String(studentId),
+                studentName: selectedStudent?.name || `Student #${studentId}`,
+                instituteName: instituteMeta?.name || c.toUpperCase(),
+                institutePhone: instituteMeta?.contact_phone || '',
+                reason: top.reason || 'Early departure recorded by institute',
+                notes: top.notes || '',
+                departedAt: top.punch_time
+                  ? new Date(top.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                  : '',
+                punchTime: top.punch_time,
+              },
+              { checkAgeWindowMs: 5 * 60 * 1000 }
+            );
+          }
         }
       }
     } catch (e) {
@@ -1596,14 +2090,124 @@ export default function App() {
   const fetchTimetable = async (code) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     try {
-      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/timetable`, {}, 8000);
-      if (res.ok) {
-        const data = await res.json();
+      const [slotsRes, imgsRes] = await Promise.all([
+        fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/timetable`, {}, 8000),
+        fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/timetable-images`, {}, 8000),
+      ]);
+      if (slotsRes.ok) {
+        const data = await slotsRes.json();
         if (Array.isArray(data)) setTimetableSlots(data);
+      }
+      if (imgsRes.ok) {
+        const imgs = await imgsRes.json();
+        if (Array.isArray(imgs)) setTimetableImages(imgs);
       }
     } catch (e) {
       console.log('Error fetching timetable:', e);
     }
+  };
+
+  const handlePickAndUploadTimetableImage = async () => {
+    const c = (instituteCode || '').trim().toLowerCase();
+    if (!c) return;
+    if (!ttImageGrade.trim()) {
+      Alert.alert('Class / Batch Required', 'Please select a Class / Batch from the dropdown before uploading the timetable image.');
+      return;
+    }
+
+    let ImagePicker;
+    try {
+      ImagePicker = require('expo-image-picker');
+    } catch (e) {
+      ImagePicker = null;
+    }
+
+    if (!ImagePicker || !ImagePicker.launchImageLibraryAsync) {
+      Alert.alert(
+        'Rebuild Needed or Use Web Upload',
+        'Gallery image upload requires a new APK build (expo-image-picker), or you can upload directly in your phone browser right now.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Web Upload', onPress: () => Linking.openURL(`${SERVER_URL}/portal/${c}`) },
+        ]
+      );
+      return;
+    }
+
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm?.granted) {
+        Alert.alert('Permission Required', 'Allow gallery access to pick a timetable image.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions ? ImagePicker.MediaTypeOptions.Images : ['images'],
+        allowsEditing: false,
+        quality: 0.85,
+        base64: true,
+      });
+
+      if (result.canceled || !result.assets || !result.assets[0]) return;
+      const asset = result.assets[0];
+      if (!asset.base64) {
+        Alert.alert('Error', 'Could not read image data. Try another JPG/PNG image.');
+        return;
+      }
+
+      setTtImageUploading(true);
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/timetable/image`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(teacherSessionToken ? { 'X-Teacher-Token': teacherSessionToken } : {}),
+          },
+          body: JSON.stringify({
+            image_base64: asset.base64,
+            content_type: asset.mimeType || 'image/jpeg',
+            title: ttImageTitle.trim() || 'Weekly Timetable',
+            grade: ttImageGrade.trim() || 'All',
+            updated_by: teacherData?.name || 'Faculty',
+            replace_existing: true,
+            notify_parents: true,
+          }),
+        },
+        30000
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Upload failed');
+      }
+      await fetchTimetable(c);
+      Alert.alert('Timetable Updated!', `Poster uploaded (${data.notified_count || 0} parent device(s) notified).`);
+    } catch (err) {
+      Alert.alert('Upload Failed', err.message || 'Unable to upload timetable image.');
+    } finally {
+      setTtImageUploading(false);
+    }
+  };
+
+  const handleDeleteTimetableImage = (imageId) => {
+    const c = (instituteCode || '').trim().toLowerCase();
+    Alert.alert('Remove Timetable Image?', 'Parents will no longer see this timetable poster.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const res = await fetchWithTimeout(
+              `${SERVER_URL}/api/institutes/${c}/timetable/image/${imageId}`,
+              { method: 'DELETE' },
+              15000
+            );
+            if (res.ok) await fetchTimetable(c);
+          } catch (e) {}
+        },
+      },
+    ]);
   };
 
   const fetchCumulativeTests = async (studentId, code) => {
@@ -1620,6 +2224,20 @@ export default function App() {
       }
     } catch (e) {
       console.log('Error fetching cumulative tests:', e);
+    }
+  };
+
+  const fetchInstituteClasses = async (code) => {
+    const c = (code || instituteCode || '').trim().toLowerCase();
+    if (!c) return;
+    try {
+      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/classes`, {}, 8000);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) setInstituteClasses(data);
+      }
+    } catch (e) {
+      console.log('Error fetching classes:', e);
     }
   };
 
@@ -1692,11 +2310,13 @@ export default function App() {
         fetchAnnouncements(instituteCode),
         fetchTimetable(instituteCode),
         fetchCumulativeTests(selectedStudent.student_id, instituteCode),
+        fetchParentBilling(selectedStudent.student_id, instituteCode, phone),
         resolvedToken ? syncPushTokenToServer(resolvedToken, instituteCode, phone) : Promise.resolve(),
       ]);
     } else if (activeRole === 'teacher') {
       await Promise.all([
         fetchInstituteStudents(instituteCode),
+        fetchInstituteClasses(instituteCode),
         fetchTeachersList(instituteCode),
         fetchLivePunches(instituteCode),
         fetchAnnouncements(instituteCode),
@@ -1753,8 +2373,8 @@ export default function App() {
   };
 
   const handleSaveStudent = async () => {
-    if (!stIdInput.trim() || !stNameInput.trim() || !stParentPhoneInput.trim()) {
-      Alert.alert('Required', 'Biometric ID, Student Name, and Parent Mobile are required.');
+    if (!stIdInput.trim() || !stNameInput.trim() || !stParentPhoneInput.trim() || !stGradeInput.trim()) {
+      Alert.alert('Required', 'Biometric ID, Student Name, Class / Batch, and Parent Mobile are all required.');
       return;
     }
 
@@ -1788,6 +2408,7 @@ export default function App() {
       );
       resetStudentForm();
       fetchInstituteStudents(c);
+      fetchInstituteClasses(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to save student.');
     } finally {
@@ -1954,8 +2575,8 @@ export default function App() {
   };
 
   const handleAnnouncementSubmit = async () => {
-    if (!annTitle.trim() || !annDesc.trim()) {
-      Alert.alert('Required', 'Please enter Title and Description.');
+    if (!annTitle.trim() || !annBatchGrade.trim() || !annDesc.trim()) {
+      Alert.alert('Required', 'Please enter Title, select Target Class / Batch, and enter Description.');
       return;
     }
 
@@ -1972,7 +2593,7 @@ export default function App() {
             category: annCategory,
             description: annDesc.trim(),
             effective_date: annDate.trim() || undefined,
-            batch_grade: annBatchGrade.trim() || 'All',
+            batch_grade: annBatchGrade.trim(),
             created_by: teacherData?.name || 'Faculty',
           }),
         },
@@ -1988,7 +2609,7 @@ export default function App() {
       setAnnTitle('');
       setAnnDesc('');
       setAnnDate('');
-      setAnnBatchGrade('All');
+      setAnnBatchGrade('');
       fetchAnnouncements(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to post announcement.');
@@ -2015,8 +2636,8 @@ export default function App() {
   };
 
   const handleTimetableSubmit = async () => {
-    if (!ttSubject.trim() || !ttTimeSlot.trim()) {
-      Alert.alert('Required', 'Please enter Subject and Time Slot (e.g. 04:00 PM - 05:30 PM).');
+    if (!ttSubject.trim() || !ttTimeSlot.trim() || !ttBatchGrade.trim()) {
+      Alert.alert('Required', 'Please enter Subject, Time Slot, and select Class / Batch.');
       return;
     }
 
@@ -2045,7 +2666,7 @@ export default function App() {
       setTtSubject('');
       setTtTimeSlot('');
       setTtRoom('');
-      setTtBatchGrade('All');
+      setTtBatchGrade('');
       fetchTimetable(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to add timetable slot.');
@@ -2072,8 +2693,8 @@ export default function App() {
   };
 
   const handleCreateTest = async () => {
-    if (!newTestName.trim() || !newTestSubject.trim()) {
-      Alert.alert('Required', 'Please enter Test Name and Subject.');
+    if (!newTestName.trim() || !newTestSubject.trim() || !newTestGrade.trim()) {
+      Alert.alert('Required', 'Please enter Test Name, Subject, and select Class / Batch.');
       return;
     }
 
@@ -2101,7 +2722,7 @@ export default function App() {
       setNewTestName('');
       setNewTestSubject('');
       setNewTestDate('');
-      setNewTestGrade('All');
+      setNewTestGrade('');
       fetchTeacherTests(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to create test.');
@@ -2121,8 +2742,8 @@ export default function App() {
 
   const handleUpdateTest = async () => {
     if (!editingTest) return;
-    if (!editTestName.trim() || !editTestSubject.trim()) {
-      Alert.alert('Required', 'Please enter Test Name and Subject.');
+    if (!editTestName.trim() || !editTestSubject.trim() || !editTestGrade.trim()) {
+      Alert.alert('Required', 'Please enter Test Name, Subject, and select Class / Batch.');
       return;
     }
     const parsedMax = parseInt(editTestMaxMarks, 10);
@@ -2457,57 +3078,147 @@ export default function App() {
               <Text style={styles.cardHeader}>Institute Portal Login</Text>
               <Text style={styles.cardSubHeader}>Sign in as Teacher or Parent</Text>
 
-              {/* Institute Code Input */}
-              <View style={[styles.inputContainer, { marginTop: 16 }]}>
-                <Text style={styles.fieldLabel}>INSTITUTE CODE</Text>
-                <TextInput
-                  style={[styles.textInputFull, { textTransform: 'lowercase', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }]}
-                  placeholder="e.g. prepx, apex"
-                  placeholderTextColor="#94A3B8"
-                  autoCapitalize="none"
-                  value={instituteCode}
-                  onChangeText={setInstituteCode}
-                />
-              </View>
-
-              {/* Mobile Number Input */}
-              <View style={styles.inputContainer}>
-                <Text style={styles.fieldLabel}>MOBILE NUMBER</Text>
-                <View style={styles.phoneInputRow}>
-                  <View style={styles.countryPill}>
-                    <Text style={styles.countryPillText}>+91</Text>
-                  </View>
-                  <TextInput
-                    style={styles.textInput}
-                    placeholder="9876543210"
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="phone-pad"
-                    maxLength={10}
-                    value={phone}
-                    onChangeText={setPhone}
-                  />
-                </View>
-              </View>
-
-              <TouchableOpacity
-                style={styles.signInButton}
-                onPress={handleLogin}
-                disabled={loading}
-                activeOpacity={0.85}
-              >
-                {loading ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <ActivityIndicator color="#FFFFFF" />
-                    {loginSlowHint && (
-                      <Text style={[styles.signInButtonText, { fontSize: 13 }]}>
-                        Waking up server...
+              {otpChallenge ? (
+                <View style={{ marginTop: 16 }}>
+                  <View
+                    style={{
+                      backgroundColor: otpChallenge.device_mismatch ? '#FEF2F2' : '#FFFBEB',
+                      borderColor: otpChallenge.device_mismatch ? '#FCA5A5' : '#FCD34D',
+                      borderWidth: 1,
+                      borderRadius: 14,
+                      padding: 12,
+                      marginBottom: 14,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                      <ShieldLockIcon size={16} color={otpChallenge.device_mismatch ? '#DC2626' : '#D97706'} />
+                      <Text
+                        style={{
+                          marginLeft: 6,
+                          fontSize: 13,
+                          fontWeight: '800',
+                          color: otpChallenge.device_mismatch ? '#991B1B' : '#92400E',
+                        }}
+                      >
+                        {otpChallenge.device_mismatch
+                          ? 'New Device Lock Triggered'
+                          : `Payroll Admin Verification • ${otpChallenge.teacher_name || 'Authorized Teacher'}`}
                       </Text>
-                    )}
+                    </View>
+                    <Text style={{ fontSize: 12, color: '#334155', lineHeight: 17 }}>
+                      {otpChallenge.delivery_hint}
+                    </Text>
                   </View>
-                ) : (
-                  <Text style={styles.signInButtonText}>Enter Institute Portal</Text>
-                )}
-              </TouchableOpacity>
+
+                  <View style={styles.inputContainer}>
+                    <Text style={styles.fieldLabel}>6-DIGIT OTP / AUTHENTICATOR / PIN</Text>
+                    <TextInput
+                      style={[
+                        styles.textInputFull,
+                        {
+                          textAlign: 'center',
+                          letterSpacing: 6,
+                          fontSize: 18,
+                          fontWeight: '800',
+                        },
+                      ]}
+                      placeholder="••••••"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="number-pad"
+                      maxLength={8}
+                      value={otpInput}
+                      onChangeText={setOtpInput}
+                    />
+                  </View>
+
+                  <TouchableOpacity
+                    style={[styles.signInButton, { backgroundColor: '#D97706' }]}
+                    onPress={handleVerifyOtp}
+                    disabled={loading}
+                    activeOpacity={0.85}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.signInButtonText}>Verify OTP & Bind This Device</Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 }}>
+                    <TouchableOpacity onPress={handleLogin} disabled={loading}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#4F46E5' }}>
+                        Resend Push OTP
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        Vibration.cancel();
+    setEarlyExitAlarm(null);
+    setOtpChallenge(null);
+                        setOtpInput('');
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#64748B' }}>
+                        Change Phone
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  {/* Institute Code Input */}
+                  <View style={[styles.inputContainer, { marginTop: 16 }]}>
+                    <Text style={styles.fieldLabel}>INSTITUTE CODE</Text>
+                    <TextInput
+                      style={[styles.textInputFull, { textTransform: 'lowercase', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }]}
+                      placeholder="e.g. prepx, apex"
+                      placeholderTextColor="#94A3B8"
+                      autoCapitalize="none"
+                      value={instituteCode}
+                      onChangeText={setInstituteCode}
+                    />
+                  </View>
+
+                  {/* Mobile Number Input */}
+                  <View style={styles.inputContainer}>
+                    <Text style={styles.fieldLabel}>MOBILE NUMBER</Text>
+                    <View style={styles.phoneInputRow}>
+                      <View style={styles.countryPill}>
+                        <Text style={styles.countryPillText}>+91</Text>
+                      </View>
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="9876543210"
+                        placeholderTextColor="#94A3B8"
+                        keyboardType="phone-pad"
+                        maxLength={10}
+                        value={phone}
+                        onChangeText={setPhone}
+                      />
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.signInButton}
+                    onPress={handleLogin}
+                    disabled={loading}
+                    activeOpacity={0.85}
+                  >
+                    {loading ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <ActivityIndicator color="#FFFFFF" />
+                        {loginSlowHint && (
+                          <Text style={[styles.signInButtonText, { fontSize: 13 }]}>
+                            Waking up server...
+                          </Text>
+                        )}
+                      </View>
+                    ) : (
+                      <Text style={styles.signInButtonText}>Enter Institute Portal</Text>
+                    )}
+                  </TouchableOpacity>
+                </>
+              )}
 
               {/* Clean Single Privacy Policy Link */}
               <TouchableOpacity
@@ -2678,6 +3389,12 @@ export default function App() {
                     </View>
                   </View>
 
+                  {/* Course Billing Countdown / Receipts (hidden completely if unused by institute) */}
+                  <ParentBillingCard
+                    billing={parentBilling}
+                    instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
+                  />
+
                   {/* Push Alert Connection Warning Banner (shown when token is missing or sync failed) */}
                   {(pushStatus === 'denied' ||
                     pushStatus === 'error' ||
@@ -2751,7 +3468,14 @@ export default function App() {
                         <MegaphoneNoticeIcon size={26} color="#D97706" />
                       </View>
                       <View style={styles.tilePillRow}>
-                        <Text style={styles.tileBadgeAmber}>{announcements.length} Active</Text>
+                        <Text style={styles.tileBadgeAmber}>
+                          {announcements.filter((item) => {
+                            const sg = (selectedStudent?.grade || '').trim().toLowerCase();
+                            const bg = (item.batch_grade || 'All').trim().toLowerCase();
+                            return bg === 'all' || !sg || bg === sg;
+                          }).length}{' '}
+                          Active
+                        </Text>
                       </View>
                       <Text style={styles.tileTitle}>Notice Board</Text>
                       <Text style={styles.tileSubtitle}>Holidays & rescheduled classes</Text>
@@ -2837,7 +3561,11 @@ export default function App() {
               {/* ================= PARENT TAB: ANNOUNCEMENTS & HOLIDAYS ================= */}
               {parentTab === 'announcements' && (
                 <FlatList
-                  data={announcements}
+                  data={announcements.filter((item) => {
+                    const sg = (selectedStudent?.grade || '').trim().toLowerCase();
+                    const bg = (item.batch_grade || 'All').trim().toLowerCase();
+                    return bg === 'all' || !sg || bg === sg;
+                  })}
                   keyExtractor={(item) => item.id.toString()}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                   contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
@@ -2893,7 +3621,13 @@ export default function App() {
               )}
 
               {/* ================= PARENT TAB: WEEKLY TIMETABLE ================= */}
-              {parentTab === 'timetable' && (
+              {parentTab === 'timetable' && (() => {
+                const studentGrade = (selectedStudent?.grade || '').trim().toLowerCase();
+                const visibleImages = timetableImages.filter((img) => {
+                  const g = (img.grade || 'All').trim().toLowerCase();
+                  return g === 'all' || !studentGrade || g === studentGrade;
+                });
+                return (
                 <View style={{ flex: 1 }}>
                   {/* Timetable Day Dropdown Selector */}
                   <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
@@ -2915,17 +3649,57 @@ export default function App() {
                   </View>
 
                   <FlatList
-                    data={timetableSlots.filter((s) => s.day.toLowerCase() === selectedTimetableDay.toLowerCase())}
+                    data={timetableSlots.filter((s) => {
+                      const dayOk = (s.day || '').toLowerCase() === selectedTimetableDay.toLowerCase();
+                      if (!dayOk) return false;
+                      const sg = (selectedStudent?.grade || '').trim().toLowerCase();
+                      const bg = (s.grade || 'All').trim().toLowerCase();
+                      return bg === 'all' || !sg || bg === sg;
+                    })}
                     keyExtractor={(item) => item.id.toString()}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                     contentContainerStyle={[styles.listContent, { paddingBottom: 100 }]}
                     ListHeaderComponent={
-                      <View style={styles.subHeaderBox}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                          <ScheduleCalendarIcon size={18} color="#0284C7" />
-                          <Text style={[styles.subHeaderTitle, { marginLeft: 8 }]}>{selectedTimetableDay} Class Schedule</Text>
+                      <View>
+                        {visibleImages.map((img) => (
+                          <TouchableOpacity
+                            key={img.id}
+                            activeOpacity={0.9}
+                            onPress={() => setFullscreenTtImageUrl(`${SERVER_URL}${img.image_url}`)}
+                            style={{
+                              backgroundColor: '#FFFFFF',
+                              borderRadius: 18,
+                              padding: 12,
+                              marginBottom: 14,
+                              borderWidth: 1,
+                              borderColor: '#E2E8F0',
+                            }}
+                          >
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }}>
+                                  {img.title || 'Weekly Timetable'}
+                                </Text>
+                                <Text style={{ fontSize: 11, color: '#64748B' }}>
+                                  {img.grade || 'All'} • Tap image to zoom fullscreen
+                                </Text>
+                              </View>
+                              <Text style={{ fontSize: 11, fontWeight: '800', color: '#4F46E5' }}>Zoom ›</Text>
+                            </View>
+                            <Image
+                              source={{ uri: `${SERVER_URL}${img.image_url}` }}
+                              style={{ width: '100%', height: 220, borderRadius: 12, backgroundColor: '#F8FAFC' }}
+                              resizeMode="contain"
+                            />
+                          </TouchableOpacity>
+                        ))}
+                        <View style={styles.subHeaderBox}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <ScheduleCalendarIcon size={18} color="#0284C7" />
+                            <Text style={[styles.subHeaderTitle, { marginLeft: 8 }]}>{selectedTimetableDay} Class Schedule</Text>
+                          </View>
+                          <Text style={styles.subHeaderDesc}>Routine for {selectedStudent?.institute_name || 'Institute'}</Text>
                         </View>
-                        <Text style={styles.subHeaderDesc}>Routine for {selectedStudent?.institute_name || 'Institute'}</Text>
                       </View>
                     }
                     renderItem={({ item }) => (
@@ -2964,17 +3738,24 @@ export default function App() {
                       </View>
                     )}
                     ListEmptyComponent={
-                      <View style={styles.emptyState}>
-                        <View style={{ marginBottom: 12 }}>
-                          <ScheduleCalendarIcon size={44} color="#CBD5E1" />
+                      visibleImages.length > 0 ? (
+                        <View style={[styles.emptyState, { paddingVertical: 20 }]}>
+                          <Text style={styles.emptyDesc}>Full weekly timetable image is shown above.</Text>
                         </View>
-                        <Text style={styles.emptyTitle}>No Classes on {selectedTimetableDay}</Text>
-                        <Text style={styles.emptyDesc}>Enjoy your study break or revision time.</Text>
-                      </View>
+                      ) : (
+                        <View style={styles.emptyState}>
+                          <View style={{ marginBottom: 12 }}>
+                            <ScheduleCalendarIcon size={44} color="#CBD5E1" />
+                          </View>
+                          <Text style={styles.emptyTitle}>No Classes on {selectedTimetableDay}</Text>
+                          <Text style={styles.emptyDesc}>Enjoy your study break or revision time.</Text>
+                        </View>
+                      )
                     }
                   />
                 </View>
-              )}
+                );
+              })()}
 
               {/* ================= PARENT TAB: TESTS & CUMULATIVE TRACKING ================= */}
               {parentTab === 'tests' && (
@@ -3248,12 +4029,16 @@ export default function App() {
                   <View style={styles.subPageTitleBox}>
                     <Text style={styles.subPageNavTitle} numberOfLines={1}>
                       {teacherTab === 'live_feed' && 'Live Biometric Feed'}
+                      {teacherTab === 'classes_mgmt' && 'Classes & Batches'}
                       {teacherTab === 'students_mgmt' && 'Students Directory'}
                       {teacherTab === 'teachers_mgmt' && 'Faculty Members'}
                       {teacherTab === 'early_out' && 'Early Departure'}
                       {teacherTab === 'notices' && 'Broadcast Notice'}
                       {teacherTab === 'timetable_mgmt' && 'Routine Manager'}
                       {teacherTab === 'tests_mgmt' && 'Grade Tests'}
+                      {teacherTab === 'billing_mgmt' && 'Course Billing'}
+                      {teacherTab === 'payroll_mgmt' && 'Faculty Payslips'}
+                      {teacherTab === 'expenses_mgmt' && 'Company & Marketing'}
                     </Text>
                   </View>
 
@@ -3436,6 +4221,23 @@ export default function App() {
                       <Text style={[styles.tileActionLink, { color: '#7C3AED' }]}>Grade Now ›</Text>
                     </TouchableOpacity>
 
+                    {/* Tile 5A: Classes & Batches */}
+                    <TouchableOpacity
+                      style={styles.gridTile}
+                      onPress={() => setTeacherTab('classes_mgmt')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#EEF2FF' }]}>
+                        <ScheduleCalendarIcon size={26} color="#4338CA" />
+                      </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={styles.tileBadgeBlue}>{instituteClasses.length} Classes</Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Classes / Batches</Text>
+                      <Text style={styles.tileSubtitle}>Create classes & group students</Text>
+                      <Text style={[styles.tileActionLink, { color: '#4338CA' }]}>Manage Batches ›</Text>
+                    </TouchableOpacity>
+
                     {/* Tile 5: Students Directory */}
                     <TouchableOpacity
                       style={styles.gridTile}
@@ -3470,7 +4272,67 @@ export default function App() {
                       <Text style={[styles.tileActionLink, { color: '#7C3AED' }]}>Manage Faculty ›</Text>
                     </TouchableOpacity>
 
-                    {/* Tile 7: Live Biometric Feed */}
+                    {/* Tile 7: Course Billing */}
+                    <TouchableOpacity
+                      style={styles.gridTile}
+                      onPress={() => setTeacherTab('billing_mgmt')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#EEF2FF' }]}>
+                        <BillingReceiptIcon size={24} color="#4F46E5" />
+                      </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={styles.tileBadgeBlue}>Fees & 15/3/0d</Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Course Billing</Text>
+                      <Text style={styles.tileSubtitle}>Admission slips & installments</Text>
+                      <Text style={[styles.tileActionLink, { color: '#4F46E5' }]}>Manage Billing ›</Text>
+                    </TouchableOpacity>
+
+                    {/* Tile 8: Faculty Payslips */}
+                    <TouchableOpacity
+                      style={styles.gridTile}
+                      onPress={() => setTeacherTab('payroll_mgmt')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#DCFCE7' }]}>
+                        <PayslipWalletIcon size={24} color="#059669" />
+                      </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={styles.tileBadgeGreen}>
+                          {teacherData?.is_payroll_admin ? 'Payroll Admin' : 'Salary Slips'}
+                        </Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Faculty Payslip</Text>
+                      <Text style={styles.tileSubtitle}>Issue & track faculty salaries</Text>
+                      <Text style={[styles.tileActionLink, { color: '#059669' }]}>Open Payroll ›</Text>
+                    </TouchableOpacity>
+
+                    {/* Tile 9: Company & Marketing Expenses */}
+                    <TouchableOpacity
+                      style={[styles.gridTile, { width: '100%' }]}
+                      onPress={() => setTeacherTab('expenses_mgmt')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                          <View style={[styles.tileIconContainer, { backgroundColor: '#FCE7F3', marginBottom: 0, marginRight: 12 }]}>
+                            <ExpenseChartIcon size={24} color="#DB2777" />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                              <Text style={styles.tileTitle}>Company & Marketing Expense</Text>
+                            </View>
+                            <Text style={[styles.tileSubtitle, { minHeight: 0 }]}>
+                              Track center overhead & marketing spend
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={[styles.tileActionLink, { color: '#DB2777', marginTop: 0 }]}>Track ›</Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    {/* Tile 10: Live Biometric Feed */}
                     <TouchableOpacity
                       style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('live_feed')}
@@ -3759,15 +4621,20 @@ export default function App() {
               {/* ================= TEACHER TAB: STUDENTS DIRECTORY ================= */}
               {teacherTab === 'students_mgmt' && (() => {
                 const q = studentSearch.trim().toLowerCase();
-                const filteredStudents = q
-                  ? allStudents.filter(
-                      (s) =>
-                        (s.name || '').toLowerCase().includes(q) ||
-                        (s.student_id || '').toLowerCase().includes(q) ||
-                        (s.parent_phone || '').toLowerCase().includes(q) ||
-                        (s.grade || '').toLowerCase().includes(q)
-                    )
-                  : allStudents;
+                const classFilterClean = (studentClassFilter || 'All').trim().toLowerCase();
+                const filteredStudents = allStudents.filter((s) => {
+                  const classOk =
+                    classFilterClean === 'all' ||
+                    (s.grade || '').trim().toLowerCase() === classFilterClean;
+                  if (!classOk) return false;
+                  if (!q) return true;
+                  return (
+                    (s.name || '').toLowerCase().includes(q) ||
+                    (s.student_id || '').toLowerCase().includes(q) ||
+                    (s.parent_phone || '').toLowerCase().includes(q) ||
+                    (s.grade || '').toLowerCase().includes(q)
+                  );
+                });
 
                 return (
                 <ScrollView
@@ -3828,13 +4695,35 @@ export default function App() {
                           onChangeText={setStNameInput}
                         />
 
-                        <Text style={[styles.formLabel, { marginTop: 10 }]}>BATCH / GRADE</Text>
-                        <TextInput
-                          style={styles.textInputFull}
-                          placeholder="e.g. Class 12 - Medical Batch"
-                          value={stGradeInput}
-                          onChangeText={setStGradeInput}
-                        />
+                        {instituteClasses.length === 0 && (
+                          <TouchableOpacity
+                            style={{
+                              backgroundColor: '#FEF3C7',
+                              borderWidth: 1,
+                              borderColor: '#FDE68A',
+                              borderRadius: 10,
+                              padding: 10,
+                              marginTop: 10,
+                            }}
+                            onPress={() => setTeacherTab('classes_mgmt')}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400E' }}>
+                              No Classes / Batches found yet. Tap here to create Class 11, Class 12, etc. first ›
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+
+                        <View style={{ marginTop: 10 }}>
+                          <DropdownPicker
+                            label="CLASS / BATCH *"
+                            value={stGradeInput}
+                            options={getClassDropdownOptions({ includeAll: false, ensureValue: stGradeInput })}
+                            onSelect={setStGradeInput}
+                            placeholder="Select Class / Batch..."
+                            searchable={instituteClasses.length > 6}
+                          />
+                        </View>
 
                         <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
                           <View style={{ flex: 1 }}>
@@ -3885,6 +4774,16 @@ export default function App() {
                       </View>
                     )}
                   </View>
+
+                  {/* Class Filter Dropdown */}
+                  <DropdownPicker
+                    label="FILTER BY CLASS / BATCH"
+                    value={studentClassFilter}
+                    options={getClassDropdownOptions({ includeAll: true })}
+                    onSelect={setStudentClassFilter}
+                    placeholder="All Classes (Institute-Wide)"
+                    searchable={instituteClasses.length > 6}
+                  />
 
                   {/* Search Box */}
                   <View style={styles.searchBoxWrapper}>
@@ -4226,13 +5125,16 @@ export default function App() {
                       }}
                     />
 
-                    <Text style={[styles.formLabel, { marginTop: 12 }]}>TARGET BATCH / GRADE</Text>
-                    <TextInput
-                      style={styles.textInputFull}
-                      placeholder="e.g. All or Class 12"
-                      value={annBatchGrade}
-                      onChangeText={setAnnBatchGrade}
-                    />
+                    <View style={{ marginTop: 12 }}>
+                      <DropdownPicker
+                        label="TARGET CLASS / BATCH *"
+                        value={annBatchGrade}
+                        options={getClassDropdownOptions({ includeAll: true, ensureValue: annBatchGrade })}
+                        onSelect={setAnnBatchGrade}
+                        placeholder="Select Target Class / Batch..."
+                        searchable={instituteClasses.length > 6}
+                      />
+                    </View>
 
                     <Text style={[styles.formLabel, { marginTop: 12 }]}>DESCRIPTION / DETAILS</Text>
                     <TextInput
@@ -4293,6 +5195,91 @@ export default function App() {
                   ]}
                   keyboardShouldPersistTaps="handled"
                 >
+                  <View style={[styles.formCard, { marginBottom: 14 }]}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                      <ScheduleCalendarIcon size={20} color="#4F46E5" />
+                      <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                        Upload Timetable Image Poster
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 10 }}>
+                      Upload a timetable photo/poster directly from your gallery so parents see the visual schedule immediately.
+                    </Text>
+
+                    <View style={{ marginBottom: 10 }}>
+                      <Text style={styles.formLabel}>TITLE</Text>
+                      <TextInput
+                        style={styles.textInputFull}
+                        value={ttImageTitle}
+                        onChangeText={setTtImageTitle}
+                        placeholder="Weekly Timetable"
+                      />
+                    </View>
+
+                    <DropdownPicker
+                      label="CLASS / BATCH *"
+                      value={ttImageGrade}
+                      options={getClassDropdownOptions({ includeAll: true, ensureValue: ttImageGrade })}
+                      onSelect={setTtImageGrade}
+                      placeholder="Select Class / Batch..."
+                      searchable={instituteClasses.length > 6}
+                    />
+
+                    <TouchableOpacity
+                      style={[styles.submitActionBtn, { backgroundColor: '#4F46E5' }]}
+                      onPress={handlePickAndUploadTimetableImage}
+                      disabled={ttImageUploading}
+                    >
+                      {ttImageUploading ? (
+                        <ActivityIndicator color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.submitActionBtnText}>Pick & Upload Timetable Image</Text>
+                      )}
+                    </TouchableOpacity>
+
+                    {timetableImages.length > 0 && (
+                      <View style={{ marginTop: 14, gap: 10 }}>
+                        {timetableImages.map((img) => (
+                          <View
+                            key={img.id}
+                            style={{
+                              borderWidth: 1,
+                              borderColor: '#E2E8F0',
+                              borderRadius: 14,
+                              padding: 10,
+                              backgroundColor: '#F8FAFC',
+                            }}
+                          >
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                                  {img.title} ({img.grade})
+                                </Text>
+                                <Text style={{ fontSize: 11, color: '#64748B' }}>{img.updated_at || ''}</Text>
+                              </View>
+                              <TouchableOpacity
+                                onPress={() => handleDeleteTimetableImage(img.id)}
+                                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: '#FEE2E2' }}
+                              >
+                                <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>Delete</Text>
+                              </TouchableOpacity>
+                            </View>
+                            <TouchableOpacity
+                              activeOpacity={0.9}
+                              onPress={() => setFullscreenTtImageUrl(`${SERVER_URL}${img.image_url}`)}
+                            >
+                              <Image
+                                source={{ uri: `${SERVER_URL}${img.image_url}` }}
+                                style={{ width: '100%', height: 180, borderRadius: 10, backgroundColor: '#FFFFFF' }}
+                                resizeMode="contain"
+                              />
+                            </TouchableOpacity>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+
                   <View style={styles.formCard}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                       <ScheduleCalendarIcon size={20} color="#0284C7" />
@@ -4369,13 +5356,16 @@ export default function App() {
                       </View>
                     </View>
 
-                    <Text style={[styles.formLabel, { marginTop: 12 }]}>BATCH / GRADE (OPTIONAL)</Text>
-                    <TextInput
-                      style={styles.textInputFull}
-                      placeholder="e.g. All or Class 12"
-                      value={ttBatchGrade}
-                      onChangeText={setTtBatchGrade}
-                    />
+                    <View style={{ marginTop: 12 }}>
+                      <DropdownPicker
+                        label="CLASS / BATCH *"
+                        value={ttBatchGrade}
+                        options={getClassDropdownOptions({ includeAll: true, ensureValue: ttBatchGrade })}
+                        onSelect={setTtBatchGrade}
+                        placeholder="Select Class / Batch..."
+                        searchable={instituteClasses.length > 6}
+                      />
+                    </View>
 
                     <TouchableOpacity
                       style={styles.submitActionBtn}
@@ -4387,6 +5377,15 @@ export default function App() {
                   </View>
 
                   <Text style={[styles.sectionHeading, { marginTop: 20, marginBottom: 8 }]}>Current Routine</Text>
+
+                  <DropdownPicker
+                    label="FILTER ROUTINE BY CLASS / BATCH"
+                    value={ttClassFilter}
+                    options={getClassDropdownOptions({ includeAll: true })}
+                    onSelect={setTtClassFilter}
+                    placeholder="All Classes"
+                    searchable={instituteClasses.length > 6}
+                  />
 
                   {/* Day Filter Pills matching Web Portal */}
                   <ScrollView
@@ -4411,10 +5410,14 @@ export default function App() {
                     })}
                   </ScrollView>
 
-                  {(ttDayFilter === 'All'
-                    ? timetableSlots
-                    : timetableSlots.filter((s) => (s.day || '').toLowerCase() === ttDayFilter.toLowerCase())
-                  ).map((slot) => (
+                  {timetableSlots
+                    .filter((s) => {
+                      const dayOk = ttDayFilter === 'All' || (s.day || '').toLowerCase() === ttDayFilter.toLowerCase();
+                      const cf = (ttClassFilter || 'All').trim().toLowerCase();
+                      const classOk = cf === 'all' || (s.grade || 'All').trim().toLowerCase() === cf;
+                      return dayOk && classOk;
+                    })
+                    .map((slot) => (
                     <View key={slot.id} style={styles.timetableCard}>
                       <View style={styles.ttHeaderRow}>
                         <View style={styles.timeBadge}>
@@ -4443,6 +5446,10 @@ export default function App() {
                             <Text style={styles.ttMetaVal}>{slot.room}</Text>
                           </View>
                         ) : null}
+                        <View style={styles.ttMetaItem}>
+                          <Text style={styles.ttMetaLabel}>Class: </Text>
+                          <Text style={styles.ttMetaVal}>{slot.grade || 'All'}</Text>
+                        </View>
                       </View>
                     </View>
                   ))}
@@ -4468,7 +5475,7 @@ export default function App() {
                             Grading: {selectedTestForGrading.name}
                           </Text>
                           <Text style={styles.formCardDesc}>
-                            Subject: {selectedTestForGrading.subject} • Max Marks: {selectedTestForGrading.max_marks}
+                            Subject: {selectedTestForGrading.subject} • Max Marks: {selectedTestForGrading.max_marks} • Class: {selectedTestForGrading.grade || 'All'}
                           </Text>
                         </View>
                         <TouchableOpacity
@@ -4508,9 +5515,13 @@ export default function App() {
                         </Text>
                       </View>
 
-                      {/* Student Rows */}
+                      {/* Student Rows (scoped to Test Batch when not All) */}
                       {allStudents
                         .filter((st) => {
+                          const tg = (selectedTestForGrading?.grade || 'All').trim().toLowerCase();
+                          if (tg && tg !== 'all' && (st.grade || '').trim().toLowerCase() !== tg) {
+                            return false;
+                          }
                           const q = gradeStudentSearch.trim().toLowerCase();
                           if (!q) return true;
                           return (
@@ -4635,25 +5646,25 @@ export default function App() {
                           </View>
                         </View>
 
-                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.formLabel}>DATE (YYYY-MM-DD)</Text>
-                            <TextInput
-                              style={styles.textInputFull}
-                              placeholder="e.g. 2026-12-09"
-                              value={newTestDate}
-                              onChangeText={setNewTestDate}
-                            />
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.formLabel}>BATCH / GRADE</Text>
-                            <TextInput
-                              style={styles.textInputFull}
-                              placeholder="All"
-                              value={newTestGrade}
-                              onChangeText={setNewTestGrade}
-                            />
-                          </View>
+                        <View style={{ marginTop: 12 }}>
+                          <Text style={styles.formLabel}>DATE (YYYY-MM-DD)</Text>
+                          <TextInput
+                            style={styles.textInputFull}
+                            placeholder="e.g. 2026-12-09"
+                            value={newTestDate}
+                            onChangeText={setNewTestDate}
+                          />
+                        </View>
+
+                        <View style={{ marginTop: 12 }}>
+                          <DropdownPicker
+                            label="CLASS / BATCH *"
+                            value={newTestGrade}
+                            options={getClassDropdownOptions({ includeAll: true, ensureValue: newTestGrade })}
+                            onSelect={setNewTestGrade}
+                            placeholder="Select Class / Batch..."
+                            searchable={instituteClasses.length > 6}
+                          />
                         </View>
 
                         <TouchableOpacity
@@ -4732,6 +5743,60 @@ export default function App() {
                     </View>
                   )}
                 </ScrollView>
+              )}
+
+              {/* ================= TEACHER TAB: CLASSES & BATCHES ================= */}
+              {teacherTab === 'classes_mgmt' && (
+                <ClassManagementScreen
+                  serverUrl={SERVER_URL}
+                  instituteCode={instituteCode}
+                  classesList={instituteClasses}
+                  allStudents={allStudents}
+                  onClassesChanged={async () => {
+                    const c = instituteCode.trim().toLowerCase();
+                    await Promise.all([
+                      fetchInstituteClasses(c),
+                      fetchInstituteStudents(c),
+                      fetchAnnouncements(c),
+                      fetchTimetable(c),
+                      fetchTeacherTests(c),
+                    ]);
+                  }}
+                />
+              )}
+
+              {/* ================= TEACHER TAB: COURSE BILLING ================= */}
+              {teacherTab === 'billing_mgmt' && (
+                <TeacherBillingScreen
+                  serverUrl={SERVER_URL}
+                  instituteCode={instituteCode}
+                  instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
+                  teacherToken={teacherSessionToken}
+                  allStudents={allStudents}
+                  onAuthInvalid={handleLogout}
+                />
+              )}
+
+              {/* ================= TEACHER TAB: FACULTY PAYSLIPS ================= */}
+              {teacherTab === 'payroll_mgmt' && (
+                <TeacherPayrollScreen
+                  serverUrl={SERVER_URL}
+                  instituteCode={instituteCode}
+                  instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
+                  teacherToken={teacherSessionToken}
+                  teachersList={teachersList}
+                  onAuthInvalid={handleLogout}
+                />
+              )}
+
+              {/* ================= TEACHER TAB: COMPANY & MARKETING EXPENSES ================= */}
+              {teacherTab === 'expenses_mgmt' && (
+                <TeacherExpensesScreen
+                  serverUrl={SERVER_URL}
+                  instituteCode={instituteCode}
+                  teacherToken={teacherSessionToken}
+                  onAuthInvalid={handleLogout}
+                />
               )}
 
               {/* TEACHER FLOATING ACTION TOOLBAR WHEN KEYBOARD IS ACTIVE */}
@@ -4922,6 +5987,7 @@ export default function App() {
                 onTestSound={handleTestSound}
                 onRefresh={onRefresh}
                 counts={{
+                  classesGroup: instituteClasses.length,
                   students: allStudents.length,
                   teachers: teachersList.length,
                   punches: livePunches.length,
@@ -5007,13 +6073,16 @@ export default function App() {
                           </View>
                         </View>
 
-                        <Text style={[styles.formLabel, { marginTop: 10 }]}>BATCH / GRADE</Text>
-                        <TextInput
-                          style={styles.textInputFull}
-                          placeholder="All"
-                          value={editTestGrade}
-                          onChangeText={setEditTestGrade}
-                        />
+                        <View style={{ marginTop: 10 }}>
+                          <DropdownPicker
+                            label="CLASS / BATCH *"
+                            value={editTestGrade}
+                            options={getClassDropdownOptions({ includeAll: true, ensureValue: editTestGrade })}
+                            onSelect={setEditTestGrade}
+                            placeholder="Select Class / Batch..."
+                            searchable={instituteClasses.length > 6}
+                          />
+                        </View>
 
                         <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
                           <TouchableOpacity
@@ -5038,6 +6107,39 @@ export default function App() {
                     </View>
                   </View>
                 </KeyboardAvoidingView>
+              </Modal>
+
+              {/* ================= MODAL: FULLSCREEN TIMETABLE IMAGE ================= */}
+              <Modal
+                visible={!!fullscreenTtImageUrl}
+                transparent={true}
+                animationType="fade"
+                onRequestClose={() => setFullscreenTtImageUrl(null)}
+              >
+                <View style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.94)', justifyContent: 'center', alignItems: 'center', padding: 14 }}>
+                  <TouchableOpacity
+                    onPress={() => setFullscreenTtImageUrl(null)}
+                    style={{
+                      position: 'absolute',
+                      top: 42,
+                      right: 18,
+                      zIndex: 10,
+                      backgroundColor: 'rgba(255,255,255,0.18)',
+                      borderRadius: 20,
+                      paddingHorizontal: 14,
+                      paddingVertical: 8,
+                    }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Close ✕</Text>
+                  </TouchableOpacity>
+                  {fullscreenTtImageUrl && (
+                    <Image
+                      source={{ uri: fullscreenTtImageUrl }}
+                      style={{ width: '100%', height: '82%' }}
+                      resizeMode="contain"
+                    />
+                  )}
+                </View>
               </Modal>
 
               {/* ================= MODAL: STUDENT CUMULATIVE GROWTH ================= */}
@@ -5211,6 +6313,14 @@ export default function App() {
           )}
         </View>
         </KeyboardAvoidingView>
+      )}
+
+      {/* Full-Screen 5-Minute Vibrating Early Exit Alarm (ONLY when logged in as Parent) */}
+      {isLoggedIn && activeRole === 'parent' && (
+        <EarlyExitAlarmModal
+          alarmEvent={earlyExitAlarm}
+          onAcknowledge={acknowledgeEarlyExitAlarm}
+        />
       )}
     </SafeAreaView>
   );

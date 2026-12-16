@@ -59,8 +59,11 @@
         <button onclick="switchTab('overview')" id="tabBtn_overview" class="py-2.5 px-3 border-b-2 border-white text-white flex items-center gap-1.5 transition">
           <i class="fa-solid fa-chart-pie"></i> Overview & Live Feeds
         </button>
-        <button onclick="switchTab('students')" id="tabBtn_students" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition">
+        <button onclick="switchTab('students')" id="tabBtn_students" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-user-graduate"></i> Students Directory
+        </button>
+        <button onclick="switchTab('classes')" id="tabBtn_classes" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+          <i class="fa-solid fa-layer-group"></i> Classes / Batches
         </button>
         <button onclick="switchTab('teachers')" id="tabBtn_teachers" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition">
           <i class="fa-solid fa-chalkboard-user"></i> Faculty Members
@@ -71,8 +74,17 @@
         <button onclick="switchTab('timetable')" id="tabBtn_timetable" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition">
           <i class="fa-solid fa-calendar-days"></i> Weekly Timetable
         </button>
-        <button onclick="switchTab('tests')" id="tabBtn_tests" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition">
+        <button onclick="switchTab('tests')" id="tabBtn_tests" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-file-lines"></i> Tests & Cumulative Tracking
+        </button>
+        <button onclick="switchTab('billing')" id="tabBtn_billing" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+          <i class="fa-solid fa-file-invoice-dollar"></i> Course Billing
+        </button>
+        <button onclick="switchTab('payroll')" id="tabBtn_payroll" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+          <i class="fa-solid fa-money-check-dollar"></i> Faculty Payslips
+        </button>
+        <button onclick="switchTab('expenses')" id="tabBtn_expenses" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+          <i class="fa-solid fa-wallet"></i> Company & Marketing Expenses
         </button>
       </div>
     </div>
@@ -237,14 +249,16 @@
 
               <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Batch / Grade
+                  Class / Batch *
                 </label>
-                <input
-                  type="text"
+                <select
                   id="grade"
-                  placeholder="e.g. Class 12 - Medical Batch"
-                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-                />
+                  required
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition bg-white font-semibold"
+                >
+                  <option value="">-- Select Class / Batch --</option>
+                </select>
+                <p class="text-[11px] text-slate-400 mt-1">Manage classes in the <button type="button" onclick="switchTab('classes')" class="text-indigo-600 font-bold underline">Classes / Batches</button> tab.</p>
               </div>
 
               <div>
@@ -319,6 +333,50 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= TAB: CLASS / BATCH MANAGEMENT ================= -->
+    <div id="section_classes" class="hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div class="lg:col-span-4">
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sticky top-28">
+            <h2 class="text-base font-bold text-slate-800 mb-2 flex items-center gap-2">
+              <i class="fa-solid fa-layer-group text-indigo-600"></i> <span id="classFormTitle">Create Class / Batch</span>
+            </h2>
+            <p class="text-xs text-slate-500 mb-4">Create classes like Class 11, Class 12, JEE Batch, and group students so every feature uses a dropdown.</p>
+            <form onsubmit="handleSaveClass(event)" class="space-y-3.5">
+              <input type="hidden" id="edit_class_id" value="" />
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Class / Batch Name *</label>
+                <input id="class_name_input" type="text" required placeholder="e.g. Class 11 or Class 12" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Description (Optional)</label>
+                <input id="class_desc_input" type="text" placeholder="e.g. Science & Medical Morning Batch" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div class="flex gap-2">
+                <button type="submit" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">Save Class / Batch</button>
+                <button type="button" id="btnCancelClassEdit" onclick="resetClassForm()" class="hidden px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="lg:col-span-8">
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-5 border-b border-slate-100 flex justify-between items-center">
+              <div>
+                <h3 class="text-base font-bold text-slate-800">Classes & Student Groups</h3>
+                <p class="text-xs text-slate-500">Group students into classes — used across Students, Notices, Timetable, and Exams</p>
+              </div>
+              <button onclick="fetchClasses()" class="text-xs text-indigo-600 font-bold hover:underline"><i class="fa-solid fa-rotate-right"></i> Refresh</button>
+            </div>
+            <div id="classesListContainer" class="p-5 space-y-3">
+              <p class="text-xs text-slate-400 text-center py-6">Loading classes...</p>
             </div>
           </div>
         </div>
@@ -464,6 +522,19 @@
 
               <div>
                 <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  Target Class / Batch *
+                </label>
+                <select
+                  id="ann_batch_grade"
+                  required
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-cyan-500 transition"
+                >
+                  <option value="">-- Select Class / Batch --</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">
                   Effective Date / Time
                 </label>
                 <input
@@ -521,6 +592,51 @@
 
     <!-- ================= TAB 5: WEEKLY TIMETABLE ================= -->
     <div id="section_timetable" class="hidden space-y-6">
+      <!-- Upload Timetable Image Poster Card -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form onsubmit="handleUploadTimetableImage(event)" class="lg:col-span-5 space-y-3">
+            <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+              <i class="fa-solid fa-image text-indigo-600"></i> Upload Timetable Image Poster
+            </h2>
+            <p class="text-xs text-slate-500">Upload a single visual timetable image (JPG, PNG, or WEBP up to 5 MB) for parents & teachers to view directly in the app.</p>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">Title</label>
+                <input id="tt_img_title" type="text" value="Weekly Timetable" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Class / Batch *</label>
+                <select id="tt_img_grade" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold">
+                  <option value="">-- Select Class --</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1">Choose Image File *</label>
+              <input id="tt_img_file" type="file" accept="image/png,image/jpeg,image/webp" required class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 border border-slate-200 rounded-xl p-1" />
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+              <input id="tt_img_notify" type="checkbox" checked class="rounded border-slate-300" />
+              <span>Notify parents via Push Notification</span>
+            </label>
+            <button type="submit" id="btnUploadTtImg" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition flex items-center justify-center gap-2">
+              <i class="fa-solid fa-cloud-arrow-up"></i> Upload Timetable Image
+            </button>
+          </form>
+
+          <div class="lg:col-span-7">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold uppercase text-slate-600">Uploaded Timetable Posters</span>
+              <button onclick="fetchTimetableImages()" class="text-xs text-indigo-600 font-bold hover:underline">Refresh</button>
+            </div>
+            <div id="timetableImagesPreview" class="space-y-3">
+              <p class="text-xs text-slate-400 py-4">No timetable image uploaded yet.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <!-- Add Timetable Slot (4 cols) -->
         <div class="lg:col-span-4">
@@ -598,6 +714,19 @@
                     class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  Class / Batch *
+                </label>
+                <select
+                  id="tt_grade"
+                  required
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+                >
+                  <option value="">-- Select Class / Batch --</option>
+                </select>
               </div>
 
               <button
@@ -695,6 +824,19 @@
                 </div>
               </div>
 
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  Class / Batch *
+                </label>
+                <select
+                  id="test_grade"
+                  required
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
+                >
+                  <option value="">-- Select Class / Batch --</option>
+                </select>
+              </div>
+
               <button
                 type="submit"
                 class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-2 mt-2"
@@ -720,6 +862,343 @@
 
             <div id="testsListContainer" class="p-5 space-y-4">
               <p class="text-xs text-slate-400 text-center py-8">Loading tests...</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= TAB 7: COURSE BILLING & INSTALLMENTS ================= -->
+    <div id="section_billing" class="hidden space-y-6">
+      <div id="billingAuthNotice" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
+        <i class="fa-solid fa-shield-halved text-3xl text-amber-600"></i>
+        <h3 class="text-base font-bold text-slate-900">Faculty Verification Required</h3>
+        <p class="text-xs text-slate-600 max-w-md mx-auto">Sign in with an authorized Teacher mobile number to manage student course billing and fee receipts.</p>
+        <button onclick="openFinanceAuthModal()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow transition">
+          Verify Teacher Account
+        </button>
+      </div>
+
+      <div id="billingContent" class="hidden space-y-6">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-500 uppercase">Total Billed</p>
+            <h3 id="billStatTotal" class="text-xl font-black text-slate-800 mt-1">₹0</h3>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-500 uppercase">Collected</p>
+            <h3 id="billStatCollected" class="text-xl font-black text-emerald-600 mt-1">₹0</h3>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-500 uppercase">Pending Balance</p>
+            <h3 id="billStatPending" class="text-xl font-black text-rose-600 mt-1">₹0</h3>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+              <p class="text-[11px] font-bold text-slate-500 uppercase">Due ≤ 15 Days</p>
+              <h3 id="billStatDueSoon" class="text-xl font-black text-amber-600 mt-1">0</h3>
+            </div>
+            <button onclick="runFeeRemindersNow()" class="px-2.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold text-[11px] transition" title="Send 15d / 3d / today reminders">
+              <i class="fa-solid fa-bell"></i> Send Reminders
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- Create Fee Plan -->
+          <div class="lg:col-span-5">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+              <h3 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+                <i class="fa-solid fa-file-circle-plus text-indigo-600"></i> New Admission / Course Fee Plan
+              </h3>
+              <p class="text-xs text-slate-500 mb-4">Generates instant admission payslip and 15/3/0-day installment reminders.</p>
+              <form onsubmit="handleCreateFeePlan(event)" class="space-y-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Student *</label>
+                  <select id="bill_student_id" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"></select>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Course Name *</label>
+                    <input id="bill_course_name" type="text" required placeholder="e.g. JEE Batch 2026" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Admission Date</label>
+                    <input id="bill_admission_date" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Total Fee (₹) *</label>
+                    <input id="bill_total_fee" type="number" min="1" step="0.01" required placeholder="45000" oninput="refreshBillSplitPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Discount (₹)</label>
+                    <input id="bill_discount" type="number" min="0" step="0.01" value="0" oninput="refreshBillSplitPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Payment Mode</label>
+                    <select id="bill_mode" onchange="toggleBillingModeFields()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-bold">
+                      <option value="FULL">Full Payment at Admission</option>
+                      <option value="INSTALLMENT">Installments</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Method</label>
+                    <select id="bill_method" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white">
+                      <option value="Cash">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div id="billInstallmentBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                  <div class="grid grid-cols-3 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Paid Today (₹)</label>
+                      <input id="bill_down_payment" type="number" min="0" step="0.01" value="0" oninput="refreshBillSplitPreview()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">No. Installments</label>
+                      <input id="bill_split_count" type="number" min="1" max="24" value="3" onchange="refreshBillSplitPreview()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">First Due Date</label>
+                      <input id="bill_first_due" type="date" onchange="refreshBillSplitPreview()" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                    </div>
+                  </div>
+                  <div id="billInstallmentRows" class="space-y-1.5 max-h-40 overflow-y-auto custom-scrollbar"></div>
+                </div>
+
+                <input id="bill_ref" type="text" placeholder="Transaction / UTR Ref (optional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">
+                  <i class="fa-solid fa-receipt mr-1"></i> Create Fee Plan & Generate Payslip
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Plans & Receipts List -->
+          <div class="lg:col-span-7">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 class="text-sm font-bold text-slate-800">Student Course Billing & Installments</h3>
+                  <p class="text-[11px] text-slate-500">Collect installments, print admission/course payslips, view reminder status</p>
+                </div>
+                <button onclick="fetchBillingPlans()" class="text-xs text-indigo-600 font-bold hover:underline">
+                  <i class="fa-solid fa-rotate-right"></i> Refresh
+                </button>
+              </div>
+              <div id="billingPlansList" class="p-4 space-y-4 max-h-[680px] overflow-y-auto custom-scrollbar">
+                <p class="text-xs text-slate-400 text-center py-6">Loading billing plans...</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= TAB 8: FACULTY PAYSLIPS (SUPER ADMIN PAYROLL LOCKED) ================= -->
+    <div id="section_payroll" class="hidden space-y-6">
+      <div id="payrollAuthNotice" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
+        <i class="fa-solid fa-user-shield text-3xl text-amber-600"></i>
+        <h3 class="text-base font-bold text-slate-900">Teacher Verification Required</h3>
+        <p class="text-xs text-slate-600 max-w-md mx-auto">Verify your teacher account (Super Admin-assigned teacher uses OTP/Authenticator to unlock Payslip generation).</p>
+        <button onclick="openFinanceAuthModal()" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs shadow transition">
+          Verify / Enter OTP
+        </button>
+      </div>
+
+      <div id="payrollContent" class="hidden space-y-6">
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div id="payrollRoleBadge" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">--</div>
+            <div class="text-xs text-slate-600">
+              Total Payroll: <strong id="payStatTotal" class="text-slate-900">₹0</strong> • Paid: <strong id="payStatPaid" class="text-emerald-600">₹0</strong> • Pending: <strong id="payStatPending" class="text-rose-600">₹0</strong>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <input id="payrollMonthFilter" type="month" onchange="fetchFacultyPayslips()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs" />
+            <button onclick="openFinanceAuthModal()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Switch User</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div id="payrollGenerateBox" class="lg:col-span-5 hidden">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+              <h3 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+                <i class="fa-solid fa-money-check-dollar text-emerald-600"></i> Generate Faculty Payslip
+              </h3>
+              <p class="text-xs text-slate-500 mb-4">Authorized exclusively for Super Admin-assigned teacher.</p>
+              <form onsubmit="handleGeneratePayslip(event)" class="space-y-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Faculty Member *</label>
+                  <select id="pay_teacher_id" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"></select>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Pay Month *</label>
+                    <input id="pay_month" type="month" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Payment Date</label>
+                    <input id="pay_date" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Base Salary (₹) *</label>
+                    <input id="pay_base" type="number" min="0" step="0.01" required placeholder="25000" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Allowances (₹)</label>
+                    <input id="pay_allowances" type="number" min="0" step="0.01" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Bonus (₹)</label>
+                    <input id="pay_bonus" type="number" min="0" step="0.01" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Deductions (₹)</label>
+                    <input id="pay_deductions" type="number" min="0" step="0.01" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Status</label>
+                    <select id="pay_status" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-bold">
+                      <option value="PAID">PAID</option>
+                      <option value="PENDING">PENDING</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Method</label>
+                    <select id="pay_method" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white">
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="UPI">UPI</option>
+                      <option value="Cash">Cash</option>
+                      <option value="Cheque">Cheque</option>
+                    </select>
+                  </div>
+                </div>
+                <input id="pay_notes" type="text" placeholder="Remarks / Notes (optional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">
+                  <i class="fa-solid fa-file-invoice mr-1"></i> Issue Faculty Payslip
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div id="payrollListColumn" class="lg:col-span-7">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 class="text-sm font-bold text-slate-800">Faculty Payslips History</h3>
+                  <p id="payrollListHint" class="text-[11px] text-slate-500">Track issued salary slips</p>
+                </div>
+                <button onclick="fetchFacultyPayslips()" class="text-xs text-emerald-600 font-bold hover:underline">
+                  <i class="fa-solid fa-rotate-right"></i> Refresh
+                </button>
+              </div>
+              <div id="facultyPayslipsList" class="p-4 space-y-3 max-h-[620px] overflow-y-auto custom-scrollbar">
+                <p class="text-xs text-slate-400 text-center py-6">Loading payslips...</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= TAB 9: COMPANY & MARKETING EXPENSES ================= -->
+    <div id="section_expenses" class="hidden space-y-6">
+      <div id="expensesAuthNotice" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
+        <i class="fa-solid fa-shield-halved text-3xl text-amber-600"></i>
+        <h3 class="text-base font-bold text-slate-900">Faculty Verification Required</h3>
+        <p class="text-xs text-slate-600 max-w-md mx-auto">Sign in as a Teacher to record and track Company & Marketing expenses.</p>
+        <button onclick="openFinanceAuthModal()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow transition">
+          Verify Teacher Account
+        </button>
+      </div>
+
+      <div id="expensesContent" class="hidden space-y-6">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-500 uppercase">Total Expenses</p>
+            <h3 id="expStatTotal" class="text-xl font-black text-slate-900 mt-1">₹0</h3>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-500 uppercase">Company Operations</p>
+            <h3 id="expStatCompany" class="text-xl font-black text-indigo-600 mt-1">₹0</h3>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-[11px] font-bold text-slate-500 uppercase">Marketing & Ads</p>
+            <h3 id="expStatMarketing" class="text-xl font-black text-pink-600 mt-1">₹0</h3>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-5">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+              <h3 class="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
+                <i class="fa-solid fa-wallet text-indigo-600"></i> <span id="expFormTitle">Log Company / Marketing Expense</span>
+              </h3>
+              <form onsubmit="handleSaveExpense(event)" class="space-y-3">
+                <input type="hidden" id="exp_edit_id" value="" />
+                <div class="grid grid-cols-2 gap-2">
+                  <select id="exp_group" onchange="syncExpenseCategories()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+                    <option value="COMPANY">Company Expense</option>
+                    <option value="MARKETING">Marketing Expense</option>
+                  </select>
+                  <select id="exp_category" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"></select>
+                </div>
+                <input id="exp_title" type="text" required placeholder="Title (e.g. Center Rent / Meta Ad Campaign)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                <div class="grid grid-cols-2 gap-2.5">
+                  <input id="exp_amount" type="number" min="1" step="0.01" required placeholder="Amount (₹)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+                  <input id="exp_date" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <select id="exp_mode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white">
+                    <option value="UPI">UPI</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Card">Card</option>
+                  </select>
+                  <input id="exp_vendor" type="text" placeholder="Vendor / Agency (optional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                </div>
+                <input id="exp_notes" type="text" placeholder="Notes (optional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                <div class="flex gap-2">
+                  <button type="submit" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">Save Expense</button>
+                  <button type="button" id="expCancelEditBtn" onclick="resetExpenseForm()" class="hidden px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">Cancel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="lg:col-span-7">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+              <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <select id="expFilterGroup" onchange="fetchExpenses()" class="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+                    <option value="ALL">All Expenses</option>
+                    <option value="COMPANY">Company Only</option>
+                    <option value="MARKETING">Marketing Only</option>
+                  </select>
+                  <input id="expFilterMonth" type="month" onchange="fetchExpenses()" class="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs" />
+                </div>
+                <button onclick="fetchExpenses()" class="text-xs text-indigo-600 font-bold hover:underline">
+                  <i class="fa-solid fa-rotate-right"></i> Refresh
+                </button>
+              </div>
+              <div id="expensesListContainer" class="p-4 space-y-3 max-h-[600px] overflow-y-auto custom-scrollbar">
+                <p class="text-xs text-slate-400 text-center py-6">Loading expenses...</p>
+              </div>
             </div>
           </div>
         </div>
@@ -879,10 +1358,121 @@
             <input type="date" id="edit_test_date" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
           </div>
         </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Class / Batch *</label>
+          <select id="edit_test_grade" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500 transition">
+            <option value="">-- Select Class / Batch --</option>
+          </select>
+        </div>
         <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl text-sm transition shadow flex items-center justify-center gap-2">
           <i class="fa-solid fa-check"></i> Save Test Changes
         </button>
       </form>
+    </div>
+  </div>
+
+  <!-- 5. TEACHER AUTH & PAYROLL OTP MODAL -->
+  <div id="modalFinanceAuth" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center gap-2 text-amber-600 font-bold">
+          <i class="fa-solid fa-shield-halved text-lg"></i>
+          <h3 class="text-base text-slate-900">Verify Faculty Portal Session</h3>
+        </div>
+        <button onclick="closeFinanceAuthModal()" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+      </div>
+      <div id="finAuthStepPhone" class="space-y-3">
+        <p class="text-xs text-slate-500">Enter a registered Teacher phone number. If this is the Super Admin-assigned Payroll Teacher, OTP / Authenticator verification will trigger automatically.</p>
+        <input id="fin_auth_phone" type="tel" placeholder="Teacher mobile number" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        <button onclick="handleFinanceLoginStart()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-sm shadow">Continue</button>
+      </div>
+      <div id="finAuthStepOtp" class="hidden space-y-3">
+        <div id="finOtpHint" class="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs"></div>
+        <input id="fin_auth_otp" type="text" placeholder="Enter 6-digit OTP / TOTP / PIN" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold tracking-widest text-center" />
+        <div class="flex gap-2">
+          <button onclick="handleFinanceVerifyOtp()" class="flex-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black py-2.5 rounded-xl text-sm shadow">Verify & Unlock</button>
+          <button onclick="resetFinanceAuthModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Back</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. COLLECT INSTALLMENT PAYMENT MODAL -->
+  <div id="modalCollectPayment" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Collect Installment Payment</h3>
+          <p id="collectPlanSub" class="text-xs text-slate-500">--</p>
+        </div>
+        <button onclick="closeCollectPaymentModal()" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+      </div>
+      <form onsubmit="handleCollectPaymentSubmit(event)" class="space-y-3">
+        <input type="hidden" id="collect_plan_id" />
+        <input type="hidden" id="collect_inst_id" />
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Amount (₹) *</label>
+            <input id="collect_amount" type="number" min="1" step="0.01" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Payment Date</label>
+            <input id="collect_date" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Method</label>
+            <select id="collect_method" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white">
+              <option value="UPI">UPI</option>
+              <option value="Cash">Cash</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Card">Card</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Ref / UTR</label>
+            <input id="collect_ref" type="text" placeholder="Optional" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+          </div>
+        </div>
+        <input id="collect_remarks" type="text" placeholder="Remarks (optional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs shadow">
+          Confirm Payment & Generate Receipt
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 7. PRINTABLE RECEIPT / FACULTY PAYSLIP MODAL -->
+  <div id="modalSlipViewer" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 id="slipModalTitle" class="text-base font-bold text-slate-900">Payslip</h3>
+        <div class="flex items-center gap-2">
+          <button onclick="printSlipContent()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+            <i class="fa-solid fa-print mr-1"></i> Print / PDF
+          </button>
+          <button onclick="document.getElementById('modalSlipViewer').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+        </div>
+      </div>
+      <div id="slipModalBody" class="space-y-3 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- 8. GROUP STUDENTS TO CLASS MODAL -->
+  <div id="modalAssignClassStudents" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[88vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 id="assignClassModalTitle" class="text-base font-bold text-slate-900">Group Students</h3>
+          <p class="text-xs text-slate-500">Select students belonging to this class / batch</p>
+        </div>
+        <button onclick="document.getElementById('modalAssignClassStudents').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+      </div>
+      <div id="assignClassChecklist" class="flex-1 overflow-y-auto custom-scrollbar space-y-2 pr-1"></div>
+      <button onclick="handleSaveClassStudents()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs shadow">
+        Save Class Student Grouping
+      </button>
     </div>
   </div>
 
@@ -892,6 +1482,7 @@
     const API_BASE = window.location.origin;
 
     let studentsList = [];
+    let classesList = [];
     let teachersList = [];
     let announcementsList = [];
     let timetableList = [];
@@ -907,6 +1498,7 @@
       await Promise.all([
         fetchInstituteMeta(),
         fetchStudents(),
+        fetchClasses(),
         fetchTeachers(),
         fetchAnnouncements(),
         fetchTimetable(),
@@ -923,7 +1515,7 @@
 
     // --- TAB SWITCHER ---
     function switchTab(tabId) {
-      const tabs = ['overview', 'students', 'teachers', 'announcements', 'timetable', 'tests'];
+      const tabs = ['overview', 'students', 'classes', 'teachers', 'announcements', 'timetable', 'tests', 'billing', 'payroll', 'expenses'];
       tabs.forEach(t => {
         const sec = document.getElementById(`section_${t}`);
         const btn = document.getElementById(`tabBtn_${t}`);
@@ -939,6 +1531,9 @@
           }
         }
       });
+      if (['billing', 'payroll', 'expenses'].includes(tabId)) {
+        refreshFinanceTab(tabId);
+      }
     }
 
     // --- FETCH INSTITUTE META ---
@@ -1027,10 +1622,15 @@
 
     async function handleSaveStudent(e) {
       e.preventDefault();
+      const gradeVal = document.getElementById('grade').value.trim();
+      if (!gradeVal) {
+        alert('Please select a Class / Batch first (create one in Classes / Batches if none exist).');
+        return;
+      }
       const payload = {
         student_id: document.getElementById('student_id').value.trim(),
         name: document.getElementById('name').value.trim(),
-        grade: document.getElementById('grade').value.trim(),
+        grade: gradeVal,
         parent_name: document.getElementById('parent_name').value.trim(),
         parent_phone: document.getElementById('parent_phone').value.trim(),
       };
@@ -1049,7 +1649,7 @@
         }
 
         document.getElementById('studentForm').reset();
-        await fetchStudents();
+        await Promise.all([fetchStudents(), fetchClasses()]);
       } catch (err) {
         alert('Failed connecting to server');
       }
@@ -1059,7 +1659,7 @@
       if (!confirm(`Permanently delete student #${studentId}?`)) return;
       try {
         await fetch(`${API_BASE}/api/institutes/${instituteCode}/students/${studentId}`, { method: 'DELETE' });
-        await fetchStudents();
+        await Promise.all([fetchStudents(), fetchClasses()]);
       } catch (err) {
         alert('Error deleting student');
       }
@@ -1071,6 +1671,7 @@
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/teachers`);
         teachersList = await res.json();
         renderTeachersTable(teachersList);
+        populatePayrollTeachersDropdown();
         document.getElementById('statTeachers').innerText = teachersList.length;
       } catch (err) {
         console.error('Error fetching teachers', err);
@@ -1086,7 +1687,10 @@
 
       tbody.innerHTML = list.map(t => `
         <tr class="hover:bg-slate-50 transition">
-          <td class="px-5 py-3.5 font-bold text-slate-900">${escapeHtml(t.name)}</td>
+          <td class="px-5 py-3.5 font-bold text-slate-900">
+            ${escapeHtml(t.name)}
+            ${t.is_payroll_admin ? '<span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Payroll Admin</span>' : ''}
+          </td>
           <td class="px-5 py-3.5 font-mono text-xs text-indigo-600 font-semibold">${escapeHtml(t.phone)}</td>
           <td class="px-5 py-3.5 text-xs text-slate-600">${escapeHtml(t.subject || 'All Subjects')}</td>
           <td class="px-5 py-3.5">
@@ -1178,10 +1782,13 @@
 
     async function handleSaveAnnouncement(e) {
       e.preventDefault();
+      const batchGrade = document.getElementById('ann_batch_grade').value.trim();
+      if (!batchGrade) { alert('Please select a Target Class / Batch.'); return; }
       const payload = {
         category: document.getElementById('ann_category').value,
         title: document.getElementById('ann_title').value.trim(),
         effective_date: document.getElementById('ann_date').value.trim(),
+        batch_grade: batchGrade,
         description: document.getElementById('ann_description').value.trim(),
         created_by: 'Institute Admin',
       };
@@ -1217,6 +1824,8 @@
     }
 
     // --- TIMETABLE ---
+    let timetableImagesList = [];
+
     async function fetchTimetable() {
       try {
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/timetable`);
@@ -1225,6 +1834,85 @@
       } catch (err) {
         console.error('Error fetching timetable', err);
       }
+      await fetchTimetableImages();
+    }
+
+    async function fetchTimetableImages() {
+      try {
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/timetable-images`);
+        timetableImagesList = res.ok ? await res.json() : [];
+        renderTimetableImages();
+      } catch (err) {
+        console.error('Error fetching timetable images', err);
+      }
+    }
+
+    function renderTimetableImages() {
+      const box = document.getElementById('timetableImagesPreview');
+      if (!box) return;
+      if (!timetableImagesList.length) {
+        box.innerHTML = `<div class="border border-dashed border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-400">No timetable image uploaded yet. Upload your timetable poster on the left.</div>`;
+        return;
+      }
+      box.innerHTML = timetableImagesList.map(img => `
+        <div class="border border-slate-200 rounded-2xl p-3 bg-slate-50 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <div>
+              <span class="font-bold text-slate-900">${escapeHtml(img.title)}</span>
+              <span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">${escapeHtml(img.grade)}</span>
+              <span class="ml-1.5 text-[11px] text-slate-400">${escapeHtml(img.updated_at || '')}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <a href="${API_BASE}${img.image_url}" target="_blank" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-indigo-600 font-bold text-[11px]">Open Full</a>
+              <button onclick="deleteTimetableImage(${img.id})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-bold"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </div>
+          <a href="${API_BASE}${img.image_url}" target="_blank" class="block">
+            <img src="${API_BASE}${img.image_url}" alt="${escapeHtml(img.title)}" class="w-full max-h-72 object-contain rounded-xl bg-white border border-slate-200" />
+          </a>
+        </div>
+      `).join('');
+    }
+
+    async function handleUploadTimetableImage(e) {
+      e.preventDefault();
+      const fileInput = document.getElementById('tt_img_file');
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) { alert('Select an image file first.'); return; }
+      const imgGrade = document.getElementById('tt_img_grade').value.trim();
+      if (!imgGrade) { alert('Please select a Class / Batch first.'); return; }
+      const btn = document.getElementById('btnUploadTtImg');
+      btn.disabled = true;
+      btn.innerText = 'Uploading...';
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('title', document.getElementById('tt_img_title').value.trim() || 'Weekly Timetable');
+        fd.append('grade', imgGrade);
+        fd.append('notify_parents', document.getElementById('tt_img_notify').checked ? 'true' : 'false');
+        fd.append('replace_existing', 'true');
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/timetable/image`, {
+          method: 'POST',
+          headers: getTeacherSessionToken() ? { 'X-Teacher-Token': getTeacherSessionToken() } : {},
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) { alert(data.detail || 'Upload failed'); return; }
+        fileInput.value = '';
+        await fetchTimetableImages();
+        alert(`Timetable image uploaded! (${data.notified_count || 0} parent device(s) notified)`);
+      } catch (err) {
+        alert('Error uploading timetable image');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Upload Timetable Image';
+      }
+    }
+
+    async function deleteTimetableImage(id) {
+      if (!confirm('Delete this uploaded timetable image?')) return;
+      const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/timetable/image/${id}`, { method: 'DELETE' });
+      if (res.ok) await fetchTimetableImages();
     }
 
     function filterTimetableDay(day) {
@@ -1266,6 +1954,7 @@
               <p class="text-xs text-slate-500 mt-0.5">
                 <i class="fa-solid fa-chalkboard-user mr-1 text-slate-400"></i> ${escapeHtml(slot.teacher || 'Faculty')}
                 • <i class="fa-solid fa-door-open mr-1 text-slate-400 ml-1"></i> ${escapeHtml(slot.room || 'Room')}
+                • <span class="font-bold text-blue-700">${escapeHtml(slot.grade || 'All')}</span>
               </p>
             </div>
           </div>
@@ -1278,12 +1967,15 @@
 
     async function handleSaveTimetableSlot(e) {
       e.preventDefault();
+      const slotGrade = document.getElementById('tt_grade').value.trim();
+      if (!slotGrade) { alert('Please select a Class / Batch.'); return; }
       const payload = {
         day: document.getElementById('tt_day').value,
         subject: document.getElementById('tt_subject').value.trim(),
         time_slot: document.getElementById('tt_time').value.trim(),
         teacher: document.getElementById('tt_teacher').value.trim(),
         room: document.getElementById('tt_room').value.trim(),
+        grade: slotGrade,
       };
 
       try {
@@ -1338,6 +2030,7 @@
             <div class="flex items-center gap-2">
               <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(t.name)}</h4>
               <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">Max: ${t.max_marks}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800">${escapeHtml(t.grade || 'All')}</span>
             </div>
             <p class="text-xs text-slate-500 mt-1">
               ${escapeHtml(t.subject)} • Date: ${t.test_date || 'Recent'}
@@ -1381,6 +2074,7 @@
       document.getElementById('edit_test_subject').value = test.subject || '';
       document.getElementById('edit_test_max').value = test.max_marks || 100;
       document.getElementById('edit_test_date').value = test.test_date || '';
+      document.getElementById('edit_test_grade').value = test.grade || 'All';
       document.getElementById('modalEditTest').classList.remove('hidden');
     }
 
@@ -1392,11 +2086,14 @@
     async function handleUpdateTest(e) {
       e.preventDefault();
       if (!editingTestId) return;
+      const gVal = document.getElementById('edit_test_grade').value.trim();
+      if (!gVal) { alert('Please select a Class / Batch.'); return; }
       const payload = {
         name: document.getElementById('edit_test_name').value.trim(),
         subject: document.getElementById('edit_test_subject').value.trim(),
         max_marks: parseInt(document.getElementById('edit_test_max').value, 10) || 100,
         test_date: document.getElementById('edit_test_date').value || undefined,
+        grade: gVal,
       };
       try {
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/tests/${editingTestId}`, {
@@ -1434,11 +2131,14 @@
 
     async function handleCreateTest(e) {
       e.preventDefault();
+      const testGrade = document.getElementById('test_grade').value.trim();
+      if (!testGrade) { alert('Please select a Class / Batch.'); return; }
       const payload = {
         name: document.getElementById('test_name').value.trim(),
         subject: document.getElementById('test_subject').value.trim(),
         max_marks: parseInt(document.getElementById('test_max').value, 10) || 100,
         test_date: document.getElementById('test_date').value || undefined,
+        grade: testGrade,
       };
 
       try {
@@ -1479,7 +2179,13 @@
           data.scores.forEach(s => scoresMap[s.student_id] = s);
         }
 
-        tbody.innerHTML = studentsList.map(st => {
+        const testObj = testsList.find(t => t.id === testId);
+        const testGradeLow = (testObj && testObj.grade ? testObj.grade : 'All').trim().toLowerCase();
+        const eligibleStudents = (testGradeLow && testGradeLow !== 'all' && testGradeLow !== 'all classes')
+          ? studentsList.filter(st => (st.grade || '').trim().toLowerCase() === testGradeLow)
+          : studentsList;
+
+        tbody.innerHTML = eligibleStudents.map(st => {
           const existing = scoresMap[st.student_id];
           const marksVal = existing ? existing.marks_obtained : '';
           const remarksVal = existing ? (existing.remarks || '') : '';
@@ -1673,9 +2379,19 @@
 
     function populateModalStudentsDropdown() {
       const select = document.getElementById('modal_ee_student_id');
-      if (!select) return;
-      select.innerHTML = studentsList.map(s => `
+      const optionsHtml = studentsList.map(s => `
         <option value="${s.student_id}">#${s.student_id} - ${escapeHtml(s.name)} (${escapeHtml(s.grade || 'General')})</option>
+      `).join('');
+      if (select) select.innerHTML = optionsHtml;
+      const billSelect = document.getElementById('bill_student_id');
+      if (billSelect) billSelect.innerHTML = optionsHtml;
+    }
+
+    function populatePayrollTeachersDropdown() {
+      const sel = document.getElementById('pay_teacher_id');
+      if (!sel) return;
+      sel.innerHTML = teachersList.map(t => `
+        <option value="${t.id}">${escapeHtml(t.name)} (${escapeHtml(t.phone)})</option>
       `).join('');
     }
 
@@ -1828,6 +2544,765 @@
     function escapeHtml(str) {
       if (!str) return '';
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // --- TEACHER SESSION & FINANCE TABS (BILLING / PAYSLIPS / EXPENSES) ---
+    let billingPlansList = [];
+    let payrollSlipsList = [];
+    let expensesList = [];
+    let pendingOtpPhone = '';
+
+    const EXPENSE_CATEGORIES = {
+      COMPANY: ['Rent', 'Electricity & Internet', 'Staff & Admin', 'Printing & Stationery', 'Equipment & Maintenance', 'Other'],
+      MARKETING: ['Meta / Google Ads', 'Pamphlets & Banners', 'Events & Seminars', 'Counseling & Outreach', 'Digital Design', 'Other'],
+    };
+
+    function getWebDeviceId() {
+      let id = localStorage.getItem('portal_web_device_id');
+      if (!id) {
+        id = 'web_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+        localStorage.setItem('portal_web_device_id', id);
+      }
+      return id;
+    }
+
+    function getTeacherSessionToken() {
+      return sessionStorage.getItem(`teacher_token_${instituteCode}`) || '';
+    }
+
+    function setTeacherSessionToken(token) {
+      if (token) sessionStorage.setItem(`teacher_token_${instituteCode}`, token);
+      else sessionStorage.removeItem(`teacher_token_${instituteCode}`);
+    }
+
+    async function teacherFetch(url, options = {}) {
+      const headers = Object.assign({}, options.headers || {}, {
+        'X-Teacher-Token': getTeacherSessionToken(),
+      });
+      const res = await fetch(url, Object.assign({}, options, { headers }));
+      if (res.status === 401) {
+        setTeacherSessionToken('');
+      }
+      return res;
+    }
+
+    function refreshFinanceTab(tabId) {
+      const hasToken = !!getTeacherSessionToken();
+      const map = {
+        billing: ['billingAuthNotice', 'billingContent', fetchBillingPlans],
+        payroll: ['payrollAuthNotice', 'payrollContent', fetchFacultyPayslips],
+        expenses: ['expensesAuthNotice', 'expensesContent', fetchExpenses],
+      };
+      const cfg = map[tabId];
+      if (!cfg) return;
+      const [noticeId, contentId, loader] = cfg;
+      document.getElementById(noticeId).classList.toggle('hidden', hasToken);
+      document.getElementById(contentId).classList.toggle('hidden', !hasToken);
+      if (hasToken) {
+        if (tabId === 'billing') initBillingDefaults();
+        if (tabId === 'expenses') {
+          syncExpenseCategories();
+          const dEl = document.getElementById('exp_date');
+          if (dEl && !dEl.value) dEl.value = new Date().toISOString().slice(0, 10);
+        }
+        if (tabId === 'payroll') {
+          const mEl = document.getElementById('pay_month');
+          if (mEl && !mEl.value) mEl.value = new Date().toISOString().slice(0, 7);
+          const pdEl = document.getElementById('pay_date');
+          if (pdEl && !pdEl.value) pdEl.value = new Date().toISOString().slice(0, 10);
+        }
+        loader();
+      }
+    }
+
+    function openFinanceAuthModal() {
+      resetFinanceAuthModal();
+      document.getElementById('modalFinanceAuth').classList.remove('hidden');
+    }
+
+    function closeFinanceAuthModal() {
+      document.getElementById('modalFinanceAuth').classList.add('hidden');
+    }
+
+    function resetFinanceAuthModal() {
+      document.getElementById('finAuthStepPhone').classList.remove('hidden');
+      document.getElementById('finAuthStepOtp').classList.add('hidden');
+      document.getElementById('fin_auth_otp').value = '';
+    }
+
+    async function handleFinanceLoginStart() {
+      const phone = document.getElementById('fin_auth_phone').value.trim();
+      if (!phone) { alert('Enter teacher phone number'); return; }
+      const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone,
+          device_id: getWebDeviceId(),
+          device_label: 'Web Browser (' + navigator.platform + ')',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Verification failed'); return; }
+      if (data.otp_required) {
+        pendingOtpPhone = phone;
+        document.getElementById('finOtpHint').innerText = data.delivery_hint || 'Enter 6-digit OTP / Authenticator TOTP / Security PIN.';
+        document.getElementById('finAuthStepPhone').classList.add('hidden');
+        document.getElementById('finAuthStepOtp').classList.remove('hidden');
+        return;
+      }
+      if (!data.roles || !data.roles.includes('teacher') || !data.session_token) {
+        alert('This phone number is not an active Teacher account.');
+        return;
+      }
+      setTeacherSessionToken(data.session_token);
+      closeFinanceAuthModal();
+      refreshFinanceTab(getActiveTabId());
+    }
+
+    async function handleFinanceVerifyOtp() {
+      const otp = document.getElementById('fin_auth_otp').value.trim();
+      if (!otp) { alert('Enter OTP or Security code'); return; }
+      const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/auth/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: pendingOtpPhone,
+          otp,
+          device_id: getWebDeviceId(),
+          device_label: 'Web Browser (' + navigator.platform + ')',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'OTP verification failed'); return; }
+      setTeacherSessionToken(data.session_token);
+      closeFinanceAuthModal();
+      refreshFinanceTab(getActiveTabId());
+    }
+
+    function getActiveTabId() {
+      for (const t of ['billing', 'payroll', 'expenses', 'overview']) {
+        const el = document.getElementById(`section_${t}`);
+        if (el && !el.classList.contains('hidden')) return t;
+      }
+      return 'overview';
+    }
+
+    // --- COURSE BILLING ---
+    function initBillingDefaults() {
+      const adm = document.getElementById('bill_admission_date');
+      if (adm && !adm.value) adm.value = new Date().toISOString().slice(0, 10);
+      const firstDue = document.getElementById('bill_first_due');
+      if (firstDue && !firstDue.value) {
+        const d = new Date();
+        d.setDate(d.getDate() + 30);
+        firstDue.value = d.toISOString().slice(0, 10);
+      }
+      toggleBillingModeFields();
+    }
+
+    function toggleBillingModeFields() {
+      const mode = document.getElementById('bill_mode').value;
+      document.getElementById('billInstallmentBox').classList.toggle('hidden', mode !== 'INSTALLMENT');
+      if (mode === 'INSTALLMENT') refreshBillSplitPreview();
+    }
+
+    function refreshBillSplitPreview() {
+      const total = parseFloat(document.getElementById('bill_total_fee').value) || 0;
+      const disc = parseFloat(document.getElementById('bill_discount').value) || 0;
+      const down = parseFloat(document.getElementById('bill_down_payment').value) || 0;
+      const count = Math.max(1, Math.min(24, parseInt(document.getElementById('bill_split_count').value || '1', 10)));
+      const firstDueStr = document.getElementById('bill_first_due').value || new Date().toISOString().slice(0, 10);
+      const rem = Math.max(0, total - disc - down);
+      const container = document.getElementById('billInstallmentRows');
+      if (rem <= 0) {
+        container.innerHTML = `<p class="text-[11px] text-emerald-700 font-semibold">Full net fee paid at admission — no remaining installments.</p>`;
+        return;
+      }
+      const perAmt = Math.floor((rem / count) * 100) / 100;
+      let running = 0;
+      const rows = [];
+      const baseDate = new Date(firstDueStr + 'T00:00:00');
+      for (let i = 0; i < count; i++) {
+        const amt = i === count - 1 ? Math.round((rem - running) * 100) / 100 : perAmt;
+        running += amt;
+        const d = new Date(baseDate.getTime());
+        d.setMonth(d.getMonth() + i);
+        const iso = d.toISOString().slice(0, 10);
+        rows.push(`
+          <div class="grid grid-cols-12 gap-1.5 items-center text-[11px]">
+            <input type="text" class="bill-inst-title col-span-5 px-2 py-1 rounded border border-slate-300 bg-white" value="Installment ${i + 1}" />
+            <input type="number" step="0.01" class="bill-inst-amt col-span-3 px-2 py-1 rounded border border-slate-300 bg-white font-bold" value="${amt}" />
+            <input type="date" class="bill-inst-due col-span-4 px-2 py-1 rounded border border-slate-300 bg-white" value="${iso}" />
+          </div>
+        `);
+      }
+      container.innerHTML = rows.join('');
+    }
+
+    async function fetchBillingPlans() {
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/billing/plans`);
+      if (res.status === 401) { refreshFinanceTab('billing'); return; }
+      const data = await res.json();
+      billingPlansList = data.plans || [];
+      const s = data.summary || {};
+      document.getElementById('billStatTotal').innerText = `₹${Number(s.total_billed || 0).toLocaleString()}`;
+      document.getElementById('billStatCollected').innerText = `₹${Number(s.total_collected || 0).toLocaleString()}`;
+      document.getElementById('billStatPending').innerText = `₹${Number(s.total_pending || 0).toLocaleString()}`;
+      document.getElementById('billStatDueSoon').innerText = s.due_soon_count || 0;
+      renderBillingPlans();
+    }
+
+    function renderBillingPlans() {
+      const box = document.getElementById('billingPlansList');
+      if (!billingPlansList.length) {
+        box.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">No course billing plans yet. Create one on the left when a student takes admission.</p>`;
+        return;
+      }
+      box.innerHTML = billingPlansList.map(p => {
+        const statusBadge = p.paid_in_full
+          ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">PAID IN FULL</span>`
+          : `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">DUE ₹${Number(p.balance_due).toLocaleString()}</span>`;
+        const instRows = (p.installments || []).map(i => {
+          const dueBadge = i.status === 'PAID'
+            ? `<span class="text-emerald-700 font-bold">PAID</span>`
+            : i.days_remaining <= 15
+            ? `<span class="text-rose-600 font-bold">${i.days_remaining < 0 ? 'Overdue ' + Math.abs(i.days_remaining) + 'd' : i.days_remaining === 0 ? 'Due Today' : i.days_remaining + 'd left'}</span>`
+            : `<span class="text-slate-500">${i.due_date}</span>`;
+          return `
+            <div class="flex items-center justify-between py-1.5 px-2.5 rounded-lg bg-slate-50 border border-slate-100 text-[11px]">
+              <div><span class="font-bold text-slate-800">${escapeHtml(i.title)}</span> • ₹${Number(i.amount).toLocaleString()} (Paid ₹${Number(i.paid_amount).toLocaleString()})</div>
+              <div class="flex items-center gap-2">
+                ${dueBadge}
+                ${i.status !== 'PAID' ? `<button onclick="openCollectPaymentModal(${p.id}, ${i.id}, ${i.remaining_amount}, '${escapeHtml(p.student_name)} - ${escapeHtml(i.title)}')" class="px-2 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">Pay</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+        const rcptChips = (p.receipts || []).map(r => `
+          <button onclick="viewCourseReceipt(${p.id}, ${r.id})" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[10px] border border-indigo-200">
+            <i class="fa-solid fa-receipt mr-1"></i>${escapeHtml(r.receipt_no)} (₹${Number(r.amount_paid).toLocaleString()})
+          </button>
+        `).join('');
+        return `
+          <div class="border border-slate-200 rounded-2xl p-4 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(p.student_name)} <span class="text-xs text-slate-400 font-mono">#${escapeHtml(p.student_id)}</span></h4>
+                <p class="text-xs text-indigo-600 font-semibold">${escapeHtml(p.course_name)} • Net ₹${Number(p.net_fee).toLocaleString()} (Paid ₹${Number(p.total_paid).toLocaleString()})</p>
+              </div>
+              <div class="flex items-center gap-2">
+                ${statusBadge}
+                ${!p.paid_in_full ? `<button onclick="openCollectPaymentModal(${p.id}, null, ${p.balance_due}, '${escapeHtml(p.student_name)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">+ Record Payment</button>` : ''}
+                <button onclick="deleteBillingPlan(${p.id})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[11px]"><i class="fa-solid fa-trash"></i></button>
+              </div>
+            </div>
+            <div class="space-y-1">${instRows}</div>
+            ${rcptChips ? `<div class="pt-1 flex flex-wrap gap-1.5 items-center"><span class="text-[10px] font-bold text-slate-500 uppercase">Payslips:</span>${rcptChips}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function handleCreateFeePlan(e) {
+      e.preventDefault();
+      const mode = document.getElementById('bill_mode').value;
+      const installments = [];
+      if (mode === 'INSTALLMENT') {
+        const titles = document.querySelectorAll('.bill-inst-title');
+        const amts = document.querySelectorAll('.bill-inst-amt');
+        const dues = document.querySelectorAll('.bill-inst-due');
+        for (let i = 0; i < titles.length; i++) {
+          installments.push({
+            title: titles[i].value.trim(),
+            amount: parseFloat(amts[i].value) || 0,
+            due_date: dues[i].value,
+          });
+        }
+      }
+      const payload = {
+        student_id: document.getElementById('bill_student_id').value,
+        course_name: document.getElementById('bill_course_name').value.trim(),
+        admission_date: document.getElementById('bill_admission_date').value || null,
+        total_fee: parseFloat(document.getElementById('bill_total_fee').value),
+        discount: parseFloat(document.getElementById('bill_discount').value || '0'),
+        payment_mode: mode,
+        down_payment: mode === 'INSTALLMENT' ? parseFloat(document.getElementById('bill_down_payment').value || '0') : 0,
+        payment_method: document.getElementById('bill_method').value,
+        transaction_ref: document.getElementById('bill_ref').value.trim() || null,
+        installments: mode === 'INSTALLMENT' ? installments : null,
+      };
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/billing/plans`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Failed to create plan'); return; }
+      await fetchBillingPlans();
+      if (data.plan && data.plan.receipts && data.plan.receipts.length) {
+        const newestReceipt = (data.receipt_no ? data.plan.receipts.find(r => r.receipt_no === data.receipt_no) : null)
+          || data.plan.receipts[data.plan.receipts.length - 1];
+        viewCourseReceipt(data.plan.id, newestReceipt.id);
+      }
+    }
+
+    function openCollectPaymentModal(planId, instId, defaultAmt, subtitle) {
+      document.getElementById('collect_plan_id').value = planId;
+      document.getElementById('collect_inst_id').value = instId || '';
+      document.getElementById('collect_amount').value = defaultAmt;
+      document.getElementById('collect_date').value = new Date().toISOString().slice(0, 10);
+      document.getElementById('collectPlanSub').innerText = subtitle;
+      document.getElementById('modalCollectPayment').classList.remove('hidden');
+    }
+
+    function closeCollectPaymentModal() {
+      document.getElementById('modalCollectPayment').classList.add('hidden');
+    }
+
+    async function handleCollectPaymentSubmit(e) {
+      e.preventDefault();
+      const planId = document.getElementById('collect_plan_id').value;
+      const instIdVal = document.getElementById('collect_inst_id').value;
+      const payload = {
+        amount_paid: parseFloat(document.getElementById('collect_amount').value),
+        installment_id: instIdVal ? Number(instIdVal) : null,
+        payment_method: document.getElementById('collect_method').value,
+        transaction_ref: document.getElementById('collect_ref').value.trim() || null,
+        payment_date: document.getElementById('collect_date').value || null,
+        remarks: document.getElementById('collect_remarks').value.trim() || null,
+      };
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/billing/plans/${planId}/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Payment failed'); return; }
+      closeCollectPaymentModal();
+      await fetchBillingPlans();
+      if (data.plan && data.plan.receipts && data.plan.receipts.length) {
+        const newestReceipt = (data.receipt_no ? data.plan.receipts.find(r => r.receipt_no === data.receipt_no) : null)
+          || data.plan.receipts[data.plan.receipts.length - 1];
+        viewCourseReceipt(data.plan.id, newestReceipt.id);
+      }
+    }
+
+    async function deleteBillingPlan(planId) {
+      if (!confirm('Delete this course billing plan and all receipts?')) return;
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/billing/plans/${planId}`, { method: 'DELETE' });
+      if (!res.ok) { alert('Failed to delete'); return; }
+      await fetchBillingPlans();
+    }
+
+    async function runFeeRemindersNow() {
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/billing/reminders/run`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Failed'); return; }
+      alert(`Reminder check complete:\n• 15-day reminders: ${data.sent_15d}\n• 3-day reminders: ${data.sent_3d}\n• Due today: ${data.sent_due}`);
+      await fetchBillingPlans();
+    }
+
+    function viewCourseReceipt(planId, receiptId) {
+      const p = billingPlansList.find(x => x.id === planId);
+      const r = p && (p.receipts || []).find(x => x.id === receiptId);
+      if (!p || !r) return;
+      document.getElementById('slipModalTitle').innerText = `Course Fee Payslip • ${r.receipt_no}`;
+      document.getElementById('slipModalBody').innerHTML = `
+        <div class="border border-slate-200 rounded-2xl p-4 space-y-2 bg-slate-50">
+          <div class="flex justify-between font-bold text-slate-900">
+            <span>${escapeHtml(document.getElementById('instituteNameHeader').innerText)}</span>
+            <span class="font-mono text-indigo-600">${escapeHtml(r.receipt_no)}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-600 border-t border-slate-200 pt-2">
+            <div>Student: <strong class="text-slate-900">${escapeHtml(p.student_name)} (#${escapeHtml(p.student_id)})</strong></div>
+            <div>Payment Date: <strong class="text-slate-900">${escapeHtml(r.payment_date)}</strong></div>
+            <div>Course: <strong class="text-slate-900">${escapeHtml(p.course_name)}</strong></div>
+            <div>Method: <strong class="text-slate-900">${escapeHtml(r.payment_method)}${r.transaction_ref ? ' (' + escapeHtml(r.transaction_ref) + ')' : ''}</strong></div>
+          </div>
+          <div class="border-t border-slate-200 pt-2 space-y-1 text-xs">
+            <div class="flex justify-between"><span>Total Net Course Fee</span><strong>₹${Number(p.net_fee).toLocaleString()}</strong></div>
+            <div class="flex justify-between text-emerald-700 font-bold text-sm"><span>Amount Paid (This Payslip)</span><strong>₹${Number(r.amount_paid).toLocaleString()}</strong></div>
+            <div class="flex justify-between"><span>Total Paid Till Date</span><strong>₹${Number(p.total_paid).toLocaleString()}</strong></div>
+            <div class="flex justify-between text-rose-600"><span>Balance Remaining</span><strong>₹${Number(p.balance_due).toLocaleString()}</strong></div>
+          </div>
+          <div class="pt-2 text-[11px] text-slate-500">Collected by: ${escapeHtml(r.collected_by || 'Faculty')} • Status: <strong>${p.paid_in_full ? 'PAID IN FULL' : 'PARTIAL / INSTALLMENT'}</strong></div>
+        </div>
+      `;
+      document.getElementById('modalSlipViewer').classList.remove('hidden');
+    }
+
+    // --- FACULTY PAYSLIPS ---
+    async function fetchFacultyPayslips() {
+      const m = document.getElementById('payrollMonthFilter').value || '';
+      const q = m ? `?pay_month=${encodeURIComponent(m)}` : '';
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/faculty-payslips${q}`);
+      if (res.status === 401) { refreshFinanceTab('payroll'); return; }
+      const data = await res.json();
+      payrollSlipsList = data.payslips || [];
+      const canGen = !!data.can_generate;
+      document.getElementById('payrollGenerateBox').classList.toggle('hidden', !canGen);
+      document.getElementById('payrollListColumn').className = canGen ? 'lg:col-span-7' : 'lg:col-span-12';
+      document.getElementById('payrollRoleBadge').innerText = canGen
+        ? `🔐 Payroll Admin: ${data.current_teacher?.name || ''} (Can Generate & Track All)`
+        : `👤 Faculty View: ${data.current_teacher?.name || ''} (Own Payslips Only — Generation Locked to Super Admin Teacher)`;
+      document.getElementById('payrollRoleBadge').className = canGen
+        ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-900'
+        : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700';
+
+      const s = data.summary || {};
+      document.getElementById('payStatTotal').innerText = `₹${Number(s.total_payroll || 0).toLocaleString()}`;
+      document.getElementById('payStatPaid').innerText = `₹${Number(s.paid_total || 0).toLocaleString()}`;
+      document.getElementById('payStatPending').innerText = `₹${Number(s.pending_total || 0).toLocaleString()}`;
+      renderFacultyPayslips(canGen);
+    }
+
+    function renderFacultyPayslips(canGen) {
+      const box = document.getElementById('facultyPayslipsList');
+      if (!payrollSlipsList.length) {
+        box.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">No faculty payslips found.</p>`;
+        return;
+      }
+      box.innerHTML = payrollSlipsList.map(p => `
+        <div class="border border-slate-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <div class="font-bold text-slate-900">${escapeHtml(p.teacher_name)} <span class="font-mono text-[11px] text-indigo-600">${escapeHtml(p.payslip_no)}</span></div>
+            <div class="text-[11px] text-slate-500">Month: ${escapeHtml(p.pay_month)} • Net Pay: <strong class="text-slate-900">₹${Number(p.net_pay).toLocaleString()}</strong> • ${escapeHtml(p.payment_method)}</div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${p.payment_status === 'PAID' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${p.payment_status}</span>
+            <button onclick="viewFacultySlip(${p.id})" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[10px]">Slip</button>
+            ${canGen && p.payment_status !== 'PAID' ? `<button onclick="markPayslipPaid(${p.id})" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[10px]">Mark Paid</button>` : ''}
+            ${canGen ? `<button onclick="deletePayslip(${p.id})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[10px]"><i class="fa-solid fa-trash"></i></button>` : ''}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function handleGeneratePayslip(e) {
+      e.preventDefault();
+      const payload = {
+        teacher_id: Number(document.getElementById('pay_teacher_id').value),
+        pay_month: document.getElementById('pay_month').value,
+        base_salary: parseFloat(document.getElementById('pay_base').value),
+        allowances: parseFloat(document.getElementById('pay_allowances').value || '0'),
+        bonus: parseFloat(document.getElementById('pay_bonus').value || '0'),
+        deductions: parseFloat(document.getElementById('pay_deductions').value || '0'),
+        payment_status: document.getElementById('pay_status').value,
+        payment_method: document.getElementById('pay_method').value,
+        payment_date: document.getElementById('pay_date').value || null,
+        notes: document.getElementById('pay_notes').value.trim() || null,
+      };
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/faculty-payslips`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Failed to generate payslip'); return; }
+      await fetchFacultyPayslips();
+      if (data.payslip) viewFacultySlip(data.payslip.id);
+    }
+
+    async function markPayslipPaid(id) {
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/faculty-payslips/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payment_status: 'PAID', payment_date: new Date().toISOString().slice(0, 10) }),
+      });
+      if (res.ok) await fetchFacultyPayslips();
+    }
+
+    async function deletePayslip(id) {
+      if (!confirm('Delete this faculty payslip?')) return;
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/faculty-payslips/${id}`, { method: 'DELETE' });
+      if (res.ok) await fetchFacultyPayslips();
+    }
+
+    function viewFacultySlip(id) {
+      const p = payrollSlipsList.find(x => x.id === id);
+      if (!p) return;
+      document.getElementById('slipModalTitle').innerText = `Faculty Salary Payslip • ${p.payslip_no}`;
+      document.getElementById('slipModalBody').innerHTML = `
+        <div class="border border-slate-200 rounded-2xl p-4 space-y-2 bg-slate-50">
+          <div class="flex justify-between font-bold text-slate-900">
+            <span>${escapeHtml(document.getElementById('instituteNameHeader').innerText)}</span>
+            <span class="font-mono text-emerald-700">${escapeHtml(p.payslip_no)}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-600 border-t border-slate-200 pt-2">
+            <div>Faculty: <strong class="text-slate-900">${escapeHtml(p.teacher_name)}</strong></div>
+            <div>Pay Month: <strong class="text-slate-900">${escapeHtml(p.pay_month)}</strong></div>
+            <div>Phone: <strong class="text-slate-900">${escapeHtml(p.teacher_phone)}</strong></div>
+            <div>Status: <strong class="text-slate-900">${escapeHtml(p.payment_status)} (${escapeHtml(p.payment_date)})</strong></div>
+          </div>
+          <div class="border-t border-slate-200 pt-2 space-y-1 text-xs">
+            <div class="flex justify-between"><span>Base Salary</span><strong>₹${Number(p.base_salary).toLocaleString()}</strong></div>
+            <div class="flex justify-between"><span>Allowances</span><strong>+ ₹${Number(p.allowances).toLocaleString()}</strong></div>
+            <div class="flex justify-between"><span>Bonus / Incentives</span><strong>+ ₹${Number(p.bonus).toLocaleString()}</strong></div>
+            <div class="flex justify-between text-rose-600"><span>Deductions</span><strong>- ₹${Number(p.deductions).toLocaleString()}</strong></div>
+            <div class="flex justify-between text-emerald-700 font-black text-sm border-t border-slate-200 pt-1"><span>Net Salary Payable</span><strong>₹${Number(p.net_pay).toLocaleString()}</strong></div>
+          </div>
+          <div class="pt-1 text-[11px] text-slate-500">Issued by: ${escapeHtml(p.generated_by_name || 'Payroll Admin')} • Mode: ${escapeHtml(p.payment_method)}</div>
+        </div>
+      `;
+      document.getElementById('modalSlipViewer').classList.remove('hidden');
+    }
+
+    function printSlipContent() {
+      const content = document.getElementById('slipModalBody').innerHTML;
+      const win = window.open('', '_blank', 'width=700,height=650');
+      if (!win) { window.print(); return; }
+      win.document.write(`<html><head><title>Payslip</title><script src="https://cdn.tailwindcss.com"><\/script></head><body class="p-8 font-sans">${content}<script>setTimeout(() => window.print(), 300);<\/script></body></html>`);
+      win.document.close();
+    }
+
+    // --- COMPANY & MARKETING EXPENSES ---
+    function syncExpenseCategories() {
+      const grp = document.getElementById('exp_group').value;
+      const cats = EXPENSE_CATEGORIES[grp] || EXPENSE_CATEGORIES.COMPANY;
+      document.getElementById('exp_category').innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+    }
+
+    async function fetchExpenses() {
+      const grp = document.getElementById('expFilterGroup').value || 'ALL';
+      const m = document.getElementById('expFilterMonth').value || '';
+      const q = `?group=${encodeURIComponent(grp)}${m ? '&month=' + encodeURIComponent(m) : ''}`;
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/expenses${q}`);
+      if (res.status === 401) { refreshFinanceTab('expenses'); return; }
+      const data = await res.json();
+      expensesList = data.expenses || [];
+      const s = data.summary || {};
+      document.getElementById('expStatTotal').innerText = `₹${Number(s.total_expense || 0).toLocaleString()}`;
+      document.getElementById('expStatCompany').innerText = `₹${Number(s.company_total || 0).toLocaleString()}`;
+      document.getElementById('expStatMarketing').innerText = `₹${Number(s.marketing_total || 0).toLocaleString()}`;
+      renderExpensesList();
+    }
+
+    function renderExpensesList() {
+      const box = document.getElementById('expensesListContainer');
+      if (!expensesList.length) {
+        box.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">No company or marketing expenses logged yet.</p>`;
+        return;
+      }
+      box.innerHTML = expensesList.map(e => `
+        <div class="border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2 text-xs">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${e.expense_group === 'MARKETING' ? 'bg-pink-100 text-pink-800' : 'bg-indigo-100 text-indigo-800'}">${e.expense_group}</span>
+              <span class="font-bold text-slate-900">${escapeHtml(e.title)}</span>
+            </div>
+            <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(e.category)} • ${escapeHtml(e.expense_date)} • ${escapeHtml(e.payment_mode)}${e.vendor_name ? ' • ' + escapeHtml(e.vendor_name) : ''}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="font-black text-slate-900 text-sm">₹${Number(e.amount).toLocaleString()}</span>
+            <button onclick="startEditExpense(${e.id})" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold">Edit</button>
+            <button onclick="deleteExpense(${e.id})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[10px]"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function startEditExpense(id) {
+      const e = expensesList.find(x => x.id === id);
+      if (!e) return;
+      document.getElementById('exp_edit_id').value = e.id;
+      document.getElementById('exp_group').value = e.expense_group;
+      syncExpenseCategories();
+      document.getElementById('exp_category').value = e.category;
+      document.getElementById('exp_title').value = e.title;
+      document.getElementById('exp_amount').value = e.amount;
+      document.getElementById('exp_date').value = e.expense_date;
+      document.getElementById('exp_mode').value = e.payment_mode || 'UPI';
+      document.getElementById('exp_vendor').value = e.vendor_name || '';
+      document.getElementById('exp_notes').value = e.notes || '';
+      document.getElementById('expFormTitle').innerText = 'Edit Expense';
+      document.getElementById('expCancelEditBtn').classList.remove('hidden');
+    }
+
+    function resetExpenseForm() {
+      document.getElementById('exp_edit_id').value = '';
+      document.getElementById('exp_title').value = '';
+      document.getElementById('exp_amount').value = '';
+      document.getElementById('exp_vendor').value = '';
+      document.getElementById('exp_notes').value = '';
+      document.getElementById('expFormTitle').innerText = 'Log Company / Marketing Expense';
+      document.getElementById('expCancelEditBtn').classList.add('hidden');
+    }
+
+    async function handleSaveExpense(ev) {
+      ev.preventDefault();
+      const editId = document.getElementById('exp_edit_id').value;
+      const payload = {
+        expense_group: document.getElementById('exp_group').value,
+        category: document.getElementById('exp_category').value,
+        title: document.getElementById('exp_title').value.trim(),
+        amount: parseFloat(document.getElementById('exp_amount').value),
+        expense_date: document.getElementById('exp_date').value || null,
+        payment_mode: document.getElementById('exp_mode').value,
+        vendor_name: document.getElementById('exp_vendor').value.trim() || null,
+        notes: document.getElementById('exp_notes').value.trim() || null,
+      };
+      const url = editId
+        ? `${API_BASE}/api/institutes/${instituteCode}/expenses/${editId}`
+        : `${API_BASE}/api/institutes/${instituteCode}/expenses`;
+      const res = await teacherFetch(url, {
+        method: editId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) { const d = await res.json(); alert(d.detail || 'Failed to save expense'); return; }
+      resetExpenseForm();
+      await fetchExpenses();
+    }
+
+    async function deleteExpense(id) {
+      if (!confirm('Delete this expense entry?')) return;
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/expenses/${id}`, { method: 'DELETE' });
+      if (res.ok) await fetchExpenses();
+    }
+
+    // --- CLASS / BATCH MANAGEMENT ---
+    let assignTargetClassId = null;
+
+    async function fetchClasses() {
+      try {
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/classes`);
+        classesList = res.ok ? await res.json() : [];
+        renderClassesList();
+        syncAllClassDropdowns();
+      } catch (err) {
+        console.error('Error fetching classes', err);
+      }
+    }
+
+    function syncAllClassDropdowns() {
+      const classOptions = classesList.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)} (${c.student_count || 0})</option>`).join('');
+      const stSel = document.getElementById('grade');
+      if (stSel) {
+        const prev = stSel.value;
+        stSel.innerHTML = `<option value="">-- Select Class / Batch --</option>${classOptions}`;
+        if (prev) stSel.value = prev;
+      }
+
+      const sharedIds = ['ann_batch_grade', 'tt_img_grade', 'tt_grade', 'test_grade', 'edit_test_grade'];
+      sharedIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const prev = el.value;
+        el.innerHTML = `<option value="">-- Select Class / Batch --</option><option value="All">All Classes (Institute-Wide)</option>${classOptions}`;
+        if (prev) el.value = prev;
+      });
+    }
+
+    function renderClassesList() {
+      const box = document.getElementById('classesListContainer');
+      if (!box) return;
+      if (!classesList.length) {
+        box.innerHTML = `<div class="border border-dashed border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-400">No classes created yet. Add classes like Class 11 and Class 12 on the left.</div>`;
+        return;
+      }
+      box.innerHTML = classesList.map(c => `
+        <div class="border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="font-bold text-slate-900 text-sm">${escapeHtml(c.name)} <span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">${c.student_count} Students</span></div>
+            ${c.description ? `<p class="text-xs text-slate-500 mt-0.5">${escapeHtml(c.description)}</p>` : ''}
+            ${(c.students || []).length ? `<p class="text-[11px] text-slate-500 mt-1">${c.students.slice(0, 6).map(s => escapeHtml(s.name)).join(', ')}${c.students.length > 6 ? ' +' + (c.students.length - 6) + ' more' : ''}</p>` : ''}
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="openAssignClassModal(${c.id})" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">Group Students</button>
+            <button onclick="startEditClass(${c.id})" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Rename</button>
+            <button onclick="deleteClass(${c.id}, '${escapeHtml(c.name)}', ${c.student_count})" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function handleSaveClass(e) {
+      e.preventDefault();
+      const editId = document.getElementById('edit_class_id').value;
+      const payload = {
+        name: document.getElementById('class_name_input').value.trim(),
+        description: document.getElementById('class_desc_input').value.trim() || null,
+      };
+      const url = editId
+        ? `${API_BASE}/api/institutes/${instituteCode}/classes/${editId}`
+        : `${API_BASE}/api/institutes/${instituteCode}/classes`;
+      const res = await fetch(url, {
+        method: editId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Failed to save class'); return; }
+      resetClassForm();
+      await Promise.all([fetchClasses(), fetchStudents(), fetchAnnouncements(), fetchTimetable(), fetchTests()]);
+    }
+
+    function startEditClass(id) {
+      const c = classesList.find(x => x.id === id);
+      if (!c) return;
+      document.getElementById('edit_class_id').value = c.id;
+      document.getElementById('class_name_input').value = c.name;
+      document.getElementById('class_desc_input').value = c.description || '';
+      document.getElementById('classFormTitle').innerText = 'Rename Class / Batch';
+      document.getElementById('btnCancelClassEdit').classList.remove('hidden');
+    }
+
+    function resetClassForm() {
+      document.getElementById('edit_class_id').value = '';
+      document.getElementById('class_name_input').value = '';
+      document.getElementById('class_desc_input').value = '';
+      document.getElementById('classFormTitle').innerText = 'Create Class / Batch';
+      document.getElementById('btnCancelClassEdit').classList.add('hidden');
+    }
+
+    async function deleteClass(id, name, count) {
+      const msg = count > 0
+        ? `Class "${name}" currently has ${count} student(s). Force delete and unassign them?`
+        : `Delete class "${name}"?`;
+      if (!confirm(msg)) return;
+      const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/classes/${id}${count > 0 ? '?force=true' : ''}`, { method: 'DELETE' });
+      if (!res.ok) { const d = await res.json(); alert(d.detail || 'Delete failed'); return; }
+      await Promise.all([fetchClasses(), fetchStudents()]);
+    }
+
+    function openAssignClassModal(classId) {
+      const c = classesList.find(x => x.id === classId);
+      if (!c) return;
+      assignTargetClassId = classId;
+      document.getElementById('assignClassModalTitle').innerText = `Group Students into ${c.name}`;
+      const memberSet = new Set(c.student_ids || []);
+      const box = document.getElementById('assignClassChecklist');
+      if (!studentsList.length) {
+        box.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">No students enrolled yet.</p>`;
+      } else {
+        box.innerHTML = studentsList.map(st => {
+          const checked = memberSet.has(st.student_id) ? 'checked' : '';
+          return `
+            <label class="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs">
+              <div class="flex items-center gap-2.5">
+                <input type="checkbox" class="assign-st-cb rounded" value="${escapeHtml(st.student_id)}" ${checked} />
+                <span class="font-bold text-slate-900">#${escapeHtml(st.student_id)} ${escapeHtml(st.name)}</span>
+              </div>
+              <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${escapeHtml(st.grade || 'Unassigned')}</span>
+            </label>
+          `;
+        }).join('');
+      }
+      document.getElementById('modalAssignClassStudents').classList.remove('hidden');
+    }
+
+    async function handleSaveClassStudents() {
+      if (!assignTargetClassId) return;
+      const checked = Array.from(document.querySelectorAll('.assign-st-cb:checked')).map(el => el.value);
+      const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/classes/${assignTargetClassId}/assign-students`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ student_ids: checked, mode: 'set' }),
+      });
+      if (!res.ok) { alert('Failed to group students'); return; }
+      document.getElementById('modalAssignClassStudents').classList.add('hidden');
+      await Promise.all([fetchClasses(), fetchStudents()]);
     }
 
     window.onload = init;

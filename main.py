@@ -38,8 +38,25 @@ from database import (
     TimetableSlot,
     Test,
     TestScore,
+    StudentFeePlan,
+    FeeInstallment,
+    FeePaymentReceipt,
+    FacultyPayslip,
+    InstituteExpense,
+    TimetableImage,
+    InstituteClass,
     IST,
     get_ist_now,
+)
+from auth_security import (
+    generate_six_digit_otp,
+    issue_session_token,
+    serialize_teacher_summary,
+)
+from portal_finance_routes import (
+    router as portal_finance_router,
+    start_fee_reminder_scheduler,
+    trigger_fee_reminders_throttled,
 )
 from notifier import send_expo_push_notification, send_expo_push_batch
 
@@ -70,6 +87,9 @@ app = FastAPI(
     description="Multi-Coaching Center Biometric Attendance Gateway & Parent Mobile Notification System",
     version="3.0.0",
 )
+
+app.include_router(portal_finance_router)
+start_fee_reminder_scheduler()
 
 app.add_middleware(
     CORSMiddleware,
@@ -185,6 +205,8 @@ class ParentTokenUnregister(BaseModel):
 class LoginRequest(BaseModel):
     phone: str
     expo_push_token: Optional[str] = None
+    device_id: Optional[str] = None
+    device_label: Optional[str] = None
 
 
 class EarlyExitRequest(BaseModel):
@@ -544,6 +566,11 @@ def list_institutes(db: Session = Depends(get_db)):
         announcement_count = db.query(Announcement).filter(Announcement.institute_id == inst.id).count()
         test_count = db.query(Test).filter(Test.institute_id == inst.id).count()
         timetable_count = db.query(TimetableSlot).filter(TimetableSlot.institute_id == inst.id).count()
+        payroll_admin = (
+            db.query(Teacher)
+            .filter(Teacher.institute_id == inst.id, Teacher.is_payroll_admin == True, Teacher.is_active == True)
+            .first()
+        )
         results.append({
             "id": inst.id,
             "code": inst.code,
@@ -558,6 +585,14 @@ def list_institutes(db: Session = Depends(get_db)):
             "timetable_count": timetable_count,
             "is_active": inst.is_active,
             "integration_date": inst.integration_date.strftime("%Y-%m-%d") if inst.integration_date else None,
+            "payroll_admin": {
+                "teacher_id": payroll_admin.id,
+                "name": payroll_admin.name,
+                "phone": payroll_admin.phone,
+                "has_bound_device": bool(payroll_admin.bound_device_id),
+                "bound_device_label": payroll_admin.bound_device_label,
+                "totp_secret": payroll_admin.totp_secret,
+            } if payroll_admin else None,
         })
     return results
 
@@ -590,6 +625,13 @@ def delete_institute(institute_code: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Institute not found")
 
     # Cascade delete all related records under this institute
+    db.query(FeePaymentReceipt).filter(FeePaymentReceipt.institute_id == inst.id).delete()
+    db.query(FeeInstallment).filter(FeeInstallment.institute_id == inst.id).delete()
+    db.query(StudentFeePlan).filter(StudentFeePlan.institute_id == inst.id).delete()
+    db.query(FacultyPayslip).filter(FacultyPayslip.institute_id == inst.id).delete()
+    db.query(InstituteExpense).filter(InstituteExpense.institute_id == inst.id).delete()
+    db.query(TimetableImage).filter(TimetableImage.institute_id == inst.id).delete()
+    db.query(InstituteClass).filter(InstituteClass.institute_id == inst.id).delete()
     db.query(AttendanceRecord).filter(AttendanceRecord.institute_id == inst.id).delete()
     db.query(Teacher).filter(Teacher.institute_id == inst.id).delete()
     db.query(Announcement).filter(Announcement.institute_id == inst.id).delete()
@@ -946,30 +988,36 @@ def create_institute_student(
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
+    clean_sid = data.student_id.strip()
+    clean_name = data.name.strip()
+    clean_grade = data.grade.strip() if data.grade else None
+    clean_parent_name = data.parent_name.strip() if data.parent_name else None
+    clean_parent_phone = data.parent_phone.strip()
+
     student = (
         db.query(Student)
-        .filter(Student.institute_id == inst.id, Student.student_id == data.student_id)
+        .filter(Student.institute_id == inst.id, Student.student_id == clean_sid)
         .first()
     )
 
     if not student:
         student = Student(
             institute_id=inst.id,
-            student_id=data.student_id,
-            name=data.name,
-            grade=data.grade,
-            parent_name=data.parent_name,
-            parent_phone=data.parent_phone,
+            student_id=clean_sid,
+            name=clean_name,
+            grade=clean_grade,
+            parent_name=clean_parent_name,
+            parent_phone=clean_parent_phone,
         )
         db.add(student)
     else:
-        student.name = data.name
-        student.grade = data.grade
-        student.parent_name = data.parent_name
-        student.parent_phone = data.parent_phone
+        student.name = clean_name
+        student.grade = clean_grade
+        student.parent_name = clean_parent_name
+        student.parent_phone = clean_parent_phone
 
     db.commit()
-    _invalidate_punch_caches(inst.id, data.student_id)
+    _invalidate_punch_caches(inst.id, clean_sid)
     return {"status": "ok", "student_id": student.student_id}
 
 
@@ -1136,14 +1184,67 @@ def institute_unified_login(
         db.commit()
 
     teacher_data = None
+    session_token = None
     if teachers:
-        t = teachers[0]
-        teacher_data = {
-            "id": t.id,
-            "name": t.name,
-            "phone": t.phone,
-            "subject": t.subject,
-        }
+        t = next((row for row in teachers if row.is_payroll_admin), teachers[0])
+        if t.is_payroll_admin:
+            clean_dev_id = (req.device_id or "").strip()
+            device_mismatch = bool(t.bound_device_id and clean_dev_id != t.bound_device_id)
+            otp_code = generate_six_digit_otp()
+            t.pending_otp_code = otp_code
+            t.pending_otp_expires_at = get_ist_now() + timedelta(minutes=10)
+            t.pending_otp_device_id = clean_dev_id or None
+            db.commit()
+
+            pushed_to_trusted = False
+            if t.trusted_push_token:
+                pushed_to_trusted = send_expo_push_notification(
+                    token=t.trusted_push_token,
+                    title=f"🔐 Security OTP • {inst.name}",
+                    body=(
+                        f"Login attempt on {req.device_label or 'another device'}. "
+                        f"OTP: {otp_code} (share ONLY if you initiated this login)."
+                    ),
+                    data={"type": "payroll_admin_otp", "institute_code": inst.code},
+                )
+
+            if device_mismatch:
+                hint = (
+                    "This phone number is locked to another trusted device. Enter the 6-digit OTP sent to your trusted phone, "
+                    "your Google Authenticator TOTP code, or request a one-time OTP from Super Admin."
+                    if pushed_to_trusted
+                    else "This phone number is locked to another trusted device. Enter your Google Authenticator TOTP code "
+                         "or request a one-time recovery OTP from Super Admin."
+                )
+            else:
+                hint = (
+                    "Enter the 6-digit OTP sent to your device, your Google Authenticator code, or your Super Admin Security PIN."
+                    if pushed_to_trusted
+                    else "Enter your Super Admin Security PIN, Google Authenticator TOTP code, or one-time Super Admin OTP."
+                )
+
+            return {
+                "status": "otp_required",
+                "otp_required": True,
+                "device_mismatch": device_mismatch,
+                "has_bound_device": bool(t.bound_device_id),
+                "pushed_to_trusted_device": pushed_to_trusted,
+                "delivery_hint": hint,
+                "teacher_name": t.name,
+                "institute": {
+                    "id": inst.id,
+                    "code": inst.code,
+                    "name": inst.name,
+                },
+            }
+
+        teacher_data = serialize_teacher_summary(t)
+        session_token = issue_session_token(
+            db,
+            institute_id=inst.id,
+            teacher=t,
+            device_id=(req.device_id or "").strip(),
+        )
 
     student_list = [
         {
@@ -1170,6 +1271,7 @@ def institute_unified_login(
         "roles": roles,
         "primary_role": roles[0],
         "teacher": teacher_data,
+        "session_token": session_token,
         "students": student_list,
     }
 
@@ -1382,24 +1484,40 @@ def record_early_exit(
     db.refresh(record)
     _invalidate_punch_caches(inst.id, req.student_id)
 
-    # Send immediate notification to student's parent
-    title = f"🚨 Early Departure Alert • {inst.name}"
-    body = f"{student.name} departed early at {now.strftime('%I:%M %p')}. Reason: {req.reason}."
+    # Send immediate alarm notification strictly to this student's parent
+    static_message = "For further information contact the institute."
+    departed_at = now.strftime("%I:%M %p")
+    title = f"🚨 URGENT EARLY EXIT ALARM • {inst.name}"
+    body = (
+        f"{student.name} left early at {departed_at}. "
+        f"Reason: {req.reason}. {static_message}"
+    )
 
     if student.parent_fcm_token:
         send_expo_push_notification(
             token=student.parent_fcm_token,
             title=title,
             body=body,
+            channel_id="early-exit-alarm",
             data={
                 "type": "EARLY_EXIT",
+                "is_early_exit": True,
+                "record_id": record.id,
                 "student_id": student.student_id,
+                "student_name": student.name,
                 "institute_code": inst.code,
+                "institute_name": inst.name,
+                "institute_phone": inst.contact_phone or "",
                 "reason": req.reason,
+                "notes": req.notes or "",
+                "departed_at": departed_at,
+                "punch_time": format_punch_time(record.punch_time),
                 "punch_type": "EXIT",
+                "static_message": static_message,
+                "alarm_duration_ms": 300000,
             },
         )
-        logger.info("Early departure push sent to parent of %s (token: %s...)", student.name, student.parent_fcm_token[:25])
+        logger.info("Early departure alarm push sent to parent of %s (token: %s...)", student.name, student.parent_fcm_token[:25])
 
     return {
         "status": "ok",
@@ -1469,13 +1587,18 @@ def create_announcement(
     db.commit()
     db.refresh(ann)
 
-    # Gather parent push tokens
+    # Gather parent push tokens (scoped to target batch_grade unless 'All')
+    target_grade = (ann.batch_grade or "All").strip()
+    token_q = db.query(Student.parent_fcm_token).filter(
+        Student.institute_id == inst.id,
+        Student.parent_fcm_token.isnot(None),
+    )
+    if target_grade and target_grade.lower() not in ("all", "all classes"):
+        token_q = token_q.filter(Student.grade == target_grade)
+
     tokens = [
         s[0]
-        for s in db.query(Student.parent_fcm_token)
-        .filter(Student.institute_id == inst.id, Student.parent_fcm_token.isnot(None))
-        .distinct()
-        .all()
+        for s in token_q.distinct().all()
         if s[0]
     ]
 
@@ -1996,16 +2119,7 @@ def list_teachers(
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
     teachers = db.query(Teacher).filter(Teacher.institute_id == inst.id).all()
-    return [
-        {
-            "id": t.id,
-            "name": t.name,
-            "phone": t.phone,
-            "subject": t.subject,
-            "is_active": t.is_active,
-        }
-        for t in teachers
-    ]
+    return [serialize_teacher_summary(t) for t in teachers]
 
 
 @app.post("/api/institutes/{institute_code}/teachers")
@@ -2018,10 +2132,19 @@ def add_teacher(
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
+    clean_phone = req.phone.strip()
+    existing = (
+        db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.phone == clean_phone)
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=400, detail="A faculty member with this mobile number already exists.")
+
     teacher = Teacher(
         institute_id=inst.id,
         name=req.name.strip(),
-        phone=req.phone.strip(),
+        phone=clean_phone,
         subject=req.subject,
     )
     db.add(teacher)
@@ -2043,6 +2166,11 @@ def delete_teacher(
     teacher = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.id == teacher_id).first()
     if not teacher:
         raise HTTPException(status_code=404, detail="Faculty member not found")
+    if teacher.is_payroll_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Cannot delete the Super Admin-assigned Payroll Teacher here. Reassign them from Super Admin first.",
+        )
 
     db.delete(teacher)
     db.commit()
@@ -2055,11 +2183,13 @@ def delete_teacher(
 @app.head("/health")
 def ping():
     """Ultra-lightweight 4-byte ping endpoint for uptime monitors and keep-alive cron jobs."""
+    trigger_fee_reminders_throttled()
     return "pong"
 
 
 @app.get("/health")
 def health():
+    trigger_fee_reminders_throttled()
     return {
         "status": "online",
         "mode": "multi-tenant",

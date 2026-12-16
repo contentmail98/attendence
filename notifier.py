@@ -23,7 +23,8 @@ def send_expo_push_notification(
     token: str,
     title: str,
     body: str,
-    data: Optional[dict] = None
+    data: Optional[dict] = None,
+    channel_id: str = "attendance-alerts",
 ) -> bool:
     """
     Sends a push notification via the Expo Push API.
@@ -45,7 +46,7 @@ def send_expo_push_notification(
         "sound": "default",
         "title": title,
         "body": body,
-        "channelId": "attendance-alerts",
+        "channelId": channel_id or "attendance-alerts",
         "priority": "high",
         "_displayInForeground": True,
         "data": data or {},

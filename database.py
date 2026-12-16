@@ -3,7 +3,7 @@ import threading
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, create_engine, UniqueConstraint, text, inspect
+from sqlalchemy import Column, Integer, Float, LargeBinary, String, Boolean, DateTime, ForeignKey, create_engine, UniqueConstraint, text, inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
@@ -86,6 +86,14 @@ class Institute(Base):
     tests = relationship("Test", back_populates="institute", cascade="all, delete-orphan")
 
 
+class PlatformSetting(Base):
+    __tablename__ = "platform_settings"
+
+    key = Column(String, primary_key=True)
+    value = Column(String, nullable=False)
+    updated_at = Column(DateTime, default=get_ist_now)
+
+
 class Teacher(Base):
     __tablename__ = "teachers"
 
@@ -95,6 +103,15 @@ class Teacher(Base):
     phone = Column(String, index=True, nullable=False)
     subject = Column(String, nullable=True)
     is_active = Column(Boolean, default=True)
+    is_payroll_admin = Column(Boolean, default=False)
+    payroll_pin_hash = Column(String, nullable=True)
+    totp_secret = Column(String, nullable=True)
+    bound_device_id = Column(String, nullable=True)
+    bound_device_label = Column(String, nullable=True)
+    trusted_push_token = Column(String, nullable=True)
+    pending_otp_code = Column(String, nullable=True)
+    pending_otp_expires_at = Column(DateTime, nullable=True)
+    pending_otp_device_id = Column(String, nullable=True)
     created_at = Column(DateTime, default=get_ist_now)
 
     institute = relationship("Institute", back_populates="teachers")
@@ -198,6 +215,147 @@ class TestScore(Base):
     test = relationship("Test", back_populates="scores")
 
 
+class StudentFeePlan(Base):
+    __tablename__ = "student_fee_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    student_id = Column(String, index=True, nullable=False)
+    course_name = Column(String, nullable=False)
+    admission_date = Column(String, nullable=False)  # YYYY-MM-DD
+    total_fee = Column(Float, nullable=False)
+    discount = Column(Float, default=0.0)
+    net_fee = Column(Float, nullable=False)
+    payment_mode = Column(String, default="FULL")  # 'FULL' or 'INSTALLMENT'
+    plan_number = Column(String, nullable=True)
+    notes = Column(String, nullable=True)
+    created_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+    updated_at = Column(DateTime, default=get_ist_now)
+
+    installments = relationship(
+        "FeeInstallment",
+        back_populates="plan",
+        cascade="all, delete-orphan",
+        order_by="FeeInstallment.installment_no",
+    )
+    receipts = relationship(
+        "FeePaymentReceipt",
+        back_populates="plan",
+        cascade="all, delete-orphan",
+        order_by="FeePaymentReceipt.id.desc()",
+    )
+
+
+class FeeInstallment(Base):
+    __tablename__ = "fee_installments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    plan_id = Column(Integer, ForeignKey("student_fee_plans.id", ondelete="CASCADE"), index=True, nullable=False)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    student_id = Column(String, index=True, nullable=False)
+    installment_no = Column(Integer, nullable=False, default=1)
+    title = Column(String, nullable=False)
+    amount = Column(Float, nullable=False)
+    paid_amount = Column(Float, default=0.0)
+    due_date = Column(String, nullable=False)  # YYYY-MM-DD
+    status = Column(String, default="PENDING")  # 'PENDING', 'PARTIAL', 'PAID'
+    paid_at = Column(DateTime, nullable=True)
+    reminded_15d_at = Column(String, nullable=True)
+    reminded_3d_at = Column(String, nullable=True)
+    reminded_due_at = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+    plan = relationship("StudentFeePlan", back_populates="installments")
+
+
+class FeePaymentReceipt(Base):
+    __tablename__ = "fee_payment_receipts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    plan_id = Column(Integer, ForeignKey("student_fee_plans.id", ondelete="CASCADE"), index=True, nullable=False)
+    installment_id = Column(Integer, nullable=True)
+    student_id = Column(String, index=True, nullable=False)
+    receipt_no = Column(String, index=True, nullable=False)
+    amount_paid = Column(Float, nullable=False)
+    payment_method = Column(String, default="Cash")
+    transaction_ref = Column(String, nullable=True)
+    payment_date = Column(String, nullable=False)  # YYYY-MM-DD
+    remarks = Column(String, nullable=True)
+    collected_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+    plan = relationship("StudentFeePlan", back_populates="receipts")
+
+
+class FacultyPayslip(Base):
+    __tablename__ = "faculty_payslips"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    teacher_id = Column(Integer, nullable=True, index=True)
+    teacher_name = Column(String, nullable=False)
+    teacher_phone = Column(String, nullable=False)
+    teacher_subject = Column(String, nullable=True)
+    payslip_no = Column(String, index=True, nullable=False)
+    pay_month = Column(String, nullable=False)  # e.g. '2026-12'
+    base_salary = Column(Float, nullable=False)
+    allowances = Column(Float, default=0.0)
+    bonus = Column(Float, default=0.0)
+    deductions = Column(Float, default=0.0)
+    net_pay = Column(Float, nullable=False)
+    payment_status = Column(String, default="PAID")  # 'PAID' or 'PENDING'
+    payment_method = Column(String, default="Bank Transfer")
+    payment_date = Column(String, nullable=False)  # YYYY-MM-DD
+    notes = Column(String, nullable=True)
+    generated_by_teacher_id = Column(Integer, nullable=True)
+    generated_by_name = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+
+class InstituteExpense(Base):
+    __tablename__ = "institute_expenses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    expense_group = Column(String, index=True, nullable=False)  # 'COMPANY' or 'MARKETING'
+    category = Column(String, nullable=False)
+    title = Column(String, nullable=False)
+    amount = Column(Float, nullable=False)
+    expense_date = Column(String, nullable=False)  # YYYY-MM-DD
+    payment_mode = Column(String, default="UPI")
+    vendor_name = Column(String, nullable=True)
+    notes = Column(String, nullable=True)
+    recorded_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+
+class TimetableImage(Base):
+    __tablename__ = "timetable_images"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    title = Column(String, default="Weekly Timetable")
+    grade = Column(String, default="All")
+    content_type = Column(String, nullable=False, default="image/jpeg")
+    image_data = Column(LargeBinary, nullable=False)
+    updated_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+
+class InstituteClass(Base):
+    __tablename__ = "institute_classes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    name = Column(String, nullable=False)
+    description = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+    __table_args__ = (UniqueConstraint("institute_id", "name", name="uq_institute_class_name"),)
+
+
 def _run_init_db():
     Base.metadata.create_all(bind=engine)
 
@@ -215,6 +373,17 @@ def _run_init_db():
             ("institute_id", "INTEGER DEFAULT 1"),
             ("reason", "VARCHAR"),
             ("is_early_exit", "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"),
+        ],
+        "teachers": [
+            ("is_payroll_admin", "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"),
+            ("payroll_pin_hash", "VARCHAR"),
+            ("totp_secret", "VARCHAR"),
+            ("bound_device_id", "VARCHAR"),
+            ("bound_device_label", "VARCHAR"),
+            ("trusted_push_token", "VARCHAR"),
+            ("pending_otp_code", "VARCHAR"),
+            ("pending_otp_expires_at", "DATETIME" if is_sqlite else "TIMESTAMP WITHOUT TIME ZONE"),
+            ("pending_otp_device_id", "VARCHAR"),
         ],
     }
 

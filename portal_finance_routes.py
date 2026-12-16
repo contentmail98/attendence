@@ -1,0 +1,1953 @@
+"""Multi-Tenant Course Billing, Super Admin-Protected Faculty Payslips, and Expense APIs."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import threading
+import time
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from auth_security import (
+    build_otpauth_uri,
+    generate_six_digit_otp,
+    generate_totp_secret,
+    hash_pin,
+    issue_session_token,
+    require_payroll_admin_session,
+    require_teacher_session,
+    serialize_teacher_summary,
+    verify_pin,
+    verify_session_token,
+    verify_totp_code,
+)
+from database import (
+    Announcement,
+    FacultyPayslip,
+    FeeInstallment,
+    FeePaymentReceipt,
+    Institute,
+    InstituteClass,
+    InstituteExpense,
+    SessionLocal,
+    Student,
+    StudentFeePlan,
+    Teacher,
+    Test,
+    TimetableImage,
+    TimetableSlot,
+    get_db,
+    get_ist_now,
+)
+from notifier import send_expo_push_batch, send_expo_push_notification
+
+logger = logging.getLogger("MultiTenantServer")
+router = APIRouter()
+
+_reminder_lock = threading.Lock()
+_last_reminder_sweep_ts = 0.0
+_REMINDER_THROTTLE_SECONDS = 1800.0  # 30 minutes for /ping / request hooks
+
+
+# ---------------------------------------------------------
+# Schemas
+# ---------------------------------------------------------
+class PayrollAdminAssignRequest(BaseModel):
+    teacher_id: Optional[int] = None
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    subject: Optional[str] = None
+    security_pin: str
+    reset_device: bool = False
+
+
+class OtpVerifyRequest(BaseModel):
+    phone: str
+    otp: str
+    device_id: Optional[str] = None
+    device_label: Optional[str] = None
+    expo_push_token: Optional[str] = None
+
+
+class FeeInstallmentInput(BaseModel):
+    title: Optional[str] = None
+    amount: float
+    due_date: str  # YYYY-MM-DD
+
+
+class FeePlanCreate(BaseModel):
+    student_id: str
+    course_name: str
+    admission_date: Optional[str] = None
+    total_fee: float
+    discount: float = 0.0
+    payment_mode: str = "FULL"  # 'FULL' or 'INSTALLMENT'
+    down_payment: float = 0.0
+    payment_method: Optional[str] = "Cash"
+    transaction_ref: Optional[str] = None
+    notes: Optional[str] = None
+    installments: Optional[List[FeeInstallmentInput]] = None
+
+
+class FeePlanUpdate(BaseModel):
+    course_name: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class FeePaymentCreate(BaseModel):
+    amount_paid: float
+    installment_id: Optional[int] = None
+    payment_method: Optional[str] = "UPI"
+    transaction_ref: Optional[str] = None
+    payment_date: Optional[str] = None
+    remarks: Optional[str] = None
+
+
+class FacultyPayslipCreate(BaseModel):
+    teacher_id: int
+    pay_month: str  # YYYY-MM
+    base_salary: float
+    allowances: float = 0.0
+    bonus: float = 0.0
+    deductions: float = 0.0
+    payment_status: str = "PAID"
+    payment_method: Optional[str] = "Bank Transfer"
+    payment_date: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class FacultyPayslipUpdate(BaseModel):
+    base_salary: Optional[float] = None
+    allowances: Optional[float] = None
+    bonus: Optional[float] = None
+    deductions: Optional[float] = None
+    payment_status: Optional[str] = None
+    payment_method: Optional[str] = None
+    payment_date: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ExpenseCreate(BaseModel):
+    expense_group: str  # 'COMPANY' or 'MARKETING'
+    category: str
+    title: str
+    amount: float
+    expense_date: Optional[str] = None
+    payment_mode: Optional[str] = "UPI"
+    vendor_name: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ExpenseUpdate(BaseModel):
+    expense_group: Optional[str] = None
+    category: Optional[str] = None
+    title: Optional[str] = None
+    amount: Optional[float] = None
+    expense_date: Optional[str] = None
+    payment_mode: Optional[str] = None
+    vendor_name: Optional[str] = None
+    notes: Optional[str] = None
+
+
+# ---------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------
+def _get_institute_or_404(db: Session, institute_code: str) -> Institute:
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+    return inst
+
+
+def _normalize_ymd(raw_date: Optional[str], fallback: Optional[datetime] = None) -> str:
+    if not raw_date or not str(raw_date).strip():
+        dt = fallback or get_ist_now()
+        return dt.strftime("%Y-%m-%d")
+    clean = str(raw_date).strip()[:10]
+    try:
+        datetime.strptime(clean, "%Y-%m-%d")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid date '{raw_date}'. Use YYYY-MM-DD.") from exc
+    return clean
+
+
+def _format_inr(value: float) -> str:
+    if abs(value - round(value)) < 0.01:
+        return f"Rs.{int(round(value)):,}"
+    return f"Rs.{value:,.2f}"
+
+
+def _send_student_fee_push(student: Optional[Student], title: str, body: str, extra: Dict[str, Any]) -> bool:
+    if not student or not student.parent_fcm_token:
+        return False
+    return send_expo_push_notification(
+        token=student.parent_fcm_token,
+        title=title,
+        body=body,
+        data=extra,
+    )
+
+
+def _next_receipt_no(inst_code: str, receipt_id: int) -> str:
+    year = get_ist_now().strftime("%Y")
+    return f"RCPT-{inst_code.upper()}-{year}-{receipt_id:04d}"
+
+
+def _next_payslip_no(inst_code: str, payslip_id: int) -> str:
+    year = get_ist_now().strftime("%Y")
+    return f"SAL-{inst_code.upper()}-{year}-{payslip_id:04d}"
+
+
+def _serialize_fee_plan(plan: StudentFeePlan, student_name: Optional[str] = None, student_grade: Optional[str] = None) -> Dict[str, Any]:
+    today_date = get_ist_now().date()
+    installments_out = []
+    total_paid = round(sum(float(r.amount_paid or 0.0) for r in plan.receipts), 2)
+    balance_due = max(0.0, round(float(plan.net_fee) - total_paid, 2))
+
+    next_due = None
+    for inst_row in plan.installments:
+        due_d = datetime.strptime(inst_row.due_date, "%Y-%m-%d").date()
+        days_rem = (due_d - today_date).days
+        remaining_amt = max(0.0, round(float(inst_row.amount) - float(inst_row.paid_amount or 0.0), 2))
+        row_dict = {
+            "id": inst_row.id,
+            "installment_no": inst_row.installment_no,
+            "title": inst_row.title,
+            "amount": round(float(inst_row.amount), 2),
+            "paid_amount": round(float(inst_row.paid_amount or 0.0), 2),
+            "remaining_amount": remaining_amt,
+            "due_date": inst_row.due_date,
+            "days_remaining": days_rem,
+            "status": inst_row.status,
+            "paid_at": inst_row.paid_at.strftime("%Y-%m-%d %I:%M %p") if inst_row.paid_at else None,
+            "reminded_15d_at": inst_row.reminded_15d_at,
+            "reminded_3d_at": inst_row.reminded_3d_at,
+            "reminded_due_at": inst_row.reminded_due_at,
+        }
+        installments_out.append(row_dict)
+        if inst_row.status != "PAID" and remaining_amt > 0.01 and next_due is None:
+            next_due = row_dict
+
+    receipts_out = [
+        {
+            "id": r.id,
+            "receipt_no": r.receipt_no,
+            "installment_id": r.installment_id,
+            "amount_paid": round(float(r.amount_paid), 2),
+            "payment_method": r.payment_method,
+            "transaction_ref": r.transaction_ref,
+            "payment_date": r.payment_date,
+            "remarks": r.remarks,
+            "collected_by": r.collected_by,
+        }
+        for r in plan.receipts
+    ]
+
+    return {
+        "id": plan.id,
+        "student_id": plan.student_id,
+        "student_name": student_name or f"Student #{plan.student_id}",
+        "student_grade": student_grade,
+        "course_name": plan.course_name,
+        "admission_date": plan.admission_date,
+        "total_fee": round(float(plan.total_fee), 2),
+        "discount": round(float(plan.discount or 0.0), 2),
+        "net_fee": round(float(plan.net_fee), 2),
+        "total_paid": total_paid,
+        "balance_due": balance_due,
+        "paid_in_full": balance_due <= 0.01,
+        "payment_mode": plan.payment_mode,
+        "plan_number": plan.plan_number,
+        "notes": plan.notes,
+        "created_by": plan.created_by,
+        "next_due": next_due,
+        "installments": installments_out,
+        "receipts": receipts_out,
+    }
+
+
+def process_due_fee_reminders(db: Session, institute_id: Optional[int] = None) -> Dict[str, int]:
+    """Send 15-day, 3-day, and due-day installment reminders once per milestone."""
+    today_date = get_ist_now().date()
+    today_str = today_date.strftime("%Y-%m-%d")
+
+    query = db.query(FeeInstallment).filter(FeeInstallment.status != "PAID")
+    if institute_id is not None:
+        query = query.filter(FeeInstallment.institute_id == institute_id)
+
+    unpaid = query.all()
+    if not unpaid:
+        return {"checked": 0, "sent_15d": 0, "sent_3d": 0, "sent_due": 0}
+
+    student_map: Dict[tuple[int, str], Student] = {}
+    plan_map: Dict[int, StudentFeePlan] = {}
+    inst_map: Dict[int, Institute] = {}
+
+    sent_15d = 0
+    sent_3d = 0
+    sent_due = 0
+
+    for item in unpaid:
+        remaining = max(0.0, round(float(item.amount) - float(item.paid_amount or 0.0), 2))
+        if remaining <= 0.01:
+            continue
+        try:
+            due_d = datetime.strptime(item.due_date, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+
+        days_rem = (due_d - today_date).days
+        if days_rem < 0 or days_rem > 15:
+            continue
+
+        s_key = (item.institute_id, item.student_id)
+        if s_key not in student_map:
+            student = (
+                db.query(Student)
+                .filter(Student.institute_id == item.institute_id, Student.student_id == item.student_id)
+                .first()
+            )
+            if student:
+                student_map[s_key] = student
+        student = student_map.get(s_key)
+
+        if item.plan_id not in plan_map:
+            p = db.query(StudentFeePlan).filter(StudentFeePlan.id == item.plan_id).first()
+            if p:
+                plan_map[item.plan_id] = p
+        plan = plan_map.get(item.plan_id)
+
+        if item.institute_id not in inst_map:
+            inst_obj = db.query(Institute).filter(Institute.id == item.institute_id).first()
+            if inst_obj:
+                inst_map[item.institute_id] = inst_obj
+        inst_obj = inst_map.get(item.institute_id)
+
+        course_label = plan.course_name if plan else "Course Fee"
+        student_label = student.name if student else f"Student #{item.student_id}"
+        inst_code = inst_obj.code if inst_obj else "apex"
+
+        if days_rem == 0 and not item.reminded_due_at:
+            _send_student_fee_push(
+                student,
+                title=f"🔔 Fee Due Today • {student_label}",
+                body=f"Installment ({item.title}) of {_format_inr(remaining)} for {course_label} is due today ({item.due_date}).",
+                extra={"type": "fee_reminder_due", "student_id": item.student_id, "institute_code": inst_code},
+            )
+            item.reminded_due_at = today_str
+            sent_due += 1
+        elif 1 <= days_rem <= 3 and not item.reminded_3d_at:
+            _send_student_fee_push(
+                student,
+                title=f"⏰ Fee Due in {days_rem} Day(s) • {student_label}",
+                body=f"Reminder: {_format_inr(remaining)} for {course_label} ({item.title}) is due on {item.due_date}.",
+                extra={"type": "fee_reminder_3d", "student_id": item.student_id, "institute_code": inst_code},
+            )
+            item.reminded_3d_at = today_str
+            sent_3d += 1
+        elif 4 <= days_rem <= 15 and not item.reminded_15d_at:
+            _send_student_fee_push(
+                student,
+                title=f"📅 Upcoming Fee ({days_rem} Days Left) • {student_label}",
+                body=f"Upcoming installment of {_format_inr(remaining)} for {course_label} is due on {item.due_date}.",
+                extra={"type": "fee_reminder_15d", "student_id": item.student_id, "institute_code": inst_code},
+            )
+            item.reminded_15d_at = today_str
+            sent_15d += 1
+
+    if sent_15d or sent_3d or sent_due:
+        db.commit()
+    return {"checked": len(unpaid), "sent_15d": sent_15d, "sent_3d": sent_3d, "sent_due": sent_due}
+
+
+def trigger_fee_reminders_throttled() -> None:
+    """Called opportunistically on /ping or startup without blocking or over-polling."""
+    global _last_reminder_sweep_ts
+    now_mono = time.monotonic()
+    if (now_mono - _last_reminder_sweep_ts) < _REMINDER_THROTTLE_SECONDS:
+        return
+    if not _reminder_lock.acquire(blocking=False):
+        return
+    try:
+        if (time.monotonic() - _last_reminder_sweep_ts) < _REMINDER_THROTTLE_SECONDS:
+            return
+        _last_reminder_sweep_ts = time.monotonic()
+        db = SessionLocal()
+        try:
+            process_due_fee_reminders(db)
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.warning("Throttled fee reminder check skipped: %s", exc)
+    finally:
+        _reminder_lock.release()
+
+
+def start_fee_reminder_scheduler() -> None:
+    """Start daemon thread to run installment reminders hourly in IST."""
+    def _loop() -> None:
+        time.sleep(15)
+        while True:
+            try:
+                with _reminder_lock:
+                    db = SessionLocal()
+                    try:
+                        process_due_fee_reminders(db)
+                    finally:
+                        db.close()
+            except Exception as exc:
+                logger.warning("Hourly fee reminder scheduler error: %s", exc)
+            time.sleep(3600)
+
+    t = threading.Thread(target=_loop, name="fee-reminder-scheduler", daemon=True)
+    t.start()
+
+
+# ---------------------------------------------------------
+# Super Admin: Assign Payroll Teacher & Device Protection Controls
+# ---------------------------------------------------------
+@router.post("/api/super-admin/institutes/{institute_code}/payroll-admin")
+def assign_payroll_admin(
+    institute_code: str,
+    req: PayrollAdminAssignRequest,
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    pin_clean = (req.security_pin or "").strip()
+    if len(pin_clean) < 4:
+        raise HTTPException(status_code=400, detail="Security PIN must be at least 4 digits/characters.")
+
+    target: Optional[Teacher] = None
+    if req.teacher_id is not None:
+        target = (
+            db.query(Teacher)
+            .filter(Teacher.institute_id == inst.id, Teacher.id == req.teacher_id, Teacher.is_active == True)
+            .first()
+        )
+        if not target:
+            raise HTTPException(status_code=404, detail="Selected teacher not found in this institute.")
+    else:
+        clean_phone = (req.phone or "").strip()
+        clean_name = (req.name or "").strip()
+        if not clean_phone:
+            raise HTTPException(status_code=400, detail="Provide teacher_id or phone number.")
+        target = (
+            db.query(Teacher)
+            .filter(Teacher.institute_id == inst.id, Teacher.phone == clean_phone)
+            .first()
+        )
+        if target:
+            if clean_name:
+                target.name = clean_name
+            if req.subject is not None:
+                target.subject = req.subject.strip() or target.subject
+            target.is_active = True
+        else:
+            if not clean_name:
+                raise HTTPException(status_code=400, detail="Teacher Name is required when adding a new teacher.")
+            target = Teacher(
+                institute_id=inst.id,
+                name=clean_name,
+                phone=clean_phone,
+                subject=(req.subject or "Admin / Payroll").strip(),
+                is_active=True,
+            )
+            db.add(target)
+            db.flush()
+
+    # Ensure strictly ONE Payroll Admin per institute
+    others = (
+        db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.id != target.id, Teacher.is_payroll_admin == True)
+        .all()
+    )
+    for other in others:
+        other.is_payroll_admin = False
+        other.pending_otp_code = None
+        other.pending_otp_expires_at = None
+
+    target.is_payroll_admin = True
+    target.payroll_pin_hash = hash_pin(pin_clean)
+    if not target.totp_secret:
+        target.totp_secret = generate_totp_secret()
+    if req.reset_device:
+        target.bound_device_id = None
+        target.bound_device_label = None
+        target.trusted_push_token = None
+
+    setup_otp = generate_six_digit_otp()
+    target.pending_otp_code = setup_otp
+    target.pending_otp_expires_at = get_ist_now() + timedelta(minutes=15)
+    target.pending_otp_device_id = None
+    db.commit()
+    db.refresh(target)
+
+    return {
+        "status": "ok",
+        "teacher": serialize_teacher_summary(target),
+        "totp_secret": target.totp_secret,
+        "otpauth_uri": build_otpauth_uri(inst.code, target.phone, target.totp_secret),
+        "one_time_otp": setup_otp,
+        "otp_valid_minutes": 15,
+    }
+
+
+@router.post("/api/super-admin/institutes/{institute_code}/payroll-admin/generate-otp")
+def generate_super_admin_otp(institute_code: str, db: Session = Depends(get_db)):
+    inst = _get_institute_or_404(db, institute_code)
+    target = (
+        db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.is_payroll_admin == True, Teacher.is_active == True)
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="No Payroll Admin teacher assigned for this institute yet.")
+
+    otp = generate_six_digit_otp()
+    target.pending_otp_code = otp
+    target.pending_otp_expires_at = get_ist_now() + timedelta(minutes=10)
+    target.pending_otp_device_id = None  # Accepted across device setup/recovery
+    if not target.totp_secret:
+        target.totp_secret = generate_totp_secret()
+    db.commit()
+
+    return {
+        "status": "ok",
+        "teacher_name": target.name,
+        "teacher_phone": target.phone,
+        "one_time_otp": otp,
+        "otp_valid_minutes": 10,
+        "totp_secret": target.totp_secret,
+        "otpauth_uri": build_otpauth_uri(inst.code, target.phone, target.totp_secret),
+        "has_bound_device": bool(target.bound_device_id),
+        "bound_device_label": target.bound_device_label,
+    }
+
+
+@router.post("/api/super-admin/institutes/{institute_code}/payroll-admin/reset-device")
+def reset_payroll_admin_device(institute_code: str, db: Session = Depends(get_db)):
+    inst = _get_institute_or_404(db, institute_code)
+    target = (
+        db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.is_payroll_admin == True)
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="No Payroll Admin teacher assigned for this institute.")
+
+    target.bound_device_id = None
+    target.bound_device_label = None
+    target.trusted_push_token = None
+    otp = generate_six_digit_otp()
+    target.pending_otp_code = otp
+    target.pending_otp_expires_at = get_ist_now() + timedelta(minutes=15)
+    target.pending_otp_device_id = None
+    db.commit()
+    return {
+        "status": "ok",
+        "message": f"Trusted device unbound for {target.name}. Next login will bind the new device.",
+        "one_time_otp": otp,
+    }
+
+
+# ---------------------------------------------------------
+# OTP Verification & Session Validation for Assigned Teacher
+# ---------------------------------------------------------
+@router.post("/api/institutes/{institute_code}/auth/verify-otp")
+def verify_payroll_teacher_otp(
+    institute_code: str,
+    req: OtpVerifyRequest,
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    clean_phone = req.phone.strip()
+    clean_otp = (req.otp or "").strip()
+    clean_dev_id = (req.device_id or "").strip()
+
+    teacher = (
+        db.query(Teacher)
+        .filter(
+            Teacher.institute_id == inst.id,
+            Teacher.phone == clean_phone,
+            Teacher.is_active == True,
+            Teacher.is_payroll_admin == True,
+        )
+        .first()
+    )
+    if not teacher:
+        raise HTTPException(status_code=404, detail="Assigned Payroll Teacher account not found.")
+
+    if not clean_otp:
+        raise HTTPException(status_code=400, detail="Verification OTP or Authenticator code is required.")
+
+    device_mismatch = bool(teacher.bound_device_id and clean_dev_id != teacher.bound_device_id)
+    now = get_ist_now()
+
+    valid_pending = (
+        bool(teacher.pending_otp_code)
+        and bool(teacher.pending_otp_expires_at)
+        and teacher.pending_otp_expires_at >= now
+        and teacher.pending_otp_code == clean_otp
+        and (
+            teacher.pending_otp_device_id is None
+            or not clean_dev_id
+            or teacher.pending_otp_device_id == clean_dev_id
+        )
+    )
+    valid_totp = verify_totp_code(teacher.totp_secret, clean_otp)
+    valid_pin = (not device_mismatch) and verify_pin(clean_otp, teacher.payroll_pin_hash)
+
+    if not (valid_pending or valid_totp or valid_pin):
+        if device_mismatch:
+            raise HTTPException(
+                status_code=401,
+                detail="This phone number is locked to another device. Enter the 6-digit OTP pushed to your trusted phone, Authenticator TOTP, or Super Admin recovery OTP.",
+            )
+        raise HTTPException(status_code=401, detail="Invalid or expired OTP / Security code.")
+
+    # Bind or update trusted device strictly for this Super Admin-assigned teacher
+    if clean_dev_id:
+        teacher.bound_device_id = clean_dev_id
+        teacher.bound_device_label = (req.device_label or "Mobile Device").strip()[:80]
+    if req.expo_push_token and req.expo_push_token.strip():
+        clean_token = req.expo_push_token.strip()
+        teacher.trusted_push_token = clean_token
+        # Also detach from any Student row so teacher's phone never receives student alerts
+        stale = db.query(Student).filter(Student.parent_fcm_token == clean_token).all()
+        for sb in stale:
+            sb.parent_fcm_token = None
+
+    teacher.pending_otp_code = None
+    teacher.pending_otp_expires_at = None
+    teacher.pending_otp_device_id = None
+    db.commit()
+    db.refresh(teacher)
+
+    session_token = issue_session_token(
+        db,
+        institute_id=inst.id,
+        teacher=teacher,
+        device_id=teacher.bound_device_id or clean_dev_id,
+    )
+
+    students = (
+        db.query(Student)
+        .filter(Student.institute_id == inst.id, Student.parent_phone == clean_phone)
+        .all()
+    )
+    roles = ["teacher", "parent"] if students else ["teacher"]
+
+    return {
+        "status": "ok",
+        "institute": {
+            "id": inst.id,
+            "code": inst.code,
+            "name": inst.name,
+            "contact_phone": inst.contact_phone,
+            "address": inst.address,
+        },
+        "roles": roles,
+        "primary_role": "teacher",
+        "teacher": serialize_teacher_summary(teacher),
+        "session_token": session_token,
+        "students": [
+            {
+                "student_id": s.student_id,
+                "name": s.name,
+                "grade": s.grade,
+                "parent_name": s.parent_name,
+                "parent_phone": s.parent_phone,
+                "institute_name": inst.name,
+                "institute_code": inst.code,
+            }
+            for s in students
+        ],
+    }
+
+
+@router.get("/api/institutes/{institute_code}/auth/me")
+def check_teacher_session(
+    institute_code: str,
+    teacher: Teacher = Depends(require_teacher_session),
+):
+    return {"status": "ok", "teacher": serialize_teacher_summary(teacher)}
+
+
+# ---------------------------------------------------------
+# Feature 1: Course Billing, Installments & Receipts
+# ---------------------------------------------------------
+@router.get("/api/institutes/{institute_code}/billing/plans")
+def list_billing_plans(
+    institute_code: str,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    plans = (
+        db.query(StudentFeePlan)
+        .filter(StudentFeePlan.institute_id == inst.id)
+        .order_by(StudentFeePlan.id.desc())
+        .all()
+    )
+    students = {
+        s.student_id: s
+        for s in db.query(Student).filter(Student.institute_id == inst.id).all()
+    }
+    serialized = [
+        _serialize_fee_plan(
+            p,
+            student_name=students[p.student_id].name if p.student_id in students else None,
+            student_grade=students[p.student_id].grade if p.student_id in students else None,
+        )
+        for p in plans
+    ]
+    total_billed = round(sum(p["net_fee"] for p in serialized), 2)
+    total_collected = round(sum(p["total_paid"] for p in serialized), 2)
+    total_pending = round(sum(p["balance_due"] for p in serialized), 2)
+    due_soon_count = sum(
+        1
+        for p in serialized
+        if p["next_due"] and p["next_due"]["days_remaining"] <= 15
+    )
+
+    return {
+        "summary": {
+            "plan_count": len(serialized),
+            "total_billed": total_billed,
+            "total_collected": total_collected,
+            "total_pending": total_pending,
+            "due_soon_count": due_soon_count,
+        },
+        "plans": serialized,
+    }
+
+
+@router.post("/api/institutes/{institute_code}/billing/plans")
+def create_billing_plan(
+    institute_code: str,
+    req: FeePlanCreate,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    sid = req.student_id.strip()
+    student = (
+        db.query(Student)
+        .filter(Student.institute_id == inst.id, Student.student_id == sid)
+        .first()
+    )
+    if not student:
+        raise HTTPException(status_code=404, detail=f"Student #{sid} not found in {inst.name}.")
+
+    if req.total_fee <= 0:
+        raise HTTPException(status_code=400, detail="Total course fee must be greater than zero.")
+    discount = max(0.0, float(req.discount or 0.0))
+    net_fee = round(max(0.0, float(req.total_fee) - discount), 2)
+    if net_fee <= 0:
+        raise HTTPException(status_code=400, detail="Net fee after discount must be greater than zero.")
+
+    adm_date = _normalize_ymd(req.admission_date)
+    mode = (req.payment_mode or "FULL").strip().upper()
+    if mode not in ("FULL", "INSTALLMENT"):
+        raise HTTPException(status_code=400, detail="payment_mode must be FULL or INSTALLMENT.")
+
+    plan = StudentFeePlan(
+        institute_id=inst.id,
+        student_id=sid,
+        course_name=req.course_name.strip(),
+        admission_date=adm_date,
+        total_fee=round(float(req.total_fee), 2),
+        discount=round(discount, 2),
+        net_fee=net_fee,
+        payment_mode=mode,
+        notes=req.notes.strip() if req.notes else None,
+        created_by=teacher.name,
+    )
+    db.add(plan)
+    db.flush()
+    plan.plan_number = f"ADM-{inst.code.upper()}-{plan.id:04d}"
+
+    created_receipt: Optional[FeePaymentReceipt] = None
+
+    if mode == "FULL":
+        inst_row = FeeInstallment(
+            plan_id=plan.id,
+            institute_id=inst.id,
+            student_id=sid,
+            installment_no=1,
+            title="Full Course Admission Fee",
+            amount=net_fee,
+            paid_amount=net_fee,
+            due_date=adm_date,
+            status="PAID",
+            paid_at=get_ist_now(),
+        )
+        db.add(inst_row)
+        db.flush()
+
+        rcpt = FeePaymentReceipt(
+            institute_id=inst.id,
+            plan_id=plan.id,
+            installment_id=inst_row.id,
+            student_id=sid,
+            receipt_no="PENDING",
+            amount_paid=net_fee,
+            payment_method=(req.payment_method or "Cash").strip(),
+            transaction_ref=req.transaction_ref.strip() if req.transaction_ref else None,
+            payment_date=adm_date,
+            remarks="Full course fee paid at admission",
+            collected_by=teacher.name,
+        )
+        db.add(rcpt)
+        db.flush()
+        rcpt.receipt_no = _next_receipt_no(inst.code, rcpt.id)
+        created_receipt = rcpt
+    else:
+        down = max(0.0, round(float(req.down_payment or 0.0), 2))
+        if down > net_fee:
+            raise HTTPException(status_code=400, detail="Admission payment cannot exceed net fee.")
+
+        idx = 1
+        if down > 0:
+            adm_inst = FeeInstallment(
+                plan_id=plan.id,
+                institute_id=inst.id,
+                student_id=sid,
+                installment_no=idx,
+                title="Admission Down Payment",
+                amount=down,
+                paid_amount=down,
+                due_date=adm_date,
+                status="PAID",
+                paid_at=get_ist_now(),
+            )
+            db.add(adm_inst)
+            db.flush()
+            idx += 1
+
+            rcpt = FeePaymentReceipt(
+                institute_id=inst.id,
+                plan_id=plan.id,
+                installment_id=adm_inst.id,
+                student_id=sid,
+                receipt_no="PENDING",
+                amount_paid=down,
+                payment_method=(req.payment_method or "Cash").strip(),
+                transaction_ref=req.transaction_ref.strip() if req.transaction_ref else None,
+                payment_date=adm_date,
+                remarks="Admission down payment",
+                collected_by=teacher.name,
+            )
+            db.add(rcpt)
+            db.flush()
+            rcpt.receipt_no = _next_receipt_no(inst.code, rcpt.id)
+            created_receipt = rcpt
+
+        remaining_after_down = round(net_fee - down, 2)
+        inst_inputs = req.installments or []
+        if remaining_after_down > 0.01 and not inst_inputs:
+            # Default 1 remaining installment 30 days after admission if none passed
+            default_due = (datetime.strptime(adm_date, "%Y-%m-%d") + timedelta(days=30)).strftime("%Y-%m-%d")
+            inst_inputs = [FeeInstallmentInput(title="Installment 1", amount=remaining_after_down, due_date=default_due)]
+
+        sched_total = round(sum(float(x.amount) for x in inst_inputs), 2)
+        if remaining_after_down > 0.01 and abs(sched_total - remaining_after_down) > 1.0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Scheduled installments ({sched_total}) must equal remaining balance ({remaining_after_down}).",
+            )
+
+        for entry in inst_inputs:
+            if float(entry.amount) <= 0:
+                raise HTTPException(status_code=400, detail="Each installment amount must be positive.")
+            db.add(
+                FeeInstallment(
+                    plan_id=plan.id,
+                    institute_id=inst.id,
+                    student_id=sid,
+                    installment_no=idx,
+                    title=(entry.title or f"Installment {idx}").strip(),
+                    amount=round(float(entry.amount), 2),
+                    paid_amount=0.0,
+                    due_date=_normalize_ymd(entry.due_date),
+                    status="PENDING",
+                )
+            )
+            idx += 1
+
+    db.commit()
+    db.refresh(plan)
+
+    if mode == "FULL" or (down >= net_fee - 0.01 if mode == "INSTALLMENT" else False):
+        _send_student_fee_push(
+            student,
+            title=f"🎉 Full Course Fee Paid • {student.name}",
+            body=f"{student.name} has paid the full course fee ({_format_inr(net_fee)}) for {plan.course_name}. Receipt #{created_receipt.receipt_no if created_receipt else ''}.",
+            extra={"type": "fee_paid_full", "student_id": sid, "institute_code": inst.code},
+        )
+    elif created_receipt is not None:
+        bal = round(net_fee - float(created_receipt.amount_paid), 2)
+        _send_student_fee_push(
+            student,
+            title=f"✅ Admission Fee Receipt • {student.name}",
+            body=f"Received {_format_inr(created_receipt.amount_paid)} for {plan.course_name} ({created_receipt.receipt_no}). Remaining: {_format_inr(bal)}.",
+            extra={"type": "fee_receipt", "student_id": sid, "institute_code": inst.code},
+        )
+
+    # Check immediately in case an installment due date was set within 15 days
+    process_due_fee_reminders(db, institute_id=inst.id)
+
+    return {
+        "status": "ok",
+        "plan": _serialize_fee_plan(plan, student_name=student.name, student_grade=student.grade),
+    }
+
+
+@router.put("/api/institutes/{institute_code}/billing/plans/{plan_id}")
+def update_billing_plan(
+    institute_code: str,
+    plan_id: int,
+    req: FeePlanUpdate,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    plan = (
+        db.query(StudentFeePlan)
+        .filter(StudentFeePlan.institute_id == inst.id, StudentFeePlan.id == plan_id)
+        .first()
+    )
+    if not plan:
+        raise HTTPException(status_code=404, detail="Billing plan not found")
+    if req.course_name is not None and req.course_name.strip():
+        plan.course_name = req.course_name.strip()
+    if req.notes is not None:
+        plan.notes = req.notes.strip() or None
+    plan.updated_at = get_ist_now()
+    db.commit()
+    return {"status": "ok"}
+
+
+@router.delete("/api/institutes/{institute_code}/billing/plans/{plan_id}")
+def delete_billing_plan(
+    institute_code: str,
+    plan_id: int,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    plan = (
+        db.query(StudentFeePlan)
+        .filter(StudentFeePlan.institute_id == inst.id, StudentFeePlan.id == plan_id)
+        .first()
+    )
+    if not plan:
+        raise HTTPException(status_code=404, detail="Billing plan not found")
+    db.delete(plan)
+    db.commit()
+    return {"status": "ok"}
+
+
+@router.post("/api/institutes/{institute_code}/billing/plans/{plan_id}/pay")
+def record_installment_payment(
+    institute_code: str,
+    plan_id: int,
+    req: FeePaymentCreate,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    plan = (
+        db.query(StudentFeePlan)
+        .filter(StudentFeePlan.institute_id == inst.id, StudentFeePlan.id == plan_id)
+        .first()
+    )
+    if not plan:
+        raise HTTPException(status_code=404, detail="Billing plan not found")
+
+    amount_paid = round(float(req.amount_paid or 0.0), 2)
+    if amount_paid <= 0:
+        raise HTTPException(status_code=400, detail="Payment amount must be greater than zero.")
+
+    already_paid = round(sum(float(r.amount_paid or 0.0) for r in plan.receipts), 2)
+    plan_remaining = round(float(plan.net_fee) - already_paid, 2)
+    if plan_remaining <= 0.01:
+        raise HTTPException(status_code=400, detail="This course fee is already paid in full.")
+    if amount_paid > plan_remaining + 0.01:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Amount exceeds remaining course balance ({plan_remaining:.2f}).",
+        )
+
+    pay_date = _normalize_ymd(req.payment_date)
+    now = get_ist_now()
+
+    unpaid_rows = [row for row in plan.installments if row.status != "PAID"]
+    if req.installment_id is not None:
+        preferred = next((r for r in unpaid_rows if r.id == req.installment_id), None)
+        if preferred:
+            unpaid_rows = [preferred] + [r for r in unpaid_rows if r.id != req.installment_id]
+
+    primary_inst_id = unpaid_rows[0].id if unpaid_rows else None
+    to_allocate = amount_paid
+    for row in unpaid_rows:
+        if to_allocate <= 0.001:
+            break
+        row_rem = max(0.0, round(float(row.amount) - float(row.paid_amount or 0.0), 2))
+        if row_rem <= 0:
+            row.status = "PAID"
+            continue
+        take = min(row_rem, to_allocate)
+        row.paid_amount = round(float(row.paid_amount or 0.0) + take, 2)
+        if float(row.amount) - row.paid_amount <= 0.01:
+            row.paid_amount = float(row.amount)
+            row.status = "PAID"
+            row.paid_at = now
+        else:
+            row.status = "PARTIAL"
+        to_allocate = round(to_allocate - take, 2)
+
+    rcpt = FeePaymentReceipt(
+        institute_id=inst.id,
+        plan_id=plan.id,
+        installment_id=primary_inst_id,
+        student_id=plan.student_id,
+        receipt_no="PENDING",
+        amount_paid=amount_paid,
+        payment_method=(req.payment_method or "UPI").strip(),
+        transaction_ref=req.transaction_ref.strip() if req.transaction_ref else None,
+        payment_date=pay_date,
+        remarks=req.remarks.strip() if req.remarks else None,
+        collected_by=teacher.name,
+    )
+    db.add(rcpt)
+    db.flush()
+    rcpt.receipt_no = _next_receipt_no(inst.code, rcpt.id)
+    plan.updated_at = now
+    db.commit()
+    db.refresh(plan)
+
+    student = (
+        db.query(Student)
+        .filter(Student.institute_id == inst.id, Student.student_id == plan.student_id)
+        .first()
+    )
+    new_balance = max(0.0, round(plan_remaining - amount_paid, 2))
+    student_label = student.name if student else f"Student #{plan.student_id}"
+
+    if new_balance <= 0.01:
+        _send_student_fee_push(
+            student,
+            title=f"🎉 Full Course Fee Paid • {student_label}",
+            body=f"{student_label} has completed 100% fee payment for {plan.course_name}! Receipt #{rcpt.receipt_no} generated.",
+            extra={"type": "fee_paid_full", "student_id": plan.student_id, "institute_code": inst.code},
+        )
+    else:
+        _send_student_fee_push(
+            student,
+            title=f"✅ Installment Paid • {student_label}",
+            body=f"Paid {_format_inr(amount_paid)} for {plan.course_name} ({rcpt.receipt_no}). Balance remaining: {_format_inr(new_balance)}.",
+            extra={"type": "fee_receipt", "student_id": plan.student_id, "institute_code": inst.code},
+        )
+
+    return {
+        "status": "ok",
+        "paid_in_full": new_balance <= 0.01,
+        "receipt_no": rcpt.receipt_no,
+        "plan": _serialize_fee_plan(
+            plan,
+            student_name=student.name if student else None,
+            student_grade=student.grade if student else None,
+        ),
+    }
+
+
+@router.post("/api/institutes/{institute_code}/billing/reminders/run")
+def run_institute_reminders_now(
+    institute_code: str,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    result = process_due_fee_reminders(db, institute_id=inst.id)
+    return {"status": "ok", **result}
+
+
+@router.get("/api/institutes/{institute_code}/students/{student_id}/billing")
+def get_student_billing_for_parent(
+    institute_code: str,
+    student_id: str,
+    parent_phone: Optional[str] = Query(default=None),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    db: Session = Depends(get_db),
+):
+    """Parent-scoped fee plans & 15-day countdown. Returns has_billing=False if unused."""
+    inst = _get_institute_or_404(db, institute_code)
+    student = (
+        db.query(Student)
+        .filter(Student.institute_id == inst.id, Student.student_id == student_id.strip())
+        .first()
+    )
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    is_teacher = False
+    if x_teacher_token:
+        claims = verify_session_token(db, x_teacher_token)
+        if claims and claims.get("inst_id") == inst.id:
+            is_teacher = True
+
+    if not is_teacher:
+        if not parent_phone or parent_phone.strip() != (student.parent_phone or "").strip():
+            raise HTTPException(status_code=403, detail="Unauthorized to view this student's billing.")
+
+    plans = (
+        db.query(StudentFeePlan)
+        .filter(StudentFeePlan.institute_id == inst.id, StudentFeePlan.student_id == student.student_id)
+        .order_by(StudentFeePlan.id.desc())
+        .all()
+    )
+    if not plans:
+        return {"has_billing": False}
+
+    # Ensure due reminders fire smoothly even if free tier just woke up when parent opened app
+    try:
+        process_due_fee_reminders(db, institute_id=inst.id)
+    except Exception:
+        pass
+
+    serialized = [
+        _serialize_fee_plan(p, student_name=student.name, student_grade=student.grade)
+        for p in plans
+    ]
+    total_fee = round(sum(p["net_fee"] for p in serialized), 2)
+    total_paid = round(sum(p["total_paid"] for p in serialized), 2)
+    balance_due = round(sum(p["balance_due"] for p in serialized), 2)
+
+    next_dues = [p["next_due"] for p in serialized if p.get("next_due")]
+    next_dues.sort(key=lambda d: d["due_date"])
+    upcoming = None
+    if next_dues:
+        first_due = dict(next_dues[0])
+        days_rem = first_due["days_remaining"]
+        first_due["show_on_landing"] = days_rem <= 15
+        if days_rem < 0:
+            first_due["countdown_label"] = f"Overdue by {abs(days_rem)} day(s)"
+        elif days_rem == 0:
+            first_due["countdown_label"] = "Due Today"
+        elif days_rem == 1:
+            first_due["countdown_label"] = "1 Day Remaining"
+        else:
+            first_due["countdown_label"] = f"{days_rem} Days Remaining"
+        upcoming = first_due
+
+    return {
+        "has_billing": True,
+        "student_name": student.name,
+        "student_id": student.student_id,
+        "total_fee": total_fee,
+        "total_paid": total_paid,
+        "balance_due": balance_due,
+        "paid_in_full": balance_due <= 0.01,
+        "upcoming_due": upcoming,
+        "plans": serialized,
+    }
+
+
+# ---------------------------------------------------------
+# Feature 2: Faculty Payslips (Super Admin-Assigned Teacher Only for Generate/Track All)
+# ---------------------------------------------------------
+def _serialize_payslip(p: FacultyPayslip) -> Dict[str, Any]:
+    return {
+        "id": p.id,
+        "teacher_id": p.teacher_id,
+        "teacher_name": p.teacher_name,
+        "teacher_phone": p.teacher_phone,
+        "teacher_subject": p.teacher_subject,
+        "payslip_no": p.payslip_no,
+        "pay_month": p.pay_month,
+        "base_salary": round(float(p.base_salary), 2),
+        "allowances": round(float(p.allowances or 0.0), 2),
+        "bonus": round(float(p.bonus or 0.0), 2),
+        "deductions": round(float(p.deductions or 0.0), 2),
+        "net_pay": round(float(p.net_pay), 2),
+        "payment_status": p.payment_status,
+        "payment_method": p.payment_method,
+        "payment_date": p.payment_date,
+        "notes": p.notes,
+        "generated_by_name": p.generated_by_name,
+        "created_at": p.created_at.strftime("%Y-%m-%d %I:%M %p") if p.created_at else None,
+    }
+
+
+@router.get("/api/institutes/{institute_code}/faculty-payslips")
+def list_faculty_payslips(
+    institute_code: str,
+    pay_month: Optional[str] = Query(default=None),
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    query = db.query(FacultyPayslip).filter(FacultyPayslip.institute_id == inst.id)
+
+    # Regular teachers only see their OWN payslips; Payroll Admin tracks all faculty
+    if not teacher.is_payroll_admin:
+        query = query.filter(FacultyPayslip.teacher_id == teacher.id)
+
+    if pay_month and pay_month.strip():
+        query = query.filter(FacultyPayslip.pay_month == pay_month.strip())
+
+    rows = query.order_by(FacultyPayslip.pay_month.desc(), FacultyPayslip.id.desc()).all()
+    items = [_serialize_payslip(r) for r in rows]
+
+    return {
+        "can_generate": bool(teacher.is_payroll_admin),
+        "current_teacher": serialize_teacher_summary(teacher),
+        "summary": {
+            "count": len(items),
+            "total_payroll": round(sum(x["net_pay"] for x in items), 2),
+            "paid_total": round(sum(x["net_pay"] for x in items if x["payment_status"] == "PAID"), 2),
+            "pending_total": round(sum(x["net_pay"] for x in items if x["payment_status"] != "PAID"), 2),
+        },
+        "payslips": items,
+    }
+
+
+@router.post("/api/institutes/{institute_code}/faculty-payslips")
+def generate_faculty_payslip(
+    institute_code: str,
+    req: FacultyPayslipCreate,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    target_faculty = (
+        db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.id == req.teacher_id)
+        .first()
+    )
+    if not target_faculty:
+        raise HTTPException(status_code=404, detail="Selected faculty member not found.")
+
+    base = max(0.0, float(req.base_salary))
+    allowances = max(0.0, float(req.allowances or 0.0))
+    bonus = max(0.0, float(req.bonus or 0.0))
+    deductions = max(0.0, float(req.deductions or 0.0))
+    net_pay = round(max(0.0, base + allowances + bonus - deductions), 2)
+
+    status_val = (req.payment_status or "PAID").strip().upper()
+    if status_val not in ("PAID", "PENDING"):
+        status_val = "PAID"
+
+    slip = FacultyPayslip(
+        institute_id=inst.id,
+        teacher_id=target_faculty.id,
+        teacher_name=target_faculty.name,
+        teacher_phone=target_faculty.phone,
+        teacher_subject=target_faculty.subject,
+        payslip_no="PENDING",
+        pay_month=(req.pay_month or get_ist_now().strftime("%Y-%m")).strip(),
+        base_salary=round(base, 2),
+        allowances=round(allowances, 2),
+        bonus=round(bonus, 2),
+        deductions=round(deductions, 2),
+        net_pay=net_pay,
+        payment_status=status_val,
+        payment_method=(req.payment_method or "Bank Transfer").strip(),
+        payment_date=_normalize_ymd(req.payment_date),
+        notes=req.notes.strip() if req.notes else None,
+        generated_by_teacher_id=admin_teacher.id,
+        generated_by_name=admin_teacher.name,
+    )
+    db.add(slip)
+    db.flush()
+    slip.payslip_no = _next_payslip_no(inst.code, slip.id)
+    db.commit()
+    db.refresh(slip)
+    return {"status": "ok", "payslip": _serialize_payslip(slip)}
+
+
+@router.put("/api/institutes/{institute_code}/faculty-payslips/{payslip_id}")
+def update_faculty_payslip(
+    institute_code: str,
+    payslip_id: int,
+    req: FacultyPayslipUpdate,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    slip = (
+        db.query(FacultyPayslip)
+        .filter(FacultyPayslip.institute_id == inst.id, FacultyPayslip.id == payslip_id)
+        .first()
+    )
+    if not slip:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+
+    if req.base_salary is not None:
+        slip.base_salary = round(max(0.0, float(req.base_salary)), 2)
+    if req.allowances is not None:
+        slip.allowances = round(max(0.0, float(req.allowances)), 2)
+    if req.bonus is not None:
+        slip.bonus = round(max(0.0, float(req.bonus)), 2)
+    if req.deductions is not None:
+        slip.deductions = round(max(0.0, float(req.deductions)), 2)
+    slip.net_pay = round(
+        max(0.0, float(slip.base_salary) + float(slip.allowances or 0.0) + float(slip.bonus or 0.0) - float(slip.deductions or 0.0)),
+        2,
+    )
+    if req.payment_status is not None and req.payment_status.strip().upper() in ("PAID", "PENDING"):
+        slip.payment_status = req.payment_status.strip().upper()
+    if req.payment_method is not None and req.payment_method.strip():
+        slip.payment_method = req.payment_method.strip()
+    if req.payment_date is not None and req.payment_date.strip():
+        slip.payment_date = _normalize_ymd(req.payment_date)
+    if req.notes is not None:
+        slip.notes = req.notes.strip() or None
+
+    db.commit()
+    db.refresh(slip)
+    return {"status": "ok", "payslip": _serialize_payslip(slip)}
+
+
+@router.delete("/api/institutes/{institute_code}/faculty-payslips/{payslip_id}")
+def delete_faculty_payslip(
+    institute_code: str,
+    payslip_id: int,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    slip = (
+        db.query(FacultyPayslip)
+        .filter(FacultyPayslip.institute_id == inst.id, FacultyPayslip.id == payslip_id)
+        .first()
+    )
+    if not slip:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+    db.delete(slip)
+    db.commit()
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Feature 3: Company & Marketing Expenses (Teacher Only)
+# ---------------------------------------------------------
+def _serialize_expense(e: InstituteExpense) -> Dict[str, Any]:
+    return {
+        "id": e.id,
+        "expense_group": e.expense_group,
+        "category": e.category,
+        "title": e.title,
+        "amount": round(float(e.amount), 2),
+        "expense_date": e.expense_date,
+        "payment_mode": e.payment_mode,
+        "vendor_name": e.vendor_name,
+        "notes": e.notes,
+        "recorded_by": e.recorded_by,
+        "created_at": e.created_at.strftime("%Y-%m-%d %I:%M %p") if e.created_at else None,
+    }
+
+
+@router.get("/api/institutes/{institute_code}/expenses")
+def list_institute_expenses(
+    institute_code: str,
+    group: str = Query(default="ALL"),
+    month: Optional[str] = Query(default=None),
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    all_rows = (
+        db.query(InstituteExpense)
+        .filter(InstituteExpense.institute_id == inst.id)
+        .order_by(InstituteExpense.expense_date.desc(), InstituteExpense.id.desc())
+        .all()
+    )
+
+    clean_month = month.strip() if month and month.strip() else None
+    month_rows = [
+        r for r in all_rows
+        if not clean_month or (r.expense_date and r.expense_date.startswith(clean_month))
+    ]
+
+    clean_group = group.strip().upper()
+    filtered = [
+        r for r in month_rows
+        if clean_group in ("", "ALL") or r.expense_group == clean_group
+    ]
+
+    company_total = round(sum(float(r.amount) for r in month_rows if r.expense_group == "COMPANY"), 2)
+    marketing_total = round(sum(float(r.amount) for r in month_rows if r.expense_group == "MARKETING"), 2)
+    by_category: Dict[str, float] = {}
+    for r in filtered:
+        key = f"{r.expense_group}: {r.category}"
+        by_category[key] = round(by_category.get(key, 0.0) + float(r.amount), 2)
+
+    return {
+        "summary": {
+            "total_expense": round(company_total + marketing_total, 2),
+            "company_total": company_total,
+            "marketing_total": marketing_total,
+            "count": len(filtered),
+            "by_category": by_category,
+        },
+        "expenses": [_serialize_expense(r) for r in filtered],
+    }
+
+
+@router.post("/api/institutes/{institute_code}/expenses")
+def create_institute_expense(
+    institute_code: str,
+    req: ExpenseCreate,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    grp = req.expense_group.strip().upper()
+    if grp not in ("COMPANY", "MARKETING"):
+        raise HTTPException(status_code=400, detail="expense_group must be COMPANY or MARKETING.")
+    amt = round(float(req.amount or 0.0), 2)
+    if amt <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+
+    exp = InstituteExpense(
+        institute_id=inst.id,
+        expense_group=grp,
+        category=req.category.strip(),
+        title=req.title.strip(),
+        amount=amt,
+        expense_date=_normalize_ymd(req.expense_date),
+        payment_mode=(req.payment_mode or "UPI").strip(),
+        vendor_name=req.vendor_name.strip() if req.vendor_name else None,
+        notes=req.notes.strip() if req.notes else None,
+        recorded_by=teacher.name,
+    )
+    db.add(exp)
+    db.commit()
+    db.refresh(exp)
+    return {"status": "ok", "expense": _serialize_expense(exp)}
+
+
+@router.put("/api/institutes/{institute_code}/expenses/{expense_id}")
+def update_institute_expense(
+    institute_code: str,
+    expense_id: int,
+    req: ExpenseUpdate,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    exp = (
+        db.query(InstituteExpense)
+        .filter(InstituteExpense.institute_id == inst.id, InstituteExpense.id == expense_id)
+        .first()
+    )
+    if not exp:
+        raise HTTPException(status_code=404, detail="Expense entry not found")
+
+    if req.expense_group is not None:
+        grp = req.expense_group.strip().upper()
+        if grp not in ("COMPANY", "MARKETING"):
+            raise HTTPException(status_code=400, detail="expense_group must be COMPANY or MARKETING.")
+        exp.expense_group = grp
+    if req.category is not None and req.category.strip():
+        exp.category = req.category.strip()
+    if req.title is not None and req.title.strip():
+        exp.title = req.title.strip()
+    if req.amount is not None:
+        if float(req.amount) <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+        exp.amount = round(float(req.amount), 2)
+    if req.expense_date is not None and req.expense_date.strip():
+        exp.expense_date = _normalize_ymd(req.expense_date)
+    if req.payment_mode is not None and req.payment_mode.strip():
+        exp.payment_mode = req.payment_mode.strip()
+    if req.vendor_name is not None:
+        exp.vendor_name = req.vendor_name.strip() or None
+    if req.notes is not None:
+        exp.notes = req.notes.strip() or None
+
+    db.commit()
+    db.refresh(exp)
+    return {"status": "ok", "expense": _serialize_expense(exp)}
+
+
+@router.delete("/api/institutes/{institute_code}/expenses/{expense_id}")
+def delete_institute_expense(
+    institute_code: str,
+    expense_id: int,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    exp = (
+        db.query(InstituteExpense)
+        .filter(InstituteExpense.institute_id == inst.id, InstituteExpense.id == expense_id)
+        .first()
+    )
+    if not exp:
+        raise HTTPException(status_code=404, detail="Expense entry not found")
+    db.delete(exp)
+    db.commit()
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Feature 4: Visual Timetable Image Upload & Cached Delivery
+# ---------------------------------------------------------
+MAX_TIMETABLE_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def _detect_image_content_type(raw_bytes: bytes, hinted_type: Optional[str] = None) -> Optional[str]:
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    if hinted_type and hinted_type.lower() in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
+        return "image/jpeg" if hinted_type.lower() == "image/jpg" else hinted_type.lower()
+    return None
+
+
+def _serialize_timetable_image(row: TimetableImage, inst_code: str) -> Dict[str, Any]:
+    ts_ms = int(row.created_at.timestamp() * 1000) if row.created_at else row.id
+    digest = hashlib.md5(row.image_data or b"").hexdigest()[:8]
+    return {
+        "id": row.id,
+        "title": row.title or "Weekly Timetable",
+        "grade": row.grade or "All",
+        "content_type": row.content_type,
+        "size_bytes": len(row.image_data or b""),
+        "updated_by": row.updated_by,
+        "updated_at": row.created_at.strftime("%Y-%m-%d %I:%M %p") if row.created_at else None,
+        "image_url": f"/api/institutes/{inst_code}/timetable/image/{row.id}?v={ts_ms}_{digest}",
+    }
+
+
+@router.get("/api/institutes/{institute_code}/timetable-images")
+def list_timetable_images(
+    institute_code: str,
+    grade: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    q = db.query(TimetableImage).filter(TimetableImage.institute_id == inst.id)
+    if grade and grade.strip() and grade.strip().lower() != "all":
+        clean_grade = grade.strip()
+        q = q.filter((TimetableImage.grade == clean_grade) | (TimetableImage.grade == "All"))
+    rows = q.order_by(TimetableImage.id.desc()).all()
+    return [_serialize_timetable_image(r, inst.code) for r in rows]
+
+
+@router.get("/api/institutes/{institute_code}/timetable/image/{image_id}")
+def get_timetable_image_binary(
+    institute_code: str,
+    image_id: int,
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    row = (
+        db.query(TimetableImage)
+        .filter(TimetableImage.institute_id == inst.id, TimetableImage.id == image_id)
+        .first()
+    )
+    if not row or not row.image_data:
+        raise HTTPException(status_code=404, detail="Timetable image not found")
+
+    etag = hashlib.md5(row.image_data).hexdigest()
+    return Response(
+        content=row.image_data,
+        media_type=row.content_type or "image/jpeg",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "ETag": f'"{etag}"',
+        },
+    )
+
+
+@router.post("/api/institutes/{institute_code}/timetable/image")
+async def upload_timetable_image(
+    institute_code: str,
+    request: Request,
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    updated_by = "Faculty"
+    if x_teacher_token:
+        claims = verify_session_token(db, x_teacher_token)
+        if claims and claims.get("inst_id") == inst.id:
+            t = db.query(Teacher).filter(Teacher.id == claims.get("teacher_id")).first()
+            if t:
+                updated_by = t.name
+
+    content_type_header = request.headers.get("content-type", "")
+    title = "Weekly Timetable"
+    grade = "All"
+    replace_existing = True
+    notify_parents = True
+    raw_bytes: bytes = b""
+    hinted_mime: Optional[str] = None
+
+    if "multipart/form-data" in content_type_header:
+        form = await request.form()
+        upload_file = form.get("file") or form.get("image")
+        if upload_file is None or not hasattr(upload_file, "read"):
+            raise HTTPException(status_code=400, detail="Please attach a timetable image file.")
+        raw_bytes = await upload_file.read()
+        hinted_mime = getattr(upload_file, "content_type", None)
+        if form.get("title"):
+            title = str(form.get("title")).strip() or title
+        if form.get("grade"):
+            grade = str(form.get("grade")).strip() or grade
+        if form.get("updated_by"):
+            updated_by = str(form.get("updated_by")).strip() or updated_by
+        if form.get("replace_existing") is not None:
+            replace_existing = str(form.get("replace_existing")).lower() not in ("false", "0", "no")
+        if form.get("notify_parents") is not None:
+            notify_parents = str(form.get("notify_parents")).lower() not in ("false", "0", "no")
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON or multipart upload.") from exc
+        b64_str = str(body.get("image_base64") or "").strip()
+        if not b64_str:
+            raise HTTPException(status_code=400, detail="image_base64 is required.")
+        if b64_str.startswith("data:") and ";base64," in b64_str:
+            header_part, b64_str = b64_str.split(";base64,", 1)
+            hinted_mime = header_part.replace("data:", "").strip()
+        elif body.get("content_type"):
+            hinted_mime = str(body.get("content_type")).strip()
+        try:
+            raw_bytes = base64.b64decode(b64_str, validate=False)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid base64 image data.") from exc
+        if body.get("title"):
+            title = str(body.get("title")).strip() or title
+        if body.get("grade"):
+            grade = str(body.get("grade")).strip() or grade
+        if body.get("updated_by"):
+            updated_by = str(body.get("updated_by")).strip() or updated_by
+        if body.get("replace_existing") is not None:
+            replace_existing = bool(body.get("replace_existing"))
+        if body.get("notify_parents") is not None:
+            notify_parents = bool(body.get("notify_parents"))
+
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    if len(raw_bytes) > MAX_TIMETABLE_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Image too large. Maximum allowed size is 5 MB.")
+
+    detected_mime = _detect_image_content_type(raw_bytes, hinted_mime)
+    if not detected_mime:
+        raise HTTPException(status_code=400, detail="Unsupported image format. Please upload JPG, PNG, or WEBP.")
+
+    # Always replace/delete any older timetable image for this institute when a new one is uploaded
+    db.query(TimetableImage).filter(
+        TimetableImage.institute_id == inst.id,
+    ).delete()
+
+    img_row = TimetableImage(
+        institute_id=inst.id,
+        title=title,
+        grade=grade,
+        content_type=detected_mime,
+        image_data=raw_bytes,
+        updated_by=updated_by,
+        created_at=get_ist_now(),
+    )
+    db.add(img_row)
+    db.commit()
+    db.refresh(img_row)
+
+    notified = 0
+    if notify_parents:
+        q_tokens = db.query(Student.parent_fcm_token).filter(
+            Student.institute_id == inst.id,
+            Student.parent_fcm_token.isnot(None),
+        )
+        if grade and grade.lower() != "all":
+            q_tokens = q_tokens.filter(Student.grade == grade)
+        tokens = [s[0] for s in q_tokens.distinct().all() if s[0]]
+        if tokens:
+            notified = send_expo_push_batch(
+                tokens=tokens,
+                title=f"📅 Weekly Timetable Updated • {inst.name}",
+                body=f"{img_row.title} ({img_row.grade}) has been uploaded. Open Routine tab to view.",
+                data={"type": "TIMETABLE_IMAGE", "image_id": img_row.id},
+            )
+
+    return {
+        "status": "ok",
+        "notified_count": notified,
+        "image": _serialize_timetable_image(img_row, inst.code),
+    }
+
+
+@router.delete("/api/institutes/{institute_code}/timetable/image/{image_id}")
+def delete_timetable_image(
+    institute_code: str,
+    image_id: int,
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    row = (
+        db.query(TimetableImage)
+        .filter(TimetableImage.institute_id == inst.id, TimetableImage.id == image_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Timetable image not found")
+    db.delete(row)
+    db.commit()
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Feature 5: Class / Batch Management & Student Grouping
+# ---------------------------------------------------------
+class InstituteClassCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    student_ids: Optional[List[str]] = None
+
+
+class InstituteClassUpdate(BaseModel):
+    name: str
+    description: Optional[str] = None
+
+
+class ClassStudentAssignRequest(BaseModel):
+    student_ids: List[str]
+    mode: str = "set"  # 'set' syncs class membership cleanly; 'add' appends
+
+
+def _seed_existing_classes_from_students(db: Session, inst_id: int) -> None:
+    existing_classes = db.query(InstituteClass).filter(InstituteClass.institute_id == inst_id).all()
+    known_low = {c.name.strip().lower() for c in existing_classes}
+    student_grades = (
+        db.query(Student.grade)
+        .filter(Student.institute_id == inst_id, Student.grade.isnot(None))
+        .distinct()
+        .all()
+    )
+    added = False
+    for (g_raw,) in student_grades:
+        g_clean = (g_raw or "").strip()
+        if not g_clean or g_clean.lower() in ("all", "general", "all classes"):
+            continue
+        if g_clean.lower() not in known_low:
+            db.add(InstituteClass(institute_id=inst_id, name=g_clean))
+            known_low.add(g_clean.lower())
+            added = True
+    if added:
+        db.commit()
+
+
+def _serialize_classes(db: Session, inst_id: int) -> List[Dict[str, Any]]:
+    _seed_existing_classes_from_students(db, inst_id)
+    classes = (
+        db.query(InstituteClass)
+        .filter(InstituteClass.institute_id == inst_id)
+        .order_by(InstituteClass.name.asc())
+        .all()
+    )
+    students = db.query(Student).filter(Student.institute_id == inst_id).all()
+    by_grade_low: Dict[str, List[Student]] = {}
+    for st in students:
+        key = (st.grade or "").strip().lower()
+        if key:
+            by_grade_low.setdefault(key, []).append(st)
+
+    out = []
+    for cls in classes:
+        members = by_grade_low.get(cls.name.strip().lower(), [])
+        out.append({
+            "id": cls.id,
+            "name": cls.name,
+            "description": cls.description,
+            "student_count": len(members),
+            "student_ids": [m.student_id for m in members],
+            "students": [
+                {"student_id": m.student_id, "name": m.name, "parent_phone": m.parent_phone}
+                for m in members
+            ],
+            "created_at": cls.created_at.strftime("%Y-%m-%d") if cls.created_at else None,
+        })
+    return out
+
+
+@router.get("/api/institutes/{institute_code}/classes")
+def list_institute_classes(institute_code: str, db: Session = Depends(get_db)):
+    inst = _get_institute_or_404(db, institute_code)
+    return _serialize_classes(db, inst.id)
+
+
+@router.post("/api/institutes/{institute_code}/classes")
+def create_institute_class(
+    institute_code: str,
+    req: InstituteClassCreate,
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    clean_name = (req.name or "").strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Class / Batch name is required.")
+    if clean_name.lower() in ("all", "all classes"):
+        raise HTTPException(status_code=400, detail="'All' is a reserved filter, enter a specific class name (e.g. Class 11).")
+
+    existing = (
+        db.query(InstituteClass)
+        .filter(InstituteClass.institute_id == inst.id)
+        .all()
+    )
+    if any(c.name.strip().lower() == clean_name.lower() for c in existing):
+        raise HTTPException(status_code=400, detail=f"Class '{clean_name}' already exists.")
+
+    cls = InstituteClass(
+        institute_id=inst.id,
+        name=clean_name,
+        description=req.description.strip() if req.description else None,
+    )
+    db.add(cls)
+    db.flush()
+
+    if req.student_ids:
+        target_ids = {str(x).strip() for x in req.student_ids if str(x).strip()}
+        if target_ids:
+            matched_students = (
+                db.query(Student)
+                .filter(Student.institute_id == inst.id, Student.student_id.in_(target_ids))
+                .all()
+            )
+            for st in matched_students:
+                st.grade = cls.name
+
+    db.commit()
+    return {"status": "ok", "class_id": cls.id, "classes": _serialize_classes(db, inst.id)}
+
+
+@router.put("/api/institutes/{institute_code}/classes/{class_id}")
+def update_institute_class(
+    institute_code: str,
+    class_id: int,
+    req: InstituteClassUpdate,
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    cls = (
+        db.query(InstituteClass)
+        .filter(InstituteClass.institute_id == inst.id, InstituteClass.id == class_id)
+        .first()
+    )
+    if not cls:
+        raise HTTPException(status_code=404, detail="Class / Batch not found.")
+
+    clean_name = (req.name or "").strip()
+    if not clean_name or clean_name.lower() in ("all", "all classes"):
+        raise HTTPException(status_code=400, detail="Enter a valid Class / Batch name.")
+
+    others = (
+        db.query(InstituteClass)
+        .filter(InstituteClass.institute_id == inst.id, InstituteClass.id != cls.id)
+        .all()
+    )
+    if any(c.name.strip().lower() == clean_name.lower() for c in others):
+        raise HTTPException(status_code=400, detail=f"Another class named '{clean_name}' already exists.")
+
+    old_name = cls.name
+    cls.name = clean_name
+    if req.description is not None:
+        cls.description = req.description.strip() or None
+
+    if old_name != clean_name:
+        db.query(Student).filter(Student.institute_id == inst.id, Student.grade == old_name).update({"grade": clean_name})
+        db.query(Announcement).filter(Announcement.institute_id == inst.id, Announcement.batch_grade == old_name).update({"batch_grade": clean_name})
+        db.query(TimetableSlot).filter(TimetableSlot.institute_id == inst.id, TimetableSlot.grade == old_name).update({"grade": clean_name})
+        db.query(TimetableImage).filter(TimetableImage.institute_id == inst.id, TimetableImage.grade == old_name).update({"grade": clean_name})
+        db.query(Test).filter(Test.institute_id == inst.id, Test.grade == old_name).update({"grade": clean_name})
+
+    db.commit()
+    return {"status": "ok", "classes": _serialize_classes(db, inst.id)}
+
+
+@router.post("/api/institutes/{institute_code}/classes/{class_id}/assign-students")
+def assign_students_to_class(
+    institute_code: str,
+    class_id: int,
+    req: ClassStudentAssignRequest,
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    cls = (
+        db.query(InstituteClass)
+        .filter(InstituteClass.institute_id == inst.id, InstituteClass.id == class_id)
+        .first()
+    )
+    if not cls:
+        raise HTTPException(status_code=404, detail="Class / Batch not found.")
+
+    selected_ids = {str(s).strip() for s in (req.student_ids or []) if str(s).strip()}
+    students = db.query(Student).filter(Student.institute_id == inst.id).all()
+    cls_low = cls.name.strip().lower()
+
+    updated = 0
+    for st in students:
+        is_selected = st.student_id in selected_ids
+        cur_low = (st.grade or "").strip().lower()
+        if is_selected:
+            if st.grade != cls.name:
+                st.grade = cls.name
+                updated += 1
+        elif req.mode == "set" and cur_low == cls_low:
+            st.grade = None
+            updated += 1
+
+    db.commit()
+    return {"status": "ok", "updated": updated, "classes": _serialize_classes(db, inst.id)}
+
+
+@router.delete("/api/institutes/{institute_code}/classes/{class_id}")
+def delete_institute_class(
+    institute_code: str,
+    class_id: int,
+    force: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    cls = (
+        db.query(InstituteClass)
+        .filter(InstituteClass.institute_id == inst.id, InstituteClass.id == class_id)
+        .first()
+    )
+    if not cls:
+        raise HTTPException(status_code=404, detail="Class / Batch not found.")
+
+    assigned_count = (
+        db.query(Student)
+        .filter(Student.institute_id == inst.id, Student.grade == cls.name)
+        .count()
+    )
+    if assigned_count > 0 and not force:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{assigned_count} student(s) are currently in '{cls.name}'. Reassign them or pass force=true.",
+        )
+
+    if assigned_count > 0:
+        db.query(Student).filter(Student.institute_id == inst.id, Student.grade == cls.name).update({"grade": None})
+
+    db.delete(cls)
+    db.commit()
+    return {"status": "ok"}
+
+

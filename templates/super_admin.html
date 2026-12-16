@@ -267,6 +267,90 @@
     </div>
   </main>
 
+  <!-- Payroll Admin & Device Lock Modal -->
+  <div id="payrollAdminModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-shield-halved text-amber-400"></i> Payroll Teacher & Device Protection
+          </h3>
+          <p id="paModalSubtitle" class="text-xs text-slate-400 mt-0.5">Institute: --</p>
+        </div>
+        <button onclick="closePayrollAdminModal()" class="text-slate-400 hover:text-white px-2 py-1 text-lg">&times;</button>
+      </div>
+
+      <div id="paCurrentBox" class="hidden bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 text-xs space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-amber-300">Currently Assigned Payroll Admin</span>
+          <span id="paDeviceBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300">Unbound</span>
+        </div>
+        <div id="paCurrentDetails" class="text-slate-300 font-semibold"></div>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button onclick="handleGenerateOtp()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[11px] transition">
+            <i class="fa-solid fa-key mr-1"></i> Generate 1-Time Login OTP
+          </button>
+          <button onclick="handleResetBoundDevice()" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 font-bold text-[11px] transition">
+            <i class="fa-solid fa-mobile-screen-button mr-1"></i> Reset / Unbind Device
+          </button>
+        </div>
+      </div>
+
+      <div id="paSecretsResult" class="hidden bg-emerald-950/50 border border-emerald-500/40 rounded-xl p-3.5 text-xs space-y-2">
+        <div class="font-bold text-emerald-300"><i class="fa-solid fa-circle-check mr-1"></i> Active Security Credentials</div>
+        <div class="flex items-center justify-between bg-slate-950 px-3 py-2 rounded-lg border border-slate-800">
+          <span class="text-slate-400">One-Time OTP (valid 10-15m):</span>
+          <span id="paOtpVal" class="font-mono font-black text-base text-amber-300 tracking-widest">--</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 bg-slate-950 px-3 py-2 rounded-lg border border-slate-800">
+          <span class="text-slate-400 shrink-0">Authenticator Key (TOTP):</span>
+          <span id="paTotpVal" class="font-mono font-bold text-emerald-300 truncate">--</span>
+          <button onclick="copyTotpSecret()" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-white font-bold shrink-0">Copy</button>
+        </div>
+        <p class="text-[11px] text-slate-400">
+          Share the Authenticator Key or Initial PIN only with this teacher. After first login, their phone binds automatically and blocks other devices unless an OTP from their trusted device / Authenticator / Super Admin is entered.
+        </p>
+      </div>
+
+      <form onsubmit="handleSavePayrollAdmin(event)" class="space-y-3 border-t border-slate-800 pt-3">
+        <div class="text-xs font-bold text-slate-300 uppercase">Assign / Change Payroll Teacher</div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 mb-1">Pick Existing Faculty (optional)</label>
+          <select id="paTeacherSelect" onchange="onSelectExistingTeacher()" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="">-- Enter new teacher below --</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Teacher Name *</label>
+            <input id="paName" type="text" required placeholder="e.g. Rajesh Sir" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Login Phone *</label>
+            <input id="paPhone" type="tel" required placeholder="e.g. 9876543210" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Security PIN (min 4 chars) *</label>
+            <input id="paPin" type="text" required minlength="4" placeholder="e.g. 482910" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">Role / Subject</label>
+            <input id="paSubject" type="text" placeholder="e.g. Director / Payroll" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white" />
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <input id="paResetDevice" type="checkbox" class="rounded bg-slate-950 border-slate-700" />
+          <span>Reset bound device lock (allow re-binding on next login)</span>
+        </label>
+        <button type="submit" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-2.5 rounded-xl text-xs transition shadow">
+          Save & Authorize Payroll Teacher
+        </button>
+      </form>
+    </div>
+  </div>
+
   <script>
     const API_BASE = window.location.origin;
     let allInstitutes = [];
@@ -358,6 +442,14 @@
                   <i class="fa-solid fa-chalkboard-user text-[10px] text-purple-400 mr-1"></i>
                   ${inst.teacher_count || 0} Faculty • ${inst.test_count || 0} Tests
                 </div>
+                ${inst.payroll_admin ? `
+                  <div class="text-[10px] text-amber-300 font-semibold">
+                    <i class="fa-solid fa-shield-halved mr-1"></i>Payroll: ${escapeHtml(inst.payroll_admin.name)} (${escapeHtml(inst.payroll_admin.phone)})
+                    ${inst.payroll_admin.has_bound_device ? '<span class="text-emerald-400">• Device Locked</span>' : '<span class="text-slate-400">• Unbound</span>'}
+                  </div>
+                ` : `
+                  <div class="text-[10px] text-slate-500">No Payroll Admin assigned</div>
+                `}
               </div>
             </td>
             <td class="px-5 py-4">
@@ -382,6 +474,13 @@
               >
                 Open Portal <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
               </a>
+              <button
+                onclick="openPayrollAdminModal('${inst.code}')"
+                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition"
+                title="Assign Payroll Teacher & OTP Security"
+              >
+                <i class="fa-solid fa-shield-halved text-[11px]"></i>
+              </button>
               <button
                 onclick="handleSetIntegrationDate('${inst.code}', '${inst.integration_date || ''}')"
                 class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
@@ -522,6 +621,143 @@
     function escapeHtml(str) {
       if (!str) return '';
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    let currentPaCode = null;
+    let paModalTeachers = [];
+
+    async function openPayrollAdminModal(code) {
+      currentPaCode = code;
+      document.getElementById('paModalSubtitle').innerText = `Institute: ${code.toUpperCase()}`;
+      document.getElementById('paSecretsResult').classList.add('hidden');
+      document.getElementById('paPin').value = '';
+      document.getElementById('paResetDevice').checked = false;
+
+      const inst = allInstitutes.find(i => i.code === code);
+      const curBox = document.getElementById('paCurrentBox');
+      if (inst && inst.payroll_admin) {
+        curBox.classList.remove('hidden');
+        document.getElementById('paCurrentDetails').innerText = `${inst.payroll_admin.name} • ${inst.payroll_admin.phone}`;
+        const badge = document.getElementById('paDeviceBadge');
+        badge.innerText = inst.payroll_admin.has_bound_device
+          ? `Locked: ${inst.payroll_admin.bound_device_label || 'Trusted Phone'}`
+          : 'Not Bound Yet';
+        badge.className = inst.payroll_admin.has_bound_device
+          ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300'
+          : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300';
+        if (inst.payroll_admin.totp_secret) {
+          document.getElementById('paTotpVal').innerText = inst.payroll_admin.totp_secret;
+          document.getElementById('paOtpVal').innerText = 'Click Generate OTP above';
+          document.getElementById('paSecretsResult').classList.remove('hidden');
+        }
+      } else {
+        curBox.classList.add('hidden');
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/institutes/${code}/teachers`);
+        paModalTeachers = res.ok ? await res.json() : [];
+      } catch (e) {
+        paModalTeachers = [];
+      }
+      const sel = document.getElementById('paTeacherSelect');
+      sel.innerHTML = `<option value="">-- Enter new teacher below --</option>` + paModalTeachers.map(t =>
+        `<option value="${t.id}">${escapeHtml(t.name)} (${escapeHtml(t.phone)})${t.is_payroll_admin ? ' [CURRENT]' : ''}</option>`
+      ).join('');
+      document.getElementById('paName').value = '';
+      document.getElementById('paPhone').value = '';
+      document.getElementById('paSubject').value = '';
+      document.getElementById('payrollAdminModal').classList.remove('hidden');
+    }
+
+    function closePayrollAdminModal() {
+      document.getElementById('payrollAdminModal').classList.add('hidden');
+      currentPaCode = null;
+    }
+
+    function onSelectExistingTeacher() {
+      const tid = document.getElementById('paTeacherSelect').value;
+      const t = paModalTeachers.find(x => String(x.id) === String(tid));
+      if (t) {
+        document.getElementById('paName').value = t.name || '';
+        document.getElementById('paPhone').value = t.phone || '';
+        document.getElementById('paSubject').value = t.subject || '';
+      }
+    }
+
+    async function handleSavePayrollAdmin(e) {
+      e.preventDefault();
+      if (!currentPaCode) return;
+      const tid = document.getElementById('paTeacherSelect').value;
+      const payload = {
+        teacher_id: tid ? Number(tid) : null,
+        name: document.getElementById('paName').value.trim(),
+        phone: document.getElementById('paPhone').value.trim(),
+        subject: document.getElementById('paSubject').value.trim(),
+        security_pin: document.getElementById('paPin').value.trim(),
+        reset_device: document.getElementById('paResetDevice').checked,
+      };
+      try {
+        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.detail || 'Failed to assign payroll admin');
+          return;
+        }
+        document.getElementById('paOtpVal').innerText = data.one_time_otp || '--';
+        document.getElementById('paTotpVal').innerText = data.totp_secret || '--';
+        document.getElementById('paSecretsResult').classList.remove('hidden');
+        await fetchInstitutes();
+        await fetchSuperStats();
+      } catch (err) {
+        alert('Error assigning payroll admin');
+      }
+    }
+
+    async function handleGenerateOtp() {
+      if (!currentPaCode) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin/generate-otp`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.detail || 'Failed to generate OTP');
+          return;
+        }
+        document.getElementById('paOtpVal').innerText = data.one_time_otp || '--';
+        document.getElementById('paTotpVal').innerText = data.totp_secret || '--';
+        document.getElementById('paSecretsResult').classList.remove('hidden');
+      } catch (err) {
+        alert('Network error generating OTP');
+      }
+    }
+
+    async function handleResetBoundDevice() {
+      if (!currentPaCode || !confirm('Unbind the currently locked device? The next login with the OTP will bind the new phone.')) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin/reset-device`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.detail || 'Failed to reset device');
+          return;
+        }
+        document.getElementById('paOtpVal').innerText = data.one_time_otp || '--';
+        document.getElementById('paSecretsResult').classList.remove('hidden');
+        await fetchInstitutes();
+        const badge = document.getElementById('paDeviceBadge');
+        badge.innerText = 'Not Bound Yet';
+        badge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300';
+      } catch (err) {
+        alert('Error unbinding device');
+      }
+    }
+
+    function copyTotpSecret() {
+      const val = document.getElementById('paTotpVal').innerText;
+      if (val && val !== '--') copyToClipboard(val);
     }
 
     window.onload = init;

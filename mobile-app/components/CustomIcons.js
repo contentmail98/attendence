@@ -821,6 +821,126 @@ export function TrashDeleteIcon({ size = 14, color = '#DC2626' }) {
   );
 }
 
+/**
+ * 29. Billing Receipt Icon (Course Fees & Payslips)
+ */
+export function BillingReceiptIcon({ size = 20, color = '#4F46E5' }) {
+  const s = size;
+  return (
+    <View
+      style={{
+        width: s * 0.72,
+        height: s * 0.88,
+        borderWidth: 1.8,
+        borderColor: color,
+        borderRadius: 4,
+        padding: s * 0.12,
+        justifyContent: 'space-evenly',
+        backgroundColor: 'transparent',
+      }}
+    >
+      <View style={{ width: '75%', height: 2, backgroundColor: color, borderRadius: 1 }} />
+      <View style={{ width: '100%', height: 1.8, backgroundColor: color, borderRadius: 1, opacity: 0.8 }} />
+      <View style={{ width: '60%', height: 1.8, backgroundColor: color, borderRadius: 1, opacity: 0.8 }} />
+    </View>
+  );
+}
+
+/**
+ * 30. Faculty Payslip / Wallet Icon
+ */
+export function PayslipWalletIcon({ size = 20, color = '#059669' }) {
+  const s = size;
+  return (
+    <View
+      style={{
+        width: s * 0.88,
+        height: s * 0.66,
+        borderWidth: 1.8,
+        borderColor: color,
+        borderRadius: 5,
+        justifyContent: 'center',
+        alignItems: 'flex-end',
+        paddingRight: 2.5,
+      }}
+    >
+      <View
+        style={{
+          width: s * 0.3,
+          height: s * 0.24,
+          borderWidth: 1.5,
+          borderColor: color,
+          borderRadius: 3,
+          backgroundColor: color + '22',
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * 31. Company & Marketing Expense Chart Icon
+ */
+export function ExpenseChartIcon({ size = 20, color = '#DB2777' }) {
+  const s = size;
+  return (
+    <View
+      style={{
+        width: s * 0.86,
+        height: s * 0.78,
+        borderBottomWidth: 1.8,
+        borderLeftWidth: 1.8,
+        borderColor: color,
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        justifyContent: 'space-evenly',
+        paddingHorizontal: 2,
+        paddingBottom: 1.5,
+      }}
+    >
+      <View style={{ width: 2.8, height: s * 0.28, backgroundColor: color, borderRadius: 1 }} />
+      <View style={{ width: 2.8, height: s * 0.52, backgroundColor: color, borderRadius: 1 }} />
+      <View style={{ width: 2.8, height: s * 0.38, backgroundColor: color, borderRadius: 1 }} />
+    </View>
+  );
+}
+
+/**
+ * 32. Security Shield Lock Icon (OTP / Device Protection)
+ */
+export function ShieldLockIcon({ size = 20, color = '#D97706' }) {
+  const s = size;
+  return (
+    <View style={{ width: s, height: s, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: s * 0.42,
+          height: s * 0.28,
+          borderWidth: 1.8,
+          borderBottomWidth: 0,
+          borderColor: color,
+          borderTopLeftRadius: s * 0.22,
+          borderTopRightRadius: s * 0.22,
+          marginBottom: -1,
+        }}
+      />
+      <View
+        style={{
+          width: s * 0.64,
+          height: s * 0.48,
+          borderWidth: 1.8,
+          borderColor: color,
+          borderRadius: 4,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <View style={{ width: 3.5, height: 3.5, borderRadius: 2, backgroundColor: color }} />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   // 1. Academy Emblem
   emblemContainer: {
