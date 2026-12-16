@@ -8,7 +8,6 @@ import {
   Modal,
   RefreshControl,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -27,11 +26,29 @@ function addDaysYmd(baseYmd, days) {
   return d.toISOString().slice(0, 10);
 }
 
+const INSTALLMENT_FREQUENCIES = [
+  { key: 'MONTHLY', label: 'Monthly', subtitle: 'Every 1 mo', stepMonths: 1, defaultCount: 6, titlePrefix: 'Month' },
+  { key: 'QUARTERLY', label: 'Quarterly', subtitle: 'Every 3 mo', stepMonths: 3, defaultCount: 4, titlePrefix: 'Quarter' },
+  { key: 'TRI_ANNUALLY', label: 'Tri-Annually', subtitle: 'Every 4 mo', stepMonths: 4, defaultCount: 3, titlePrefix: 'Tri-Annual' },
+  { key: 'BI_ANNUALLY', label: 'Bi-Annually', subtitle: 'Every 6 mo', stepMonths: 6, defaultCount: 2, titlePrefix: 'Half-Year' },
+];
+
+function getFrequencyConfig(freqKey) {
+  return INSTALLMENT_FREQUENCIES.find((f) => f.key === freqKey) || INSTALLMENT_FREQUENCIES[0];
+}
+
 function addMonthsYmd(baseYmd, months) {
-  const d = new Date((baseYmd || todayYmd()) + 'T00:00:00');
-  if (isNaN(d.getTime())) return todayYmd();
-  d.setMonth(d.getMonth() + months);
-  return d.toISOString().slice(0, 10);
+  const parts = String(baseYmd || todayYmd()).split('-').map((n) => parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return todayYmd();
+  const [y, m, d] = parts;
+  const totalMonths = y * 12 + (m - 1) + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
+  const maxDay = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, maxDay);
+  const mm = String(targetMonthIndex + 1).padStart(2, '0');
+  const dd = String(clampedDay).padStart(2, '0');
+  return `${targetYear}-${mm}-${dd}`;
 }
 
 function BrandingHeaderStrip({ serverUrl, instituteMeta, onEditBranding }) {
@@ -185,6 +202,7 @@ export function TeacherBillingScreen({
   const [totalFee, setTotalFee] = useState('');
   const [discount, setDiscount] = useState('0');
   const [paymentMode, setPaymentMode] = useState('FULL'); // 'FULL' | 'INSTALLMENT'
+  const [installmentFreq, setInstallmentFreq] = useState('MONTHLY');
   const [downPayment, setDownPayment] = useState('0');
   const [splitCount, setSplitCount] = useState('3');
   const [firstDueDate, setFirstDueDate] = useState(addDaysYmd(todayYmd(), 30));
@@ -236,11 +254,18 @@ export function TeacherBillingScreen({
     fetchPlans();
   }, [fetchPlans]);
 
+  const handleSelectFrequency = (freqKey) => {
+    setInstallmentFreq(freqKey);
+    const cfg = getFrequencyConfig(freqKey);
+    setSplitCount(String(cfg.defaultCount));
+  };
+
   const buildAutoInstallments = () => {
     const net = Math.max(0, (parseFloat(totalFee) || 0) - (parseFloat(discount) || 0));
     const down = Math.max(0, parseFloat(downPayment) || 0);
     const rem = Math.max(0, net - down);
     if (rem <= 0.01) return [];
+    const cfg = getFrequencyConfig(installmentFreq);
     const cnt = Math.max(1, Math.min(24, parseInt(splitCount || '1', 10)));
     const each = Math.floor((rem / cnt) * 100) / 100;
     let acc = 0;
@@ -249,9 +274,9 @@ export function TeacherBillingScreen({
       const amt = i === cnt - 1 ? Math.round((rem - acc) * 100) / 100 : each;
       acc += amt;
       rows.push({
-        title: `Installment ${i + 1}`,
+        title: `${cfg.titlePrefix} ${i + 1}`,
         amount: amt,
-        due_date: addMonthsYmd(firstDueDate || todayYmd(), i),
+        due_date: addMonthsYmd(firstDueDate || todayYmd(), i * cfg.stepMonths),
       });
     }
     return rows;
@@ -390,27 +415,6 @@ export function TeacherBillingScreen({
     Linking.openURL(url).catch(() =>
       Alert.alert('PDF Error', 'Could not open PDF viewer on this device.')
     );
-  };
-
-  const shareReceipt = async (plan, receipt) => {
-    const path =
-      receipt.pdf_url ||
-      `/api/institutes/${instituteCode}/billing/plans/${plan.id}/receipts/${receipt.id}/pdf`;
-    const text = [
-      `${instituteName || instituteCode.toUpperCase()} - COURSE FEE PAYSLIP`,
-      `Receipt No: ${receipt.receipt_no}`,
-      `Student: ${plan.student_name} (#${plan.student_id})`,
-      `Course: ${plan.course_name}`,
-      `Amount Paid: ₹${Number(receipt.amount_paid).toLocaleString()}`,
-      `Date: ${receipt.payment_date} • Mode: ${receipt.payment_method}`,
-      `Total Paid: ₹${Number(plan.total_paid).toLocaleString()} / ₹${Number(plan.net_fee).toLocaleString()}`,
-      `Remaining Balance: ₹${Number(plan.balance_due).toLocaleString()}`,
-      `Status: ${plan.paid_in_full ? 'PAID IN FULL' : 'INSTALLMENT'}`,
-      `PDF Receipt: ${serverUrl}${path}`,
-    ].join('\n');
-    try {
-      await Share.share({ message: text });
-    } catch (e) {}
   };
 
   const selectedStudentObj = (allStudents || []).find(
@@ -607,6 +611,23 @@ export function TeacherBillingScreen({
 
           {paymentMode === 'INSTALLMENT' && (
             <View style={styles.subBox}>
+              <Text style={styles.fieldLbl}>INSTALLMENT FREQUENCY</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                {INSTALLMENT_FREQUENCIES.map((freq) => {
+                  const active = installmentFreq === freq.key;
+                  return (
+                    <TouchableOpacity
+                      key={freq.key}
+                      style={[styles.chip, active && styles.chipActive]}
+                      onPress={() => handleSelectFrequency(freq.key)}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {freq.label} ({freq.subtitle})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
               <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLbl}>PAID TODAY (₹)</Text>
@@ -634,6 +655,45 @@ export function TeacherBillingScreen({
                 value={firstDueDate}
                 onChangeText={setFirstDueDate}
               />
+              {(() => {
+                const previewRows = buildAutoInstallments();
+                if (previewRows.length === 0) {
+                  return (
+                    <Text style={{ fontSize: 11, color: '#059669', fontWeight: '700' }}>
+                      Enter total fee above paid-today amount to preview scheduled installments.
+                    </Text>
+                  );
+                }
+                return (
+                  <View style={{ marginTop: 4, gap: 4 }}>
+                    <Text style={styles.fieldLbl}>
+                      SCHEDULE PREVIEW ({previewRows.length} × {getFrequencyConfig(installmentFreq).label.toUpperCase()})
+                    </Text>
+                    {previewRows.map((row, idx) => (
+                      <View
+                        key={idx}
+                        style={{
+                          flexDirection: 'row',
+                          justifyContent: 'space-between',
+                          backgroundColor: '#FFFFFF',
+                          borderWidth: 1,
+                          borderColor: '#E2E8F0',
+                          borderRadius: 8,
+                          paddingHorizontal: 9,
+                          paddingVertical: 6,
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155' }}>
+                          {row.title} • {row.due_date}
+                        </Text>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#4F46E5' }}>
+                          ₹{Number(row.amount).toLocaleString()}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                );
+              })()}
             </View>
           )}
 
@@ -763,13 +823,7 @@ export function TeacherBillingScreen({
                       style={styles.pdfBtnSmall}
                       onPress={() => openReceiptPdf(p, r)}
                     >
-                      <Text style={styles.pdfBtnSmallTxt}>PDF</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.receiptChip}
-                      onPress={() => shareReceipt(p, r)}
-                    >
-                      <Text style={styles.receiptChipText}>Share</Text>
+                      <Text style={styles.pdfBtnSmallTxt}>Download PDF</Text>
                     </TouchableOpacity>
                   </View>
                 ))}
@@ -1011,24 +1065,6 @@ export function TeacherPayrollScreen({
     );
   };
 
-  const sharePayslip = async (p) => {
-    const text = [
-      `${instituteName || instituteCode.toUpperCase()} - FACULTY SALARY PAYSLIP`,
-      `Payslip No: ${p.payslip_no}`,
-      `Faculty: ${p.teacher_name} (${p.teacher_phone})`,
-      `Month: ${p.pay_month}`,
-      `Base Salary: ₹${Number(p.base_salary).toLocaleString()}`,
-      `Allowances: +₹${Number(p.allowances).toLocaleString()} | Bonus: +₹${Number(p.bonus).toLocaleString()}`,
-      `Deductions: -₹${Number(p.deductions).toLocaleString()}`,
-      `NET PAYABLE: ₹${Number(p.net_pay).toLocaleString()}`,
-      `Status: ${p.payment_status} (${p.payment_date} via ${p.payment_method})`,
-      `Authorized By: ${p.generated_by_name || 'Super Admin Teacher'}`,
-    ].join('\n');
-    try {
-      await Share.share({ message: text });
-    } catch (e) {}
-  };
-
   const selectedFacultyObj = (teachersList || []).find(
     (t) => Number(t.id) === Number(selectedTeacherId)
   );
@@ -1255,10 +1291,7 @@ export function TeacherPayrollScreen({
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
               <TouchableOpacity style={styles.pdfBtnSmall} onPress={() => openPayslipPdf(p)}>
-                <Text style={styles.pdfBtnSmallTxt}>PDF Payslip</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.receiptChip} onPress={() => sharePayslip(p)}>
-                <Text style={styles.receiptChipText}>Share Slip</Text>
+                <Text style={styles.pdfBtnSmallTxt}>Download PDF Payslip</Text>
               </TouchableOpacity>
               {canGenerate && p.payment_status !== 'PAID' && (
                 <TouchableOpacity style={styles.miniGreenBtn} onPress={() => handleMarkPaid(p.id)}>

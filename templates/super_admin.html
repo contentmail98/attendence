@@ -24,6 +24,37 @@
 </head>
 <body class="bg-slate-950 text-slate-100 font-sans min-h-screen selection:bg-indigo-500 selection:text-white">
 
+  <!-- Fixed Super Admin Login Gate -->
+  <div id="superAdminLoginOverlay" class="fixed inset-0 z-[100] bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-7 shadow-2xl space-y-5">
+      <div class="flex items-center gap-3">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-500 via-indigo-600 to-purple-600 flex items-center justify-center text-white shadow-lg">
+          <i class="fa-solid fa-user-shield text-xl"></i>
+        </div>
+        <div>
+          <h2 class="text-lg font-black text-white">Super Admin Login</h2>
+          <p class="text-xs text-slate-400">Authorized platform administrators only</p>
+        </div>
+      </div>
+
+      <div id="saLoginError" class="hidden bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold px-3.5 py-2.5 rounded-xl"></div>
+
+      <form onsubmit="handleSuperAdminLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-400 uppercase mb-1.5">Username</label>
+          <input id="saUsername" type="text" required autocomplete="username" placeholder="Enter username" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-400 uppercase mb-1.5">Password</label>
+          <input id="saPassword" type="password" required autocomplete="current-password" placeholder="Enter password" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <button id="saLoginBtn" type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 rounded-xl text-sm shadow-lg shadow-indigo-600/30 transition">
+          Sign In to Super Admin Hub
+        </button>
+      </form>
+    </div>
+  </div>
+
   <!-- Super Admin Header -->
   <header class="glass border-b border-slate-800 sticky top-0 z-50">
     <div class="max-w-7xl mx-auto px-6 py-4 flex flex-wrap justify-between items-center gap-4">
@@ -49,6 +80,9 @@
         </div>
         <button onclick="init()" class="text-xs text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl border border-slate-700 transition">
           <i class="fa-solid fa-rotate-right"></i>
+        </button>
+        <button id="btnSuperLogout" onclick="handleSuperAdminLogout()" class="hidden text-xs font-bold text-rose-300 hover:text-white bg-rose-500/15 hover:bg-rose-600 px-3 py-2 rounded-xl border border-rose-500/30 transition">
+          <i class="fa-solid fa-right-from-bracket mr-1"></i> Logout
         </button>
       </div>
     </div>
@@ -355,7 +389,87 @@
     const API_BASE = window.location.origin;
     let allInstitutes = [];
 
+    function getSuperAdminToken() {
+      return sessionStorage.getItem('super_admin_token') || '';
+    }
+
+    function setSuperAdminToken(tok) {
+      if (tok) sessionStorage.setItem('super_admin_token', tok);
+      else sessionStorage.removeItem('super_admin_token');
+    }
+
+    function showSuperAdminLogin(errMsg = '') {
+      document.getElementById('superAdminLoginOverlay').classList.remove('hidden');
+      document.getElementById('btnSuperLogout').classList.add('hidden');
+      const errEl = document.getElementById('saLoginError');
+      if (errMsg) {
+        errEl.innerText = errMsg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    }
+
+    function hideSuperAdminLogin() {
+      document.getElementById('superAdminLoginOverlay').classList.add('hidden');
+      document.getElementById('btnSuperLogout').classList.remove('hidden');
+      document.getElementById('saLoginError').classList.add('hidden');
+    }
+
+    async function superAdminFetch(url, options = {}) {
+      const headers = Object.assign({}, options.headers || {}, {
+        'X-Super-Admin-Token': getSuperAdminToken(),
+      });
+      const res = await fetch(url, Object.assign({}, options, { headers }));
+      if (res.status === 401) {
+        setSuperAdminToken('');
+        showSuperAdminLogin('Session expired or unauthorized. Please sign in.');
+      }
+      return res;
+    }
+
+    async function handleSuperAdminLogin(e) {
+      e.preventDefault();
+      const username = document.getElementById('saUsername').value.trim();
+      const password = document.getElementById('saPassword').value;
+      const btn = document.getElementById('saLoginBtn');
+      btn.disabled = true;
+      btn.innerText = 'Signing in...';
+      try {
+        const res = await fetch(`${API_BASE}/api/super-admin/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.token) {
+          showSuperAdminLogin(data.detail || 'Invalid username or password.');
+          return;
+        }
+        setSuperAdminToken(data.token);
+        document.getElementById('saPassword').value = '';
+        hideSuperAdminLogin();
+        await init();
+      } catch (err) {
+        showSuperAdminLogin('Unable to connect to server.');
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'Sign In to Super Admin Hub';
+      }
+    }
+
+    function handleSuperAdminLogout() {
+      setSuperAdminToken('');
+      allInstitutes = [];
+      showSuperAdminLogin('');
+    }
+
     async function init() {
+      if (!getSuperAdminToken()) {
+        showSuperAdminLogin();
+        return;
+      }
+      hideSuperAdminLogin();
       await Promise.all([
         fetchInstitutes(),
         fetchSuperStats(),
@@ -364,7 +478,8 @@
 
     async function fetchInstitutes() {
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/institutes`);
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/institutes`);
+        if (!res.ok) return;
         allInstitutes = await res.json();
         renderTable(allInstitutes);
         renderQuickPortals(allInstitutes);
@@ -529,7 +644,7 @@
       }
 
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/institutes`, {
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/institutes`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code, name, contact_person, contact_phone, address })
@@ -551,7 +666,8 @@
 
     async function fetchSuperStats() {
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/stats`);
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/stats`);
+        if (!res.ok) return;
         const stats = await res.json();
         document.getElementById('statTotalInstitutes').innerText = stats.total_institutes || 0;
         document.getElementById('statTotalStudents').innerText = stats.total_students || 0;
@@ -570,7 +686,7 @@
       if (newDate === null) return;
 
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${code}/integration-date`, {
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/institutes/${code}/integration-date`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ integration_date: newDate.trim() || null })
@@ -593,7 +709,7 @@
       }
 
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${code}`, {
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/institutes/${code}`, {
           method: 'DELETE'
         });
 
@@ -698,7 +814,7 @@
         reset_device: document.getElementById('paResetDevice').checked,
       };
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin`, {
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -721,7 +837,7 @@
     async function handleGenerateOtp() {
       if (!currentPaCode) return;
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin/generate-otp`, { method: 'POST' });
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin/generate-otp`, { method: 'POST' });
         const data = await res.json();
         if (!res.ok) {
           alert(data.detail || 'Failed to generate OTP');
@@ -738,7 +854,7 @@
     async function handleResetBoundDevice() {
       if (!currentPaCode || !confirm('Unbind the currently locked device? The next login with the OTP will bind the new phone.')) return;
       try {
-        const res = await fetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin/reset-device`, { method: 'POST' });
+        const res = await superAdminFetch(`${API_BASE}/api/super-admin/institutes/${currentPaCode}/payroll-admin/reset-device`, { method: 'POST' });
         const data = await res.json();
         if (!res.ok) {
           alert(data.detail || 'Failed to reset device');

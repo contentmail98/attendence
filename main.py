@@ -51,8 +51,11 @@ from database import (
 from auth_security import (
     generate_six_digit_otp,
     issue_session_token,
+    issue_super_admin_token,
+    require_super_admin_session,
     serialize_institute_meta,
     serialize_teacher_summary,
+    verify_super_admin_credentials,
 )
 from portal_finance_routes import (
     router as portal_finance_router,
@@ -175,6 +178,11 @@ def _deduplicate_punches_by_buffer(items, get_record=lambda x: x, buffer_minutes
 # ---------------------------------------------------------
 # Pydantic Schemas
 # ---------------------------------------------------------
+class SuperAdminLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
 class InstituteCreate(BaseModel):
     code: str
     name: str
@@ -557,8 +565,19 @@ def legacy_all_students(db: Session = Depends(get_db)):
 # ---------------------------------------------------------
 # Super Admin APIs
 # ---------------------------------------------------------
+@app.post("/api/super-admin/login")
+def super_admin_login(req: SuperAdminLoginRequest, db: Session = Depends(get_db)):
+    if not verify_super_admin_credentials(req.username, req.password):
+        raise HTTPException(status_code=401, detail="Invalid Super Admin username or password.")
+    token = issue_super_admin_token(db)
+    return {"status": "ok", "token": token, "username": req.username.strip()}
+
+
 @app.get("/api/super-admin/institutes")
-def list_institutes(db: Session = Depends(get_db)):
+def list_institutes(
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
     institutes = db.query(Institute).all()
     results = []
     for inst in institutes:
@@ -599,7 +618,11 @@ def list_institutes(db: Session = Depends(get_db)):
 
 
 @app.post("/api/super-admin/institutes")
-def create_institute(data: InstituteCreate, db: Session = Depends(get_db)):
+def create_institute(
+    data: InstituteCreate,
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
     code = data.code.lower().strip()
     existing = db.query(Institute).filter(Institute.code == code).first()
     if existing:
@@ -619,7 +642,11 @@ def create_institute(data: InstituteCreate, db: Session = Depends(get_db)):
 
 
 @app.delete("/api/super-admin/institutes/{institute_code}")
-def delete_institute(institute_code: str, db: Session = Depends(get_db)):
+def delete_institute(
+    institute_code: str,
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
     code = institute_code.lower().strip()
     inst = db.query(Institute).filter(Institute.code == code).first()
     if not inst:
@@ -648,7 +675,10 @@ def delete_institute(institute_code: str, db: Session = Depends(get_db)):
 
 
 @app.get("/api/super-admin/stats")
-def get_super_admin_stats(db: Session = Depends(get_db)):
+def get_super_admin_stats(
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
     now = get_ist_now()
     start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     return {
@@ -663,7 +693,12 @@ def get_super_admin_stats(db: Session = Depends(get_db)):
 
 
 @app.put("/api/super-admin/institutes/{institute_code}/integration-date")
-def set_integration_date(institute_code: str, request_body: dict, db: Session = Depends(get_db)):
+def set_integration_date(
+    institute_code: str,
+    request_body: dict,
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
     """Set the integration date for an institute. Only attendance records on or after this date will be shown."""
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:

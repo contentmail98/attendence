@@ -21,6 +21,7 @@ from auth_security import (
     hash_pin,
     issue_session_token,
     require_payroll_admin_session,
+    require_super_admin_session,
     require_teacher_session,
     serialize_institute_meta,
     serialize_teacher_summary,
@@ -428,6 +429,7 @@ def start_fee_reminder_scheduler() -> None:
 def assign_payroll_admin(
     institute_code: str,
     req: PayrollAdminAssignRequest,
+    _: str = Depends(require_super_admin_session),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -511,7 +513,11 @@ def assign_payroll_admin(
 
 
 @router.post("/api/super-admin/institutes/{institute_code}/payroll-admin/generate-otp")
-def generate_super_admin_otp(institute_code: str, db: Session = Depends(get_db)):
+def generate_super_admin_otp(
+    institute_code: str,
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
     inst = _get_institute_or_404(db, institute_code)
     target = (
         db.query(Teacher)
@@ -543,7 +549,11 @@ def generate_super_admin_otp(institute_code: str, db: Session = Depends(get_db))
 
 
 @router.post("/api/super-admin/institutes/{institute_code}/payroll-admin/reset-device")
-def reset_payroll_admin_device(institute_code: str, db: Session = Depends(get_db)):
+def reset_payroll_admin_device(
+    institute_code: str,
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
     inst = _get_institute_or_404(db, institute_code)
     target = (
         db.query(Teacher)

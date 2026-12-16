@@ -101,34 +101,6 @@
 
     <!-- ================= TAB 1: OVERVIEW & LIVE PUNCHES ================= -->
     <div id="section_overview" class="space-y-8">
-      
-      <!-- Biometric Webhook URL Banner -->
-      <div class="bg-gradient-to-r from-indigo-900 via-indigo-800 to-purple-900 rounded-2xl p-5 text-white shadow-md flex flex-wrap items-center justify-between gap-4">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-            <h3 class="text-sm font-bold flex items-center gap-2">
-              Hikvision Biometric Webhook Endpoint
-            </h3>
-          </div>
-          <p class="text-xs text-indigo-200">
-            Configure this center's terminal under <span class="font-mono text-white bg-black/20 px-1 py-0.5 rounded">Network &rarr; Advanced &rarr; Alarm Server</span>:
-          </p>
-          <div class="flex items-center gap-2 mt-2">
-            <div id="webhookBox" class="font-mono text-xs bg-black/40 px-3.5 py-1.5 rounded-xl text-emerald-300 border border-white/10 select-all truncate max-w-xl">
-              Loading webhook...
-            </div>
-            <button onclick="copyWebhook()" class="px-2.5 py-1.5 bg-white/15 hover:bg-white/25 rounded-xl text-xs font-semibold transition" title="Copy URL">
-              <i class="fa-solid fa-copy"></i>
-            </button>
-          </div>
-        </div>
-        <div class="bg-white/10 px-4 py-3 rounded-2xl text-center border border-white/10">
-          <p class="text-[11px] uppercase font-bold text-indigo-200">Biometric Terminal</p>
-          <p class="text-xs font-semibold text-emerald-300 mt-0.5"><i class="fa-solid fa-circle-check"></i> Connected & Active</p>
-        </div>
-      </div>
-
       <!-- Stats Row -->
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
@@ -967,6 +939,15 @@
                 </div>
 
                 <div id="billInstallmentBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                  <div>
+                    <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Installment Frequency</label>
+                    <select id="bill_frequency" onchange="onBillingFrequencyChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold">
+                      <option value="MONTHLY">Monthly (Every 1 Month)</option>
+                      <option value="QUARTERLY">Quarterly (Every 3 Months)</option>
+                      <option value="TRI_ANNUALLY">Tri-Annually (Every 4 Months)</option>
+                      <option value="BI_ANNUALLY">Bi-Annually (Every 6 Months)</option>
+                    </select>
+                  </div>
                   <div class="grid grid-cols-3 gap-2">
                     <div>
                       <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Paid Today (₹)</label>
@@ -974,7 +955,7 @@
                     </div>
                     <div>
                       <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">No. Installments</label>
-                      <input id="bill_split_count" type="number" min="1" max="24" value="3" onchange="refreshBillSplitPreview()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                      <input id="bill_split_count" type="number" min="1" max="24" value="3" onchange="refreshBillSplitPreview()" oninput="refreshBillSplitPreview()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
                     </div>
                     <div>
                       <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">First Due Date</label>
@@ -1571,8 +1552,6 @@
 
     async function init() {
       document.getElementById('instituteCodeBadge').innerText = instituteCode.toUpperCase();
-      const webhookUrl = `${window.location.origin}/api/institutes/${instituteCode}/events`;
-      document.getElementById('webhookBox').innerText = webhookUrl;
 
       await Promise.all([
         fetchInstituteMeta(),
@@ -2691,13 +2670,6 @@
       document.getElementById('statConnected').innerText = connected;
     }
 
-    function copyWebhook() {
-      const url = document.getElementById('webhookBox').innerText;
-      navigator.clipboard.writeText(url).then(() => {
-        alert('Copied Hikvision Webhook URL:\n' + url);
-      });
-    }
-
     function escapeHtml(str) {
       if (!str) return '';
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -2864,10 +2836,41 @@
       if (mode === 'INSTALLMENT') refreshBillSplitPreview();
     }
 
+    const BILL_FREQUENCIES = {
+      MONTHLY: { stepMonths: 1, defaultCount: 6, titlePrefix: 'Month' },
+      QUARTERLY: { stepMonths: 3, defaultCount: 4, titlePrefix: 'Quarter' },
+      TRI_ANNUALLY: { stepMonths: 4, defaultCount: 3, titlePrefix: 'Tri-Annual' },
+      BI_ANNUALLY: { stepMonths: 6, defaultCount: 2, titlePrefix: 'Half-Year' },
+    };
+
+    function addMonthsYmdPortal(baseYmd, months) {
+      const parts = String(baseYmd || new Date().toISOString().slice(0, 10)).split('-').map(n => parseInt(n, 10));
+      if (parts.length !== 3 || parts.some(n => Number.isNaN(n))) return new Date().toISOString().slice(0, 10);
+      const [y, m, d] = parts;
+      const totalMonths = y * 12 + (m - 1) + months;
+      const targetYear = Math.floor(totalMonths / 12);
+      const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
+      const maxDay = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
+      const clampedDay = Math.min(d, maxDay);
+      const mm = String(targetMonthIndex + 1).padStart(2, '0');
+      const dd = String(clampedDay).padStart(2, '0');
+      return `${targetYear}-${mm}-${dd}`;
+    }
+
+    function onBillingFrequencyChange() {
+      const freqKey = document.getElementById('bill_frequency')?.value || 'MONTHLY';
+      const cfg = BILL_FREQUENCIES[freqKey] || BILL_FREQUENCIES.MONTHLY;
+      const countEl = document.getElementById('bill_split_count');
+      if (countEl) countEl.value = String(cfg.defaultCount);
+      refreshBillSplitPreview();
+    }
+
     function refreshBillSplitPreview() {
       const total = parseFloat(document.getElementById('bill_total_fee').value) || 0;
       const disc = parseFloat(document.getElementById('bill_discount').value) || 0;
       const down = parseFloat(document.getElementById('bill_down_payment').value) || 0;
+      const freqKey = document.getElementById('bill_frequency')?.value || 'MONTHLY';
+      const cfg = BILL_FREQUENCIES[freqKey] || BILL_FREQUENCIES.MONTHLY;
       const count = Math.max(1, Math.min(24, parseInt(document.getElementById('bill_split_count').value || '1', 10)));
       const firstDueStr = document.getElementById('bill_first_due').value || new Date().toISOString().slice(0, 10);
       const rem = Math.max(0, total - disc - down);
@@ -2879,16 +2882,13 @@
       const perAmt = Math.floor((rem / count) * 100) / 100;
       let running = 0;
       const rows = [];
-      const baseDate = new Date(firstDueStr + 'T00:00:00');
       for (let i = 0; i < count; i++) {
         const amt = i === count - 1 ? Math.round((rem - running) * 100) / 100 : perAmt;
         running += amt;
-        const d = new Date(baseDate.getTime());
-        d.setMonth(d.getMonth() + i);
-        const iso = d.toISOString().slice(0, 10);
+        const iso = addMonthsYmdPortal(firstDueStr, i * cfg.stepMonths);
         rows.push(`
           <div class="grid grid-cols-12 gap-1.5 items-center text-[11px]">
-            <input type="text" class="bill-inst-title col-span-5 px-2 py-1 rounded border border-slate-300 bg-white" value="Installment ${i + 1}" />
+            <input type="text" class="bill-inst-title col-span-5 px-2 py-1 rounded border border-slate-300 bg-white" value="${cfg.titlePrefix} ${i + 1}" />
             <input type="number" step="0.01" class="bill-inst-amt col-span-3 px-2 py-1 rounded border border-slate-300 bg-white font-bold" value="${amt}" />
             <input type="date" class="bill-inst-due col-span-4 px-2 py-1 rounded border border-slate-300 bg-white" value="${iso}" />
           </div>

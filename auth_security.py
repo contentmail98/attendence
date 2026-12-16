@@ -249,3 +249,38 @@ def require_payroll_admin_session(
             detail="Only the Super Admin-assigned Teacher can generate or manage faculty payslips.",
         )
     return teacher
+
+
+SUPER_ADMIN_USERNAME = os.getenv("SUPER_ADMIN_USERNAME", "sysadmin")
+SUPER_ADMIN_PASSWORD = os.getenv("SUPER_ADMIN_PASSWORD", "systemadmin")
+SUPER_ADMIN_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
+
+
+def verify_super_admin_credentials(username: str, password: str) -> bool:
+    u_ok = hmac.compare_digest((username or "").strip(), SUPER_ADMIN_USERNAME)
+    p_ok = hmac.compare_digest(password or "", SUPER_ADMIN_PASSWORD)
+    return u_ok and p_ok
+
+
+def issue_super_admin_token(db: Session) -> str:
+    payload = {
+        "role": "super_admin",
+        "username": SUPER_ADMIN_USERNAME,
+        "exp": int(time.time()) + SUPER_ADMIN_TTL_SECONDS,
+    }
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    body = _b64url_encode(raw)
+    sig = hmac.new(get_signing_secret(db), body.encode("ascii"), hashlib.sha256).digest()
+    return f"{body}.{_b64url_encode(sig)}"
+
+
+def require_super_admin_session(
+    x_super_admin_token: Optional[str] = Header(default=None, alias="X-Super-Admin-Token"),
+    db: Session = Depends(get_db),
+) -> str:
+    if not x_super_admin_token:
+        raise HTTPException(status_code=401, detail="Super Admin login required.")
+    claims = verify_session_token(db, x_super_admin_token)
+    if not claims or claims.get("role") != "super_admin":
+        raise HTTPException(status_code=401, detail="Invalid or expired Super Admin session.")
+    return str(claims.get("username") or SUPER_ADMIN_USERNAME)

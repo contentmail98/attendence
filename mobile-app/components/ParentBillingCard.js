@@ -4,7 +4,6 @@ import {
   Linking,
   Modal,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -30,23 +29,6 @@ export default function ParentBillingCard({
   const upcoming = billing.upcoming_due;
   const showDueCountdown = !!(upcoming && upcoming.show_on_landing);
   const urgent = !!(upcoming && upcoming.days_remaining <= 3);
-
-  const handleShareReceipt = async (plan, receipt) => {
-    const msg = [
-      `${instituteName || 'Coaching Institute'} - Course Fee Payslip`,
-      `Receipt No: ${receipt.receipt_no}`,
-      `Student: ${billing.student_name} (#${billing.student_id})`,
-      `Course: ${plan.course_name}`,
-      `Amount Paid: ₹${Number(receipt.amount_paid).toLocaleString()}`,
-      `Payment Date: ${receipt.payment_date} (${receipt.payment_method})`,
-      `Total Paid: ₹${Number(plan.total_paid).toLocaleString()} / ₹${Number(plan.net_fee).toLocaleString()}`,
-      `Balance Remaining: ₹${Number(plan.balance_due).toLocaleString()}`,
-      `Status: ${plan.paid_in_full ? 'PAID IN FULL' : 'INSTALLMENT'}`,
-    ].join('\n');
-    try {
-      await Share.share({ message: msg });
-    } catch (e) {}
-  };
 
   return (
     <>
@@ -196,15 +178,9 @@ export default function ParentBillingCard({
                                 );
                               }}
                             >
-                              <Text style={styles.shareBtnText}>PDF</Text>
+                              <Text style={styles.shareBtnText}>Download PDF</Text>
                             </TouchableOpacity>
                           )}
-                          <TouchableOpacity
-                            style={styles.shareBtn}
-                            onPress={() => handleShareReceipt(plan, rcpt)}
-                          >
-                            <Text style={styles.shareBtnText}>Share</Text>
-                          </TouchableOpacity>
                         </View>
                       ))}
                     </View>
