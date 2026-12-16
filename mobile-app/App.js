@@ -5815,6 +5815,7 @@ export default function App() {
                   instituteMeta={instituteMeta}
                   teacherToken={teacherSessionToken}
                   allStudents={allStudents}
+                  instituteClasses={instituteClasses}
                   onEditBranding={() => {
                     setBrandingFirstTimePrompt(false);
                     setBrandingModalVisible(true);

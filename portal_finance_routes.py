@@ -2148,7 +2148,8 @@ def download_course_receipt_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'inline; filename="Receipt_{receipt.receipt_no}.pdf"',
+            "Content-Disposition": f'attachment; filename="Receipt_{receipt.receipt_no}.pdf"',
+            "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         },
     )
@@ -2182,7 +2183,8 @@ def download_faculty_payslip_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'inline; filename="Payslip_{slip.payslip_no}.pdf"',
+            "Content-Disposition": f'attachment; filename="Payslip_{slip.payslip_no}.pdf"',
+            "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         },
     )

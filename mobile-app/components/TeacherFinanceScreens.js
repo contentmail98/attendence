@@ -165,6 +165,7 @@ export function TeacherBillingScreen({
   instituteMeta,
   teacherToken,
   allStudents,
+  instituteClasses = [],
   onEditBranding,
   onAuthInvalid,
 }) {
@@ -178,6 +179,7 @@ export function TeacherBillingScreen({
   const [selectedStudentId, setSelectedStudentId] = useState(
     allStudents[0]?.student_id || ''
   );
+  const [courseSelection, setCourseSelection] = useState('');
   const [courseName, setCourseName] = useState('');
   const [admissionDate, setAdmissionDate] = useState(todayYmd());
   const [totalFee, setTotalFee] = useState('');
@@ -415,6 +417,39 @@ export function TeacherBillingScreen({
     (s) => String(s.student_id) === String(selectedStudentId)
   );
 
+  const courseDropdownOptions = (() => {
+    const opts = [];
+    const seen = new Set();
+    (instituteClasses || []).forEach((cls) => {
+      const n = (cls.name || '').trim();
+      if (!n || seen.has(n.toLowerCase())) return;
+      seen.add(n.toLowerCase());
+      opts.push({
+        value: n,
+        label: n,
+        subLabel: cls.description
+          ? `${cls.description} (${cls.student_count || 0} students)`
+          : `${cls.student_count || 0} enrolled students`,
+      });
+    });
+    (plans || []).forEach((p) => {
+      const n = (p.course_name || '').trim();
+      if (!n || seen.has(n.toLowerCase())) return;
+      seen.add(n.toLowerCase());
+      opts.push({
+        value: n,
+        label: n,
+        subLabel: 'Previously billed course',
+      });
+    });
+    opts.push({
+      value: '__CUSTOM__',
+      label: '+ Custom Course Name (Type Manually)',
+      subLabel: 'Enter any custom batch or program title',
+    });
+    return opts;
+  })();
+
   return (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
@@ -494,19 +529,43 @@ export function TeacherBillingScreen({
             onSelect={(sid) => {
               setSelectedStudentId(sid);
               const matched = allStudents.find((x) => String(x.student_id) === String(sid));
-              if (matched?.grade && !courseName.trim()) {
+              if (matched?.grade) {
+                setCourseSelection(matched.grade);
                 setCourseName(matched.grade);
               }
             }}
           />
 
-          <Text style={styles.fieldLbl}>COURSE NAME *</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. Class 12 JEE Target 2026"
-            value={courseName}
-            onChangeText={setCourseName}
+          <SearchableSelector
+            label="COURSE NAME *"
+            placeholder="Select Course / Class Name..."
+            searchPlaceholder="Search course or class..."
+            selectedValue={courseSelection}
+            valueLabel={
+              courseSelection === '__CUSTOM__'
+                ? courseName || 'Custom Course Name'
+                : courseName
+            }
+            options={courseDropdownOptions}
+            onSelect={(val) => {
+              if (val === '__CUSTOM__') {
+                setCourseSelection('__CUSTOM__');
+                setCourseName('');
+              } else {
+                setCourseSelection(val);
+                setCourseName(val);
+              }
+            }}
           />
+
+          {(courseSelection === '__CUSTOM__' || courseDropdownOptions.length <= 1) && (
+            <TextInput
+              style={styles.input}
+              placeholder="Enter custom course name (e.g. JEE Target 2026)"
+              value={courseName}
+              onChangeText={setCourseName}
+            />
+          )}
 
           <View style={styles.twoCol}>
             <View style={{ flex: 1 }}>

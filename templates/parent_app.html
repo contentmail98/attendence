@@ -469,6 +469,24 @@
       }
     }
 
+    async function downloadParentReceiptPdf(url, filename) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) { alert('Unable to download PDF receipt.'); return; }
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename || 'Receipt.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      } catch (e) {
+        alert('Network error downloading PDF.');
+      }
+    }
+
     function openParentBillingModal() {
       if (!currentParentBilling || !currentParentBilling.has_billing) return;
       document.getElementById('parentBillingModalSub').innerText = `${currentParentBilling.student_name} • Paid ₹${Number(currentParentBilling.total_paid).toLocaleString()} / ₹${Number(currentParentBilling.total_fee).toLocaleString()}`;
@@ -492,7 +510,7 @@
                   <span>${escapeHtml(r.receipt_no)} • ${escapeHtml(r.payment_date)} (${escapeHtml(r.payment_method)})</span>
                   <div class="flex items-center gap-2">
                     <span>₹${Number(r.amount_paid).toLocaleString()}</span>
-                    ${r.pdf_url ? `<a href="${r.pdf_url}?parent_phone=${encodeURIComponent(currentPhone)}" target="_blank" class="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">PDF</a>` : ''}
+                    ${r.pdf_url ? `<button onclick="downloadParentReceiptPdf('${r.pdf_url}?parent_phone=${encodeURIComponent(currentPhone)}', 'Receipt_${escapeHtml(r.receipt_no)}.pdf')" class="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">PDF</button>` : ''}
                   </div>
                 </div>
               `).join('')}
