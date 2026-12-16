@@ -1190,14 +1190,22 @@ def institute_unified_login(
         if t.is_payroll_admin:
             clean_dev_id = (req.device_id or "").strip()
             device_mismatch = bool(t.bound_device_id and clean_dev_id != t.bound_device_id)
-            otp_code = generate_six_digit_otp()
-            t.pending_otp_code = otp_code
-            t.pending_otp_expires_at = get_ist_now() + timedelta(minutes=10)
-            t.pending_otp_device_id = clean_dev_id or None
-            db.commit()
+            now = get_ist_now()
+
+            has_valid_admin_otp = bool(
+                t.pending_otp_code
+                and t.pending_otp_expires_at
+                and t.pending_otp_expires_at.replace(tzinfo=None) >= now
+                and t.pending_otp_device_id is None
+            )
 
             pushed_to_trusted = False
-            if t.trusted_push_token:
+            if t.trusted_push_token and not has_valid_admin_otp:
+                otp_code = generate_six_digit_otp()
+                t.pending_otp_code = otp_code
+                t.pending_otp_expires_at = now + timedelta(minutes=10)
+                t.pending_otp_device_id = clean_dev_id or None
+                db.commit()
                 pushed_to_trusted = send_expo_push_notification(
                     token=t.trusted_push_token,
                     title=f"🔐 Security OTP • {inst.name}",
@@ -1207,6 +1215,12 @@ def institute_unified_login(
                     ),
                     data={"type": "payroll_admin_otp", "institute_code": inst.code},
                 )
+            elif not has_valid_admin_otp:
+                # Ensure a fresh pending OTP exists only when no Super Admin OTP is currently active
+                t.pending_otp_code = generate_six_digit_otp()
+                t.pending_otp_expires_at = now + timedelta(minutes=10)
+                t.pending_otp_device_id = clean_dev_id or None
+                db.commit()
 
             if device_mismatch:
                 hint = (

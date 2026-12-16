@@ -3117,15 +3117,17 @@ export default function App() {
                         styles.textInputFull,
                         {
                           textAlign: 'center',
-                          letterSpacing: 6,
+                          letterSpacing: 4,
                           fontSize: 18,
                           fontWeight: '800',
                         },
                       ]}
-                      placeholder="••••••"
+                      placeholder="OTP / PIN"
                       placeholderTextColor="#94A3B8"
-                      keyboardType="number-pad"
-                      maxLength={8}
+                      keyboardType="default"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={32}
                       value={otpInput}
                       onChangeText={setOtpInput}
                     />

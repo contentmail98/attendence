@@ -592,8 +592,8 @@ def verify_payroll_teacher_otp(
     valid_pending = (
         bool(teacher.pending_otp_code)
         and bool(teacher.pending_otp_expires_at)
-        and teacher.pending_otp_expires_at >= now
-        and teacher.pending_otp_code == clean_otp
+        and teacher.pending_otp_expires_at.replace(tzinfo=None) >= now
+        and teacher.pending_otp_code.strip() == clean_otp
         and (
             teacher.pending_otp_device_id is None
             or not clean_dev_id
