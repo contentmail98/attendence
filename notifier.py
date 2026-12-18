@@ -8,15 +8,56 @@ Notification Service: Expo Push Notification Service with FCM V1 support.
 import logging
 import os
 import requests
-from typing import Optional
+from requests.adapters import HTTPAdapter
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("NotificationService")
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
+EXPO_BATCH_LIMIT = 100
 
 # Optional: Expo access token for authenticated requests (set EXPO_ACCESS_TOKEN env var)
 # Get from: https://expo.dev/accounts/[account]/settings/access-tokens
 EXPO_ACCESS_TOKEN = os.getenv("EXPO_ACCESS_TOKEN", "")
+
+# Reuse TCP/TLS connections to Expo across notifications to minimize latency & socket churn
+_http_session = requests.Session()
+_http_adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+_http_session.mount("https://", _http_adapter)
+
+
+def _expo_headers() -> Dict[str, str]:
+    headers = {
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip, deflate",
+        "Content-Type": "application/json",
+    }
+    if EXPO_ACCESS_TOKEN:
+        headers["Authorization"] = f"Bearer {EXPO_ACCESS_TOKEN}"
+    return headers
+
+
+def build_expo_message(
+    token: str,
+    title: str,
+    body: str,
+    data: Optional[dict] = None,
+    channel_id: str = "attendance-alerts",
+) -> Dict[str, Any]:
+    return {
+        "to": token,
+        "sound": "default",
+        "title": title,
+        "body": body,
+        "channelId": channel_id or "attendance-alerts",
+        "priority": "high",
+        "_displayInForeground": True,
+        "data": data or {},
+    }
+
+
+def is_valid_expo_token(token: Optional[str]) -> bool:
+    return bool(token and (token.startswith("ExponentPushToken") or token.startswith("ExpoPushToken")))
 
 
 def send_expo_push_notification(
@@ -36,39 +77,20 @@ def send_expo_push_notification(
         logger.warning("No push token provided — notification skipped")
         return False
 
-    is_expo_token = token.startswith("ExponentPushToken") or token.startswith("ExpoPushToken")
-    if not is_expo_token:
+    if not is_valid_expo_token(token):
         logger.warning("Token '%s...' is not a valid Expo Push Token — skipping", token[:30])
         return False
 
-    message = {
-        "to": token,
-        "sound": "default",
-        "title": title,
-        "body": body,
-        "channelId": channel_id or "attendance-alerts",
-        "priority": "high",
-        "_displayInForeground": True,
-        "data": data or {},
-    }
-
-    headers = {
-        "Accept": "application/json",
-        "Accept-Encoding": "gzip, deflate",
-        "Content-Type": "application/json",
-    }
-
-    # Include Expo access token if configured (improves rate limits and reliability)
-    if EXPO_ACCESS_TOKEN:
-        headers["Authorization"] = f"Bearer {EXPO_ACCESS_TOKEN}"
+    message = build_expo_message(token, title, body, data=data, channel_id=channel_id)
+    headers = _expo_headers()
 
     try:
-        response = requests.post(EXPO_PUSH_URL, json=message, headers=headers, timeout=8)
+        response = _http_session.post(EXPO_PUSH_URL, json=message, headers=headers, timeout=8)
         res_data = response.json()
 
         # Parse Expo's response to detect delivery errors
         ticket = res_data.get("data", {})
-        if ticket.get("status") == "error":
+        if isinstance(ticket, dict) and ticket.get("status") == "error":
             err = ticket.get("message", "Unknown error")
             details = ticket.get("details", {})
             error_type = details.get("error", "")
@@ -94,52 +116,62 @@ def send_expo_push_notification(
         return False
 
 
+def send_expo_push_messages(messages: List[Dict[str, Any]]) -> int:
+    """
+    Sends heterogeneous Expo push messages in chunks of at most EXPO_BATCH_LIMIT (100)
+    to respect Expo Push API v2 limits. Returns total queued/accepted message count.
+    """
+    valid_messages = [m for m in messages if is_valid_expo_token(m.get("to"))]
+    if not valid_messages:
+        logger.info("No valid Expo push messages to send")
+        return 0
+
+    headers = _expo_headers()
+    sent_total = 0
+
+    for idx in range(0, len(valid_messages), EXPO_BATCH_LIMIT):
+        chunk = valid_messages[idx : idx + EXPO_BATCH_LIMIT]
+        try:
+            response = _http_session.post(EXPO_PUSH_URL, json=chunk, headers=headers, timeout=12)
+            if not response.ok:
+                logger.error(
+                    "Batch push chunk (%d msgs) HTTP %s: %s",
+                    len(chunk), response.status_code, response.text[:200],
+                )
+                continue
+            res_data = response.json()
+            tickets = res_data.get("data") if isinstance(res_data, dict) else None
+            if isinstance(tickets, list):
+                ok_count = sum(1 for t in tickets if not isinstance(t, dict) or t.get("status") != "error")
+                sent_total += ok_count
+            else:
+                sent_total += len(chunk)
+        except Exception as e:
+            logger.error("Batch push chunk (%d msgs) failed: %s", len(chunk), str(e))
+
+    logger.info("Batch push complete: %d/%d messages accepted", sent_total, len(valid_messages))
+    return sent_total
+
+
 def send_expo_push_batch(
     tokens: list,
     title: str,
     body: str,
-    data: Optional[dict] = None
+    data: Optional[dict] = None,
+    channel_id: str = "attendance-alerts",
 ) -> int:
     """
-    Sends push notifications in batch to multiple Expo push tokens.
-    Returns the count of successfully queued messages.
+    Sends a single notification payload to multiple unique Expo push tokens (chunked by 100).
+    Returns the count of successfully accepted messages.
     """
-    valid_tokens = [
-        t for t in set(tokens)
-        if t and (t.startswith("ExponentPushToken") or t.startswith("ExpoPushToken"))
-    ]
-    if not valid_tokens:
+    unique_tokens = list({t for t in tokens if is_valid_expo_token(t)})
+    if not unique_tokens:
         logger.info("No valid Expo push tokens for batch send")
         return 0
 
     messages = [
-        {
-            "to": token,
-            "sound": "default",
-            "title": title,
-            "body": body,
-            "channelId": "attendance-alerts",
-            "priority": "high",
-            "_displayInForeground": True,
-            "data": data or {},
-        }
-        for token in valid_tokens
+        build_expo_message(token, title, body, data=data, channel_id=channel_id)
+        for token in unique_tokens
     ]
-
-    headers = {
-        "Accept": "application/json",
-        "Accept-Encoding": "gzip, deflate",
-        "Content-Type": "application/json",
-    }
-    if EXPO_ACCESS_TOKEN:
-        headers["Authorization"] = f"Bearer {EXPO_ACCESS_TOKEN}"
-
-    try:
-        response = requests.post(EXPO_PUSH_URL, json=messages, headers=headers, timeout=12)
-        res_data = response.json()
-        logger.info("Batch push notifications sent to %d devices: %s", len(valid_tokens), res_data)
-        return len(valid_tokens)
-    except Exception as e:
-        logger.error("Batch push failed: %s", str(e))
-        return 0
+    return send_expo_push_messages(messages)
 

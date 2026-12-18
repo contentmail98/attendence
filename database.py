@@ -43,14 +43,20 @@ if not is_sqlite:
         parsed_url = parsed_url.set(port=6543)
         engine_target = parsed_url
 
-    # Supabase Supavisor already pools connections; NullPool closes idle clients immediately
-    use_null_pool = os.getenv("DB_USE_NULL_POOL", "true").lower() == "true"
+    # Supabase Supavisor Transaction Pooler (:6543) supports high client concurrency, so
+    # keeping a small bounded QueuePool (pool_size=3, max_overflow=4) eliminates per-request
+    # TCP/TLS connection churn while staying well below free-tier connection ceilings.
+    # Session Pooler (:5432, max 15 clients) keeps NullPool by default unless overridden.
+    default_null_pool = "false" if parsed_url.port == 6543 else "true"
+    use_null_pool = os.getenv("DB_USE_NULL_POOL", default_null_pool).lower() == "true"
     if use_null_pool:
         engine_kwargs["poolclass"] = NullPool
     else:
+        default_pool_size = "3" if parsed_url.port == 6543 else "2"
+        default_overflow = "4" if parsed_url.port == 6543 else "1"
         engine_kwargs.update({
-            "pool_size": int(os.getenv("DB_POOL_SIZE", "2")),
-            "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "1")),
+            "pool_size": int(os.getenv("DB_POOL_SIZE", default_pool_size)),
+            "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", default_overflow)),
             "pool_pre_ping": True,
             "pool_recycle": 300,
             "pool_timeout": 15,
@@ -424,15 +430,26 @@ def _run_init_db():
                 except Exception as e:
                     print(f"Migration skipped [{table}.{col_name}]: {e}")
 
-        # Clean up historical duplicate attendance punches within the 5-minute debounce buffer
+        # Clean up recent duplicate attendance punches within the 5-minute debounce buffer
         # (including same-second ENTRY/EXIT bursts) and re-normalize affected days.
+        # Scoped to STARTUP_DEDUP_DAYS (default 7) to prevent full-table scans into free-tier RAM on boot.
         try:
             debounce_seconds = float(os.getenv("DEBOUNCE_MINUTES", "5.0")) * 60.0
-            rows = conn.execute(text(
-                "SELECT id, institute_id, student_id, punch_time, punch_type, is_early_exit "
-                "FROM attendance_records "
-                "ORDER BY institute_id ASC, student_id ASC, punch_time ASC, id ASC"
-            )).fetchall()
+            dedup_days = int(os.getenv("STARTUP_DEDUP_DAYS", "7"))
+            if dedup_days > 0:
+                from datetime import datetime as _dt, timedelta as _td
+                cutoff_dt = (_dt.utcnow() + _td(hours=5, minutes=30)) - _td(days=dedup_days)
+                rows = conn.execute(
+                    text(
+                        "SELECT id, institute_id, student_id, punch_time, punch_type, is_early_exit "
+                        "FROM attendance_records "
+                        "WHERE punch_time >= :cutoff "
+                        "ORDER BY institute_id ASC, student_id ASC, punch_time ASC, id ASC"
+                    ),
+                    {"cutoff": cutoff_dt},
+                ).fetchall()
+            else:
+                rows = []
 
             def _as_dt(val):
                 if isinstance(val, datetime):
@@ -497,6 +514,20 @@ def _run_init_db():
             conn.commit()
         except Exception as e:
             print(f"Attendance unique index skipped: {e}")
+
+        # Composite read indexes to avoid sequential scans on 100+ student workloads
+        perf_indexes = [
+            "CREATE INDEX IF NOT EXISTS ix_attendance_inst_punch_time ON attendance_records (institute_id, punch_time)",
+            "CREATE INDEX IF NOT EXISTS ix_attendance_inst_student_punch_time ON attendance_records (institute_id, student_id, punch_time)",
+            "CREATE INDEX IF NOT EXISTS ix_students_inst_phone ON students (institute_id, parent_phone)",
+            "CREATE INDEX IF NOT EXISTS ix_test_scores_test_id ON test_scores (test_id)",
+        ]
+        for idx_sql in perf_indexes:
+            try:
+                conn.execute(text(idx_sql))
+                conn.commit()
+            except Exception as e:
+                print(f"Perf index skipped ({idx_sql[:48]}...): {e}")
 
 
 _init_lock = threading.Lock()

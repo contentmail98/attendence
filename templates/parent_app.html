@@ -384,13 +384,25 @@
         tabs.classList.add('hidden');
       }
 
-      // Initial Fetch & Start Polling
+      // Initial Fetch & Start Visibility-Aware Polling (20s instead of 3s)
       fetchAttendance();
       fetchParentBilling();
       fetchParentTimetableImage();
 
       if (pollingInterval) clearInterval(pollingInterval);
-      pollingInterval = setInterval(fetchAttendance, 3000);
+      pollingInterval = setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          fetchAttendance();
+        }
+      }, 20000);
+      if (!window.__parentVisibilityHandlerAttached) {
+        window.__parentVisibilityHandlerAttached = true;
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && currentStudent) {
+            fetchAttendance();
+          }
+        });
+      }
     }
 
     async function fetchParentTimetableImage() {
@@ -735,6 +747,7 @@
 
     function handleLogout() {
       if (pollingInterval) clearInterval(pollingInterval);
+      pollingInterval = null;
       localStorage.removeItem('parent_portal_phone');
       currentStudent = null;
       document.getElementById('dashboardScreen').classList.add('hidden');

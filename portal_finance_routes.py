@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -1596,6 +1596,7 @@ def get_timetable_image_binary(
 async def upload_timetable_image(
     institute_code: str,
     request: Request,
+    background_tasks: BackgroundTasks,
     x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
     db: Session = Depends(get_db),
 ):
@@ -1698,12 +1699,14 @@ async def upload_timetable_image(
             q_tokens = q_tokens.filter(Student.grade == grade)
         tokens = [s[0] for s in q_tokens.distinct().all() if s[0]]
         if tokens:
-            notified = send_expo_push_batch(
+            background_tasks.add_task(
+                send_expo_push_batch,
                 tokens=tokens,
                 title=f"📅 Weekly Timetable Updated • {inst.name}",
                 body=f"{img_row.title} ({img_row.grade}) has been uploaded. Open Routine tab to view.",
                 data={"type": "TIMETABLE_IMAGE", "image_id": img_row.id},
             )
+            notified = len(tokens)
 
     return {
         "status": "ok",

@@ -14,7 +14,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, Request, Response, Depends, HTTPException, status
+from fastapi import FastAPI, Request, Response, Depends, HTTPException, status, BackgroundTasks
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -62,7 +62,13 @@ from portal_finance_routes import (
     start_fee_reminder_scheduler,
     trigger_fee_reminders_throttled,
 )
-from notifier import send_expo_push_notification, send_expo_push_batch
+from notifier import (
+    send_expo_push_notification,
+    send_expo_push_batch,
+    send_expo_push_messages,
+    build_expo_message,
+    is_valid_expo_token,
+)
 
 def format_punch_time(dt: Optional[datetime]) -> Optional[str]:
     """Formats datetime as ISO-8601 string with Indian Standard Time (+05:30) offset."""
@@ -108,21 +114,55 @@ DEBOUNCE_MINUTES = float(os.getenv("DEBOUNCE_MINUTES", "5.0"))  # 5 minutes debo
 # Per-(institute_id, student_id) lock to serialize concurrent biometric webhook bursts
 _punch_locks_guard = threading.Lock()
 _punch_locks: Dict[str, threading.Lock] = {}
+MAX_PUNCH_LOCKS = 2000
 
 
 def _get_punch_lock(institute_id: int, student_id: str) -> threading.Lock:
     key = f"{institute_id}:{student_id}"
     with _punch_locks_guard:
         if key not in _punch_locks:
+            if len(_punch_locks) >= MAX_PUNCH_LOCKS:
+                for k in list(_punch_locks.keys()):
+                    if not _punch_locks[k].locked():
+                        _punch_locks.pop(k, None)
+                        if len(_punch_locks) < MAX_PUNCH_LOCKS // 2:
+                            break
             _punch_locks[key] = threading.Lock()
         return _punch_locks[key]
 
 
-# Short-lived in-memory read cache (single-worker Procfile) to avoid redundant DB egress on polling
+# Short-lived bounded in-memory read cache (single-worker Procfile) to avoid redundant DB egress on polling
 PUNCH_CACHE_TTL_SECONDS = float(os.getenv("PUNCH_CACHE_TTL_SECONDS", "20.0"))
+MAX_CACHE_ENTRIES = 1000
 _cache_lock = threading.Lock()
 _recent_punches_cache: Dict[str, Any] = {}  # key: f"{inst_id}:{limit}" -> (expires_at, data)
 _student_attendance_cache: Dict[str, Any] = {}  # key: f"{inst_id}:{student_id}:{since}:{limit}" -> (expires_at, data)
+
+
+def _get_cached(cache_dict: Dict[str, Any], key: str) -> Optional[Any]:
+    now_ts = time.monotonic()
+    with _cache_lock:
+        cached = cache_dict.get(key)
+        if cached is None:
+            return None
+        if cached[0] > now_ts:
+            return cached[1]
+        cache_dict.pop(key, None)
+        return None
+
+
+def _set_cached(cache_dict: Dict[str, Any], key: str, value: Any) -> None:
+    now_ts = time.monotonic()
+    with _cache_lock:
+        if len(cache_dict) >= MAX_CACHE_ENTRIES and key not in cache_dict:
+            expired = [k for k, v in cache_dict.items() if v[0] <= now_ts]
+            for k in expired:
+                cache_dict.pop(k, None)
+            if len(cache_dict) >= MAX_CACHE_ENTRIES:
+                overflow = len(cache_dict) - MAX_CACHE_ENTRIES + 1
+                for k in list(cache_dict.keys())[:overflow]:
+                    cache_dict.pop(k, None)
+        cache_dict[key] = (now_ts + PUNCH_CACHE_TTL_SECONDS, value)
 
 
 def _invalidate_punch_caches(institute_id: int, student_id: Optional[str] = None):
@@ -573,24 +613,33 @@ def super_admin_login(req: SuperAdminLoginRequest, db: Session = Depends(get_db)
     return {"status": "ok", "token": token, "username": req.username.strip()}
 
 
+def _counts_by_institute(db: Session, model) -> Dict[int, int]:
+    rows = db.query(model.institute_id, func.count()).group_by(model.institute_id).all()
+    return {inst_id: cnt for inst_id, cnt in rows}
+
+
 @app.get("/api/super-admin/institutes")
 def list_institutes(
     _: str = Depends(require_super_admin_session),
     db: Session = Depends(get_db),
 ):
     institutes = db.query(Institute).all()
+    student_counts = _counts_by_institute(db, Student)
+    teacher_counts = _counts_by_institute(db, Teacher)
+    announcement_counts = _counts_by_institute(db, Announcement)
+    test_counts = _counts_by_institute(db, Test)
+    timetable_counts = _counts_by_institute(db, TimetableSlot)
+    payroll_admins: Dict[int, Teacher] = {}
+    for pa in (
+        db.query(Teacher)
+        .filter(Teacher.is_payroll_admin == True, Teacher.is_active == True)
+        .all()
+    ):
+        payroll_admins.setdefault(pa.institute_id, pa)
+
     results = []
     for inst in institutes:
-        student_count = db.query(Student).filter(Student.institute_id == inst.id).count()
-        teacher_count = db.query(Teacher).filter(Teacher.institute_id == inst.id).count()
-        announcement_count = db.query(Announcement).filter(Announcement.institute_id == inst.id).count()
-        test_count = db.query(Test).filter(Test.institute_id == inst.id).count()
-        timetable_count = db.query(TimetableSlot).filter(TimetableSlot.institute_id == inst.id).count()
-        payroll_admin = (
-            db.query(Teacher)
-            .filter(Teacher.institute_id == inst.id, Teacher.is_payroll_admin == True, Teacher.is_active == True)
-            .first()
-        )
+        payroll_admin = payroll_admins.get(inst.id)
         results.append({
             "id": inst.id,
             "code": inst.code,
@@ -598,11 +647,11 @@ def list_institutes(
             "contact_person": inst.contact_person,
             "contact_phone": inst.contact_phone,
             "address": inst.address,
-            "student_count": student_count,
-            "teacher_count": teacher_count,
-            "announcement_count": announcement_count,
-            "test_count": test_count,
-            "timetable_count": timetable_count,
+            "student_count": student_counts.get(inst.id, 0),
+            "teacher_count": teacher_counts.get(inst.id, 0),
+            "announcement_count": announcement_counts.get(inst.id, 0),
+            "test_count": test_counts.get(inst.id, 0),
+            "timetable_count": timetable_counts.get(inst.id, 0),
             "is_active": inst.is_active,
             "integration_date": inst.integration_date.strftime("%Y-%m-%d") if inst.integration_date else None,
             "payroll_admin": {
@@ -727,6 +776,7 @@ def set_integration_date(
 @app.post("/api/events")  # Fallback: defaults to first institute if called directly
 async def receive_biometric_event(
     request: Request,
+    background_tasks: BackgroundTasks,
     institute_code: str = "apex",
     db: Session = Depends(get_db)
 ):
@@ -943,8 +993,9 @@ async def receive_biometric_event(
             body = f"{student_name} has left the center at {now.strftime('%I:%M %p')}."
 
         if student and student.parent_fcm_token:
-            logger.info("📲 Sending push notification to %s (token: %s...)", student.name, student.parent_fcm_token[:30])
-            send_expo_push_notification(
+            logger.info("📲 Queueing push notification for %s (token: %s...)", student.name, student.parent_fcm_token[:30])
+            background_tasks.add_task(
+                send_expo_push_notification,
                 token=student.parent_fcm_token,
                 title=title,
                 body=body,
@@ -1101,12 +1152,11 @@ def get_institute_recent_punches(
     if not inst:
         return []
 
-    cache_key = f"{inst.id}:{limit}"
-    now_ts = time.monotonic()
-    with _cache_lock:
-        cached = _recent_punches_cache.get(cache_key)
-        if cached and cached[0] > now_ts:
-            return cached[1]
+    safe_limit = max(1, min(limit, 100))
+    cache_key = f"{inst.id}:{safe_limit}"
+    cached_data = _get_cached(_recent_punches_cache, cache_key)
+    if cached_data is not None:
+        return cached_data
 
     query = (
         db.query(AttendanceRecord, Student.name)
@@ -1123,13 +1173,13 @@ def get_institute_recent_punches(
     records = (
         query
         .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
-        .limit(max(limit * 3, 150))
+        .limit(max(safe_limit * 3, 150))
         .all()
     )
 
     deduped = _deduplicate_punches_by_buffer(records, get_record=lambda row: row[0])
     out = []
-    for r in deduped[:limit]:
+    for r in deduped[:safe_limit]:
         rec = r[0]
         student_name = r[1]
         out.append({
@@ -1144,11 +1194,10 @@ def get_institute_recent_punches(
             "is_early_exit": bool(rec.is_early_exit),
             "notes": rec.notes,
         })
-        if len(out) >= limit:
+        if len(out) >= safe_limit:
             break
 
-    with _cache_lock:
-        _recent_punches_cache[cache_key] = (time.monotonic() + PUNCH_CACHE_TTL_SECONDS, out)
+    _set_cached(_recent_punches_cache, cache_key, out)
     return out
 
 
@@ -1432,11 +1481,9 @@ def get_student_attendance_history(
 
     safe_limit = max(1, min(limit, 100))
     cache_key = f"{inst.id}:{student_id}:{since or ''}:{safe_limit}"
-    now_ts = time.monotonic()
-    with _cache_lock:
-        cached = _student_attendance_cache.get(cache_key)
-        if cached and cached[0] > now_ts:
-            return cached[1]
+    cached_data = _get_cached(_student_attendance_cache, cache_key)
+    if cached_data is not None:
+        return cached_data
 
     query = (
         db.query(AttendanceRecord)
@@ -1476,8 +1523,7 @@ def get_student_attendance_history(
         }
         for log in deduped_logs[:safe_limit]
     ]
-    with _cache_lock:
-        _student_attendance_cache[cache_key] = (time.monotonic() + PUNCH_CACHE_TTL_SECONDS, result)
+    _set_cached(_student_attendance_cache, cache_key, result)
     return result
 
 
@@ -1488,6 +1534,7 @@ def get_student_attendance_history(
 def record_early_exit(
     institute_code: str,
     req: EarlyExitRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
@@ -1528,7 +1575,8 @@ def record_early_exit(
     )
 
     if student.parent_fcm_token:
-        send_expo_push_notification(
+        background_tasks.add_task(
+            send_expo_push_notification,
             token=student.parent_fcm_token,
             title=title,
             body=body,
@@ -1551,7 +1599,7 @@ def record_early_exit(
                 "alarm_duration_ms": 300000,
             },
         )
-        logger.info("Early departure alarm push sent to parent of %s (token: %s...)", student.name, student.parent_fcm_token[:25])
+        logger.info("Early departure alarm push queued for parent of %s (token: %s...)", student.name, student.parent_fcm_token[:25])
 
     return {
         "status": "ok",
@@ -1601,6 +1649,7 @@ def list_announcements(
 def create_announcement(
     institute_code: str,
     req: AnnouncementCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
@@ -1630,11 +1679,7 @@ def create_announcement(
     if target_grade and target_grade.lower() not in ("all", "all classes"):
         token_q = token_q.filter(Student.grade == target_grade)
 
-    tokens = [
-        s[0]
-        for s in token_q.distinct().all()
-        if s[0]
-    ]
+    valid_tokens = list({s[0] for s in token_q.distinct().all() if is_valid_expo_token(s[0])})
 
     cat_titles = {
         "HOLIDAY": f"🎉 Holiday Declared • {inst.name}",
@@ -1646,10 +1691,11 @@ def create_announcement(
     date_suffix = f" (Effective: {ann.effective_date})" if ann.effective_date else ""
     push_body = f"{ann.title}: {ann.description}{date_suffix}"
 
-    notified = 0
-    if tokens:
-        notified = send_expo_push_batch(
-            tokens=tokens,
+    notified = len(valid_tokens)
+    if valid_tokens:
+        background_tasks.add_task(
+            send_expo_push_batch,
+            tokens=valid_tokens,
             title=push_title,
             body=push_body,
             data={"type": "ANNOUNCEMENT", "category": ann.category, "id": ann.id},
@@ -1789,10 +1835,27 @@ def list_tests(
         .all()
     )
 
+    test_ids = [t.id for t in tests]
+    stats_by_test: Dict[int, tuple] = {}
+    if test_ids:
+        score_rows = (
+            db.query(
+                TestScore.test_id,
+                func.count(TestScore.id),
+                func.avg(TestScore.percentage),
+            )
+            .filter(TestScore.test_id.in_(test_ids))
+            .group_by(TestScore.test_id)
+            .all()
+        )
+        stats_by_test = {
+            tid: (cnt, round(float(avg_pct), 1) if avg_pct is not None else None)
+            for tid, cnt, avg_pct in score_rows
+        }
+
     out = []
     for t in tests:
-        scores = db.query(TestScore).filter(TestScore.test_id == t.id).all()
-        avg_score = round(sum(s.percentage for s in scores) / len(scores), 1) if scores else None
+        graded_count, avg_score = stats_by_test.get(t.id, (0, None))
         out.append({
             "id": t.id,
             "name": t.name,
@@ -1800,7 +1863,7 @@ def list_tests(
             "test_date": t.test_date.strftime("%Y-%m-%d") if t.test_date else None,
             "max_marks": t.max_marks,
             "grade": t.grade,
-            "graded_students_count": len(scores),
+            "graded_students_count": graded_count,
             "class_average_pct": avg_score,
         })
     return out
@@ -1960,6 +2023,7 @@ def submit_test_scores(
     institute_code: str,
     test_id: int,
     req: TestScoresSubmit,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
@@ -1970,22 +2034,31 @@ def submit_test_scores(
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
 
+    submitted_ids = list({item.student_id for item in req.scores if item.student_id})
+    students_by_id: Dict[str, Student] = {}
+    existing_by_id: Dict[str, TestScore] = {}
+    if submitted_ids:
+        students_by_id = {
+            s.student_id: s
+            for s in db.query(Student)
+            .filter(Student.institute_id == inst.id, Student.student_id.in_(submitted_ids))
+            .all()
+        }
+        existing_by_id = {
+            sc.student_id: sc
+            for sc in db.query(TestScore)
+            .filter(TestScore.test_id == test.id, TestScore.student_id.in_(submitted_ids))
+            .all()
+        }
+
     saved_count = 0
-    notified_parents = 0
+    push_messages: List[Dict[str, Any]] = []
 
     for item in req.scores:
-        student = (
-            db.query(Student)
-            .filter(Student.institute_id == inst.id, Student.student_id == item.student_id)
-            .first()
-        )
+        student = students_by_id.get(item.student_id)
         pct = round((item.marks_obtained / test.max_marks) * 100) if test.max_marks > 0 else 0
 
-        existing = (
-            db.query(TestScore)
-            .filter(TestScore.test_id == test.id, TestScore.student_id == item.student_id)
-            .first()
-        )
+        existing = existing_by_id.get(item.student_id)
         if existing:
             existing.marks_obtained = item.marks_obtained
             existing.percentage = pct
@@ -1999,32 +2072,36 @@ def submit_test_scores(
                 remarks=item.remarks,
             )
             db.add(new_score)
+            existing_by_id[item.student_id] = new_score
         saved_count += 1
 
-        # Send push notification to student's parent
-        if student and student.parent_fcm_token:
+        if student and is_valid_expo_token(student.parent_fcm_token):
             title = f"📝 Test Score: {test.name}"
             body = f"{student.name} scored {item.marks_obtained}/{test.max_marks} ({pct}%) in {test.subject}."
             if item.remarks:
                 body += f" Note: {item.remarks}"
-            send_expo_push_notification(
-                token=student.parent_fcm_token,
-                title=title,
-                body=body,
-                data={
-                    "type": "TEST_RESULT",
-                    "test_id": test.id,
-                    "student_id": item.student_id,
-                    "percentage": pct,
-                },
+            push_messages.append(
+                build_expo_message(
+                    token=student.parent_fcm_token,
+                    title=title,
+                    body=body,
+                    data={
+                        "type": "TEST_RESULT",
+                        "test_id": test.id,
+                        "student_id": item.student_id,
+                        "percentage": pct,
+                    },
+                )
             )
-            notified_parents += 1
 
     db.commit()
+    if push_messages:
+        background_tasks.add_task(send_expo_push_messages, push_messages)
+
     return {
         "status": "ok",
         "saved_scores": saved_count,
-        "notified_parents": notified_parents,
+        "notified_parents": len(push_messages),
     }
 
 
