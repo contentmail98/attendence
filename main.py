@@ -7,6 +7,7 @@ Features:
 4. Mobile App REST APIs for Parents (Scoped by Institute Code + Parent Phone Number)
 """
 
+import base64
 import json
 import logging
 import os
@@ -45,6 +46,7 @@ from database import (
     InstituteExpense,
     TimetableImage,
     InstituteClass,
+    TestDocument,
     IST,
     get_ist_now,
 )
@@ -313,6 +315,30 @@ class TeacherCreate(BaseModel):
     name: str
     phone: str
     subject: Optional[str] = None
+    address: Optional[str] = None
+    address_doc_base64: Optional[str] = None
+    address_doc_name: Optional[str] = None
+    address_doc_mime: Optional[str] = None
+    basic_salary: float = 0.0
+    hra: float = 0.0
+    other_allowances: float = 0.0
+    tds_deduction: float = 0.0
+    other_deductions: float = 0.0
+
+
+class TeacherUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    subject: Optional[str] = None
+    address: Optional[str] = None
+    address_doc_base64: Optional[str] = None
+    address_doc_name: Optional[str] = None
+    address_doc_mime: Optional[str] = None
+    basic_salary: Optional[float] = None
+    hra: Optional[float] = None
+    other_allowances: Optional[float] = None
+    tds_deduction: Optional[float] = None
+    other_deductions: Optional[float] = None
 
 
 # ---------------------------------------------------------
@@ -1327,7 +1353,7 @@ def institute_unified_login(
                 "institute": serialize_institute_meta(inst),
             }
 
-        teacher_data = serialize_teacher_summary(t)
+        teacher_data = serialize_teacher_summary(t, inst_code=inst.code)
         session_token = issue_session_token(
             db,
             institute_id=inst.id,
@@ -1837,6 +1863,7 @@ def list_tests(
 
     test_ids = [t.id for t in tests]
     stats_by_test: Dict[int, tuple] = {}
+    docs_by_test: Dict[int, Dict[str, tuple]] = {}
     if test_ids:
         score_rows = (
             db.query(
@@ -1852,10 +1879,20 @@ def list_tests(
             tid: (cnt, round(float(avg_pct), 1) if avg_pct is not None else None)
             for tid, cnt, avg_pct in score_rows
         }
+        doc_rows = (
+            db.query(TestDocument.id, TestDocument.test_id, TestDocument.doc_type, TestDocument.filename, TestDocument.content_type)
+            .filter(TestDocument.institute_id == inst.id, TestDocument.test_id.in_(test_ids))
+            .all()
+        )
+        for doc_id, tid, dtype, fname, ctype in doc_rows:
+            docs_by_test.setdefault(tid, {})[dtype] = (doc_id, fname, ctype)
 
     out = []
     for t in tests:
         graded_count, avg_score = stats_by_test.get(t.id, (0, None))
+        tdocs = docs_by_test.get(t.id, {})
+        qp = tdocs.get("QUESTION_PAPER")
+        ans = tdocs.get("ANSWER_SHEET")
         out.append({
             "id": t.id,
             "name": t.name,
@@ -1865,6 +1902,12 @@ def list_tests(
             "grade": t.grade,
             "graded_students_count": graded_count,
             "class_average_pct": avg_score,
+            "has_question_paper": bool(qp),
+            "question_paper_name": qp[1] if qp else None,
+            "question_paper_url": f"/api/institutes/{inst.code}/tests/{t.id}/documents/question_paper?v={qp[0]}" if qp else None,
+            "has_answer_sheet": bool(ans),
+            "answer_sheet_name": ans[1] if ans else None,
+            "answer_sheet_url": f"/api/institutes/{inst.code}/tests/{t.id}/documents/answer_sheet?v={ans[0]}" if ans else None,
         })
     return out
 
@@ -1967,9 +2010,205 @@ def delete_test(
         raise HTTPException(status_code=404, detail="Test not found")
 
     db.query(TestScore).filter(TestScore.test_id == test.id).delete()
+    db.query(TestDocument).filter(TestDocument.test_id == test.id).delete()
     db.delete(test)
     db.commit()
     return {"status": "ok"}
+
+
+MAX_DOC_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
+def _detect_upload_mime(raw_bytes: bytes, hinted_type: Optional[str] = None, filename: str = "") -> Optional[str]:
+    if raw_bytes.startswith(b"%PDF-"):
+        return "application/pdf"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    allowed = ("application/pdf", "image/jpeg", "image/jpg", "image/png", "image/webp")
+    low_hint = (hinted_type or "").split(";")[0].strip().lower()
+    if low_hint in allowed:
+        return "image/jpeg" if low_hint == "image/jpg" else low_hint
+    ext = (filename or "").lower().rsplit(".", 1)[-1] if "." in (filename or "") else ""
+    ext_map = {"pdf": "application/pdf", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+    return ext_map.get(ext)
+
+
+def _decode_base64_upload(b64_str: str, hinted_mime: Optional[str] = None, filename: str = "document"):
+    clean_b64 = b64_str.strip()
+    if clean_b64.startswith("data:") and ";base64," in clean_b64:
+        header_part, clean_b64 = clean_b64.split(";base64,", 1)
+        hinted_mime = hinted_mime or header_part.replace("data:", "").strip()
+    try:
+        raw_bytes = base64.b64decode(clean_b64, validate=False)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid base64 document payload.") from exc
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw_bytes) > MAX_DOC_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="File size must be under 8 MB.")
+    mime = _detect_upload_mime(raw_bytes, hinted_mime, filename)
+    if not mime:
+        raise HTTPException(status_code=400, detail="Only PDF, JPG, PNG, or WEBP files are supported.")
+    return raw_bytes, mime
+
+
+async def _parse_request_upload(request: Request, default_filename: str = "document"):
+    ct = request.headers.get("content-type", "")
+    filename = default_filename
+    hinted_mime: Optional[str] = None
+    uploaded_by: Optional[str] = None
+
+    if "multipart/form-data" in ct:
+        form = await request.form()
+        up = form.get("file") or form.get("document") or form.get("image")
+        if up is None or not hasattr(up, "read"):
+            raise HTTPException(status_code=400, detail="Please attach a PDF or image file.")
+        raw_bytes = await up.read()
+        filename = str(getattr(up, "filename", None) or form.get("filename") or default_filename).strip()
+        hinted_mime = getattr(up, "content_type", None)
+        uploaded_by = str(form.get("uploaded_by") or "").strip() or None
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if len(raw_bytes) > MAX_DOC_UPLOAD_BYTES:
+            raise HTTPException(status_code=400, detail="File size must be under 8 MB.")
+        mime = _detect_upload_mime(raw_bytes, hinted_mime, filename)
+        if not mime:
+            raise HTTPException(status_code=400, detail="Only PDF, JPG, PNG, or WEBP files are supported.")
+        return raw_bytes, mime, filename, uploaded_by
+
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid upload request payload.") from exc
+    b64 = str(body.get("file_base64") or body.get("image_base64") or "").strip()
+    if not b64:
+        raise HTTPException(status_code=400, detail="file_base64 or multipart file is required.")
+    filename = str(body.get("filename") or default_filename).strip()
+    uploaded_by = str(body.get("uploaded_by") or "").strip() or None
+    raw_bytes, mime = _decode_base64_upload(b64, body.get("content_type"), filename)
+    return raw_bytes, mime, filename, uploaded_by
+
+
+def _normalize_test_doc_type(raw_type: str) -> str:
+    clean = (raw_type or "").strip().lower().replace("-", "_")
+    if clean in ("question_paper", "question", "qp"):
+        return "QUESTION_PAPER"
+    if clean in ("answer_sheet", "answersheet", "answer_key", "answer", "as"):
+        return "ANSWER_SHEET"
+    raise HTTPException(status_code=400, detail="doc_type must be question_paper or answer_sheet.")
+
+
+@app.post("/api/institutes/{institute_code}/tests/{test_id}/documents/{doc_type}")
+async def upload_test_document(
+    institute_code: str,
+    test_id: int,
+    doc_type: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+    test = db.query(Test).filter(Test.institute_id == inst.id, Test.id == test_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="Test not found")
+
+    norm_type = _normalize_test_doc_type(doc_type)
+    default_name = f"{test.name}_{norm_type.lower()}"
+    raw_bytes, mime, filename, uploaded_by = await _parse_request_upload(request, default_filename=default_name)
+
+    db.query(TestDocument).filter(
+        TestDocument.institute_id == inst.id,
+        TestDocument.test_id == test.id,
+        TestDocument.doc_type == norm_type,
+    ).delete()
+
+    doc = TestDocument(
+        institute_id=inst.id,
+        test_id=test.id,
+        doc_type=norm_type,
+        filename=filename,
+        content_type=mime,
+        file_data=raw_bytes,
+        uploaded_by=uploaded_by or "Faculty",
+        created_at=get_ist_now(),
+    )
+    db.add(doc)
+    db.commit()
+    db.refresh(doc)
+
+    url_slug = "question_paper" if norm_type == "QUESTION_PAPER" else "answer_sheet"
+    return {
+        "status": "ok",
+        "doc_id": doc.id,
+        "doc_type": norm_type,
+        "filename": doc.filename,
+        "content_type": doc.content_type,
+        "url": f"/api/institutes/{inst.code}/tests/{test.id}/documents/{url_slug}?v={doc.id}",
+    }
+
+
+@app.get("/api/institutes/{institute_code}/tests/{test_id}/documents/{doc_type}")
+def download_test_document(
+    institute_code: str,
+    test_id: int,
+    doc_type: str,
+    db: Session = Depends(get_db),
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+    norm_type = _normalize_test_doc_type(doc_type)
+    doc = (
+        db.query(TestDocument)
+        .filter(
+            TestDocument.institute_id == inst.id,
+            TestDocument.test_id == test_id,
+            TestDocument.doc_type == norm_type,
+        )
+        .order_by(TestDocument.id.desc())
+        .first()
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Test document not uploaded yet")
+    safe_name = (doc.filename or f"{norm_type.lower()}.pdf").replace('"', "")
+    return Response(
+        content=bytes(doc.file_data),
+        media_type=doc.content_type or "application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
+
+
+@app.delete("/api/institutes/{institute_code}/tests/{test_id}/documents/{doc_type}")
+def delete_test_document(
+    institute_code: str,
+    test_id: int,
+    doc_type: str,
+    db: Session = Depends(get_db),
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+    norm_type = _normalize_test_doc_type(doc_type)
+    deleted = (
+        db.query(TestDocument)
+        .filter(
+            TestDocument.institute_id == inst.id,
+            TestDocument.test_id == test_id,
+            TestDocument.doc_type == norm_type,
+        )
+        .delete()
+    )
+    db.commit()
+    return {"status": "ok", "deleted": deleted}
 
 
 @app.get("/api/institutes/{institute_code}/tests/{test_id}/scores")
@@ -2163,6 +2402,16 @@ def get_student_tests_cumulative(
         .all()
     )
 
+    cum_test_ids = [t.id for _, t in scores]
+    cum_docs_by_test: Dict[int, Dict[str, tuple]] = {}
+    if cum_test_ids:
+        for doc_id, tid, dtype, fname in (
+            db.query(TestDocument.id, TestDocument.test_id, TestDocument.doc_type, TestDocument.filename)
+            .filter(TestDocument.institute_id == inst.id, TestDocument.test_id.in_(cum_test_ids))
+            .all()
+        ):
+            cum_docs_by_test.setdefault(tid, {})[dtype] = (doc_id, fname)
+
     timeline = []
     prev_pct = None
     baseline_pct = None
@@ -2176,6 +2425,9 @@ def get_student_tests_cumulative(
         delta_baseline = score.percentage - baseline_pct
         prev_pct = score.percentage
         total_pct += score.percentage
+        tdocs = cum_docs_by_test.get(test.id, {})
+        qp = tdocs.get("QUESTION_PAPER")
+        ans = tdocs.get("ANSWER_SHEET")
 
         timeline.append({
             "test_id": test.id,
@@ -2189,6 +2441,10 @@ def get_student_tests_cumulative(
             "delta_from_previous": delta_prev,
             "delta_from_baseline": delta_baseline,
             "test_index": idx + 1,
+            "has_question_paper": bool(qp),
+            "question_paper_url": f"/api/institutes/{inst.code}/tests/{test.id}/documents/question_paper?v={qp[0]}" if qp else None,
+            "has_answer_sheet": bool(ans),
+            "answer_sheet_url": f"/api/institutes/{inst.code}/tests/{test.id}/documents/answer_sheet?v={ans[0]}" if ans else None,
         })
 
     count = len(timeline)
@@ -2229,8 +2485,8 @@ def list_teachers(
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
-    teachers = db.query(Teacher).filter(Teacher.institute_id == inst.id).all()
-    return [serialize_teacher_summary(t) for t in teachers]
+    teachers = db.query(Teacher).filter(Teacher.institute_id == inst.id).order_by(Teacher.id.asc()).all()
+    return [serialize_teacher_summary(t, inst_code=inst.code) for t in teachers]
 
 
 @app.post("/api/institutes/{institute_code}/teachers")
@@ -2252,16 +2508,139 @@ def add_teacher(
     if existing:
         raise HTTPException(status_code=400, detail="A faculty member with this mobile number already exists.")
 
+    doc_bytes = None
+    doc_mime = None
+    doc_name = None
+    if req.address_doc_base64 and req.address_doc_base64.strip():
+        doc_bytes, doc_mime = _decode_base64_upload(
+            req.address_doc_base64,
+            req.address_doc_mime,
+            req.address_doc_name or "address_proof",
+        )
+        doc_name = (req.address_doc_name or "address_proof").strip()
+
     teacher = Teacher(
         institute_id=inst.id,
         name=req.name.strip(),
         phone=clean_phone,
-        subject=req.subject,
+        subject=req.subject.strip() if req.subject else None,
+        address=req.address.strip() if req.address else None,
+        address_doc_name=doc_name,
+        address_doc_mime=doc_mime,
+        address_doc_data=doc_bytes,
+        basic_salary=round(max(0.0, float(req.basic_salary or 0.0)), 2),
+        hra=round(max(0.0, float(req.hra or 0.0)), 2),
+        other_allowances=round(max(0.0, float(req.other_allowances or 0.0)), 2),
+        tds_deduction=round(max(0.0, float(req.tds_deduction or 0.0)), 2),
+        other_deductions=round(max(0.0, float(req.other_deductions or 0.0)), 2),
     )
     db.add(teacher)
     db.commit()
     db.refresh(teacher)
-    return {"status": "ok", "teacher_id": teacher.id}
+    return {"status": "ok", "teacher_id": teacher.id, "teacher": serialize_teacher_summary(teacher, inst_code=inst.code)}
+
+
+@app.put("/api/institutes/{institute_code}/teachers/{teacher_id}")
+def update_teacher(
+    institute_code: str,
+    teacher_id: int,
+    req: TeacherUpdate,
+    db: Session = Depends(get_db),
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+
+    teacher = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.id == teacher_id).first()
+    if not teacher:
+        raise HTTPException(status_code=404, detail="Faculty member not found")
+
+    if req.name is not None and req.name.strip():
+        teacher.name = req.name.strip()
+    if req.phone is not None and req.phone.strip():
+        clean_phone = req.phone.strip()
+        dup = (
+            db.query(Teacher)
+            .filter(Teacher.institute_id == inst.id, Teacher.phone == clean_phone, Teacher.id != teacher.id)
+            .first()
+        )
+        if dup:
+            raise HTTPException(status_code=400, detail="Another faculty member uses this mobile number.")
+        teacher.phone = clean_phone
+    if req.subject is not None:
+        teacher.subject = req.subject.strip() or None
+    if req.address is not None:
+        teacher.address = req.address.strip() or None
+    if req.basic_salary is not None:
+        teacher.basic_salary = round(max(0.0, float(req.basic_salary)), 2)
+    if req.hra is not None:
+        teacher.hra = round(max(0.0, float(req.hra)), 2)
+    if req.other_allowances is not None:
+        teacher.other_allowances = round(max(0.0, float(req.other_allowances)), 2)
+    if req.tds_deduction is not None:
+        teacher.tds_deduction = round(max(0.0, float(req.tds_deduction)), 2)
+    if req.other_deductions is not None:
+        teacher.other_deductions = round(max(0.0, float(req.other_deductions)), 2)
+
+    if req.address_doc_base64 and req.address_doc_base64.strip():
+        doc_bytes, doc_mime = _decode_base64_upload(
+            req.address_doc_base64,
+            req.address_doc_mime,
+            req.address_doc_name or "address_proof",
+        )
+        teacher.address_doc_data = doc_bytes
+        teacher.address_doc_mime = doc_mime
+        teacher.address_doc_name = (req.address_doc_name or "address_proof").strip()
+
+    db.commit()
+    db.refresh(teacher)
+    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=inst.code)}
+
+
+@app.post("/api/institutes/{institute_code}/teachers/{teacher_id}/address-doc")
+async def upload_teacher_address_doc(
+    institute_code: str,
+    teacher_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+    teacher = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.id == teacher_id).first()
+    if not teacher:
+        raise HTTPException(status_code=404, detail="Faculty member not found")
+    raw_bytes, mime, filename, _ = await _parse_request_upload(request, default_filename=f"faculty_{teacher.id}_address")
+    teacher.address_doc_data = raw_bytes
+    teacher.address_doc_mime = mime
+    teacher.address_doc_name = filename
+    db.commit()
+    db.refresh(teacher)
+    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=inst.code)}
+
+
+@app.get("/api/institutes/{institute_code}/teachers/{teacher_id}/address-doc")
+def download_teacher_address_doc(
+    institute_code: str,
+    teacher_id: int,
+    db: Session = Depends(get_db),
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institute not found")
+    teacher = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.id == teacher_id).first()
+    if not teacher or not teacher.address_doc_data:
+        raise HTTPException(status_code=404, detail="Faculty address document not uploaded")
+    safe_name = (teacher.address_doc_name or "address_proof.pdf").replace('"', "")
+    return Response(
+        content=bytes(teacher.address_doc_data),
+        media_type=teacher.address_doc_mime or "application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
 
 
 @app.delete("/api/institutes/{institute_code}/teachers/{teacher_id}")

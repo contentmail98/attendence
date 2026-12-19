@@ -125,6 +125,15 @@ class Teacher(Base):
     pending_otp_code = Column(String, nullable=True)
     pending_otp_expires_at = Column(DateTime, nullable=True)
     pending_otp_device_id = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    address_doc_name = Column(String, nullable=True)
+    address_doc_mime = Column(String, nullable=True)
+    address_doc_data = Column(LargeBinary, nullable=True)
+    basic_salary = Column(Float, default=0.0)
+    hra = Column(Float, default=0.0)
+    other_allowances = Column(Float, default=0.0)
+    tds_deduction = Column(Float, default=0.0)
+    other_deductions = Column(Float, default=0.0)
     created_at = Column(DateTime, default=get_ist_now)
 
     institute = relationship("Institute", back_populates="teachers")
@@ -238,6 +247,7 @@ class StudentFeePlan(Base):
     admission_date = Column(String, nullable=False)  # YYYY-MM-DD
     total_fee = Column(Float, nullable=False)
     discount = Column(Float, default=0.0)
+    discount_pct = Column(Float, default=0.0)
     net_fee = Column(Float, nullable=False)
     payment_mode = Column(String, default="FULL")  # 'FULL' or 'INSTALLMENT'
     plan_number = Column(String, nullable=True)
@@ -314,8 +324,11 @@ class FacultyPayslip(Base):
     payslip_no = Column(String, index=True, nullable=False)
     pay_month = Column(String, nullable=False)  # e.g. '2026-12'
     base_salary = Column(Float, nullable=False)
+    hra = Column(Float, default=0.0)
     allowances = Column(Float, default=0.0)
     bonus = Column(Float, default=0.0)
+    tds_deduction = Column(Float, default=0.0)
+    other_deductions = Column(Float, default=0.0)
     deductions = Column(Float, default=0.0)
     net_pay = Column(Float, nullable=False)
     payment_status = Column(String, default="PAID")  # 'PAID' or 'PENDING'
@@ -369,6 +382,37 @@ class InstituteClass(Base):
     __table_args__ = (UniqueConstraint("institute_id", "name", name="uq_institute_class_name"),)
 
 
+class TestDocument(Base):
+    __tablename__ = "test_documents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    test_id = Column(Integer, ForeignKey("tests.id", ondelete="CASCADE"), index=True, nullable=False)
+    doc_type = Column(String, index=True, nullable=False)  # 'QUESTION_PAPER' or 'ANSWER_SHEET'
+    filename = Column(String, nullable=False)
+    content_type = Column(String, nullable=False, default="application/pdf")
+    file_data = Column(LargeBinary, nullable=False)
+    uploaded_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+
+class LeadEnquiry(Base):
+    __tablename__ = "lead_enquiries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    name = Column(String, nullable=False)
+    phone = Column(String, index=True, nullable=False)
+    target_class = Column(String, nullable=True)
+    source = Column(String, default="Calling", nullable=False)  # Calling, Walk-in, WhatsApp, Referral, Online, Other
+    status = Column(String, default="New", index=True, nullable=False)  # New, Follow-up, Interested, Visited, Converted, Not Interested
+    last_conversation = Column(String, nullable=True)
+    next_followup_date = Column(String, nullable=True)  # YYYY-MM-DD
+    handled_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+    updated_at = Column(DateTime, default=get_ist_now)
+
+
 def _run_init_db():
     Base.metadata.create_all(bind=engine)
 
@@ -404,6 +448,23 @@ def _run_init_db():
             ("pending_otp_code", "VARCHAR"),
             ("pending_otp_expires_at", "DATETIME" if is_sqlite else "TIMESTAMP WITHOUT TIME ZONE"),
             ("pending_otp_device_id", "VARCHAR"),
+            ("address", "VARCHAR"),
+            ("address_doc_name", "VARCHAR"),
+            ("address_doc_mime", "VARCHAR"),
+            ("address_doc_data", "BLOB" if is_sqlite else "BYTEA"),
+            ("basic_salary", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+            ("hra", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+            ("other_allowances", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+            ("tds_deduction", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+            ("other_deductions", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+        ],
+        "student_fee_plans": [
+            ("discount_pct", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+        ],
+        "faculty_payslips": [
+            ("hra", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+            ("tds_deduction", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+            ("other_deductions", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
         ],
     }
 
@@ -521,6 +582,8 @@ def _run_init_db():
             "CREATE INDEX IF NOT EXISTS ix_attendance_inst_student_punch_time ON attendance_records (institute_id, student_id, punch_time)",
             "CREATE INDEX IF NOT EXISTS ix_students_inst_phone ON students (institute_id, parent_phone)",
             "CREATE INDEX IF NOT EXISTS ix_test_scores_test_id ON test_scores (test_id)",
+            "CREATE INDEX IF NOT EXISTS ix_test_docs_inst_test_type ON test_documents (institute_id, test_id, doc_type)",
+            "CREATE INDEX IF NOT EXISTS ix_lead_enquiries_inst_status ON lead_enquiries (institute_id, status)",
         ]
         for idx_sql in perf_indexes:
             try:

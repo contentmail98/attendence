@@ -42,6 +42,7 @@ from database import (
     Institute,
     InstituteClass,
     InstituteExpense,
+    LeadEnquiry,
     SessionLocal,
     Student,
     StudentFeePlan,
@@ -94,8 +95,10 @@ class FeePlanCreate(BaseModel):
     admission_date: Optional[str] = None
     total_fee: float
     discount: float = 0.0
+    discount_pct: float = 0.0
     payment_mode: str = "FULL"  # 'FULL' or 'INSTALLMENT'
     down_payment: float = 0.0
+    mark_first_paid: bool = False
     payment_method: Optional[str] = "Cash"
     transaction_ref: Optional[str] = None
     notes: Optional[str] = None
@@ -119,9 +122,12 @@ class FeePaymentCreate(BaseModel):
 class FacultyPayslipCreate(BaseModel):
     teacher_id: int
     pay_month: str  # YYYY-MM
-    base_salary: float
+    base_salary: float = 0.0
+    hra: float = 0.0
     allowances: float = 0.0
     bonus: float = 0.0
+    tds_deduction: float = 0.0
+    other_deductions: float = 0.0
     deductions: float = 0.0
     payment_status: str = "PAID"
     payment_method: Optional[str] = "Bank Transfer"
@@ -129,15 +135,47 @@ class FacultyPayslipCreate(BaseModel):
     notes: Optional[str] = None
 
 
+class FacultyQuickPayRequest(BaseModel):
+    teacher_id: int
+    pay_month: Optional[str] = None
+    bonus: float = 0.0
+    payment_method: Optional[str] = "Bank Transfer"
+    payment_date: Optional[str] = None
+    notes: Optional[str] = None
+
+
 class FacultyPayslipUpdate(BaseModel):
     base_salary: Optional[float] = None
+    hra: Optional[float] = None
     allowances: Optional[float] = None
     bonus: Optional[float] = None
+    tds_deduction: Optional[float] = None
+    other_deductions: Optional[float] = None
     deductions: Optional[float] = None
     payment_status: Optional[str] = None
     payment_method: Optional[str] = None
     payment_date: Optional[str] = None
     notes: Optional[str] = None
+
+
+class EnquiryCreate(BaseModel):
+    name: str
+    phone: str
+    target_class: Optional[str] = None
+    source: Optional[str] = "Calling"
+    status: Optional[str] = "New"
+    last_conversation: Optional[str] = None
+    next_followup_date: Optional[str] = None
+
+
+class EnquiryUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    target_class: Optional[str] = None
+    source: Optional[str] = None
+    status: Optional[str] = None
+    last_conversation: Optional[str] = None
+    next_followup_date: Optional[str] = None
 
 
 class ExpenseCreate(BaseModel):
@@ -271,6 +309,7 @@ def _serialize_fee_plan(
         "admission_date": plan.admission_date,
         "total_fee": round(float(plan.total_fee), 2),
         "discount": round(float(plan.discount or 0.0), 2),
+        "discount_pct": round(float(getattr(plan, "discount_pct", 0.0) or 0.0), 2),
         "net_fee": round(float(plan.net_fee), 2),
         "total_paid": total_paid,
         "balance_due": balance_due,
@@ -670,7 +709,7 @@ def verify_payroll_teacher_otp(
         "institute": serialize_institute_meta(inst),
         "roles": roles,
         "primary_role": "teacher",
-        "teacher": serialize_teacher_summary(teacher),
+        "teacher": serialize_teacher_summary(teacher, inst_code=inst.code),
         "session_token": session_token,
         "students": [
             {
@@ -764,8 +803,14 @@ def create_billing_plan(
 
     if req.total_fee <= 0:
         raise HTTPException(status_code=400, detail="Total course fee must be greater than zero.")
+    total_fee_val = round(float(req.total_fee), 2)
+    discount_pct_val = max(0.0, min(99.9, float(req.discount_pct or 0.0)))
     discount = max(0.0, float(req.discount or 0.0))
-    net_fee = round(max(0.0, float(req.total_fee) - discount), 2)
+    if discount_pct_val > 0 and discount <= 0.0:
+        discount = round(total_fee_val * (discount_pct_val / 100.0), 2)
+    elif discount > 0 and discount_pct_val <= 0.0 and total_fee_val > 0:
+        discount_pct_val = round((discount / total_fee_val) * 100.0, 2)
+    net_fee = round(max(0.0, total_fee_val - discount), 2)
     if net_fee <= 0:
         raise HTTPException(status_code=400, detail="Net fee after discount must be greater than zero.")
 
@@ -779,8 +824,9 @@ def create_billing_plan(
         student_id=sid,
         course_name=req.course_name.strip(),
         admission_date=adm_date,
-        total_fee=round(float(req.total_fee), 2),
+        total_fee=total_fee_val,
         discount=round(discount, 2),
+        discount_pct=round(discount_pct_val, 2),
         net_fee=net_fee,
         payment_mode=mode,
         notes=req.notes.strip() if req.notes else None,
@@ -791,6 +837,7 @@ def create_billing_plan(
     plan.plan_number = f"ADM-{inst.code.upper()}-{plan.id:04d}"
 
     created_receipt: Optional[FeePaymentReceipt] = None
+    initial_paid_total = 0.0
 
     if mode == "FULL":
         inst_row = FeeInstallment(
@@ -825,6 +872,7 @@ def create_billing_plan(
         db.flush()
         rcpt.receipt_no = _next_receipt_no(inst.code, rcpt.id)
         created_receipt = rcpt
+        initial_paid_total = net_fee
     else:
         down = max(0.0, round(float(req.down_payment or 0.0), 2))
         if down > net_fee:
@@ -865,11 +913,11 @@ def create_billing_plan(
             db.flush()
             rcpt.receipt_no = _next_receipt_no(inst.code, rcpt.id)
             created_receipt = rcpt
+            initial_paid_total += down
 
         remaining_after_down = round(net_fee - down, 2)
         inst_inputs = req.installments or []
         if remaining_after_down > 0.01 and not inst_inputs:
-            # Default 1 remaining installment 30 days after admission if none passed
             default_due = (datetime.strptime(adm_date, "%Y-%m-%d") + timedelta(days=30)).strftime("%Y-%m-%d")
             inst_inputs = [FeeInstallmentInput(title="Installment 1", amount=remaining_after_down, due_date=default_due)]
 
@@ -880,28 +928,50 @@ def create_billing_plan(
                 detail=f"Scheduled installments ({sched_total}) must equal remaining balance ({remaining_after_down}).",
             )
 
-        for entry in inst_inputs:
-            if float(entry.amount) <= 0:
+        for entry_pos, entry in enumerate(inst_inputs):
+            entry_amt = round(float(entry.amount), 2)
+            if entry_amt <= 0:
                 raise HTTPException(status_code=400, detail="Each installment amount must be positive.")
-            db.add(
-                FeeInstallment(
-                    plan_id=plan.id,
-                    institute_id=inst.id,
-                    student_id=sid,
-                    installment_no=idx,
-                    title=(entry.title or f"Installment {idx}").strip(),
-                    amount=round(float(entry.amount), 2),
-                    paid_amount=0.0,
-                    due_date=_normalize_ymd(entry.due_date),
-                    status="PENDING",
-                )
+            should_pay_now = bool(req.mark_first_paid and down == 0 and entry_pos == 0)
+            inst_row = FeeInstallment(
+                plan_id=plan.id,
+                institute_id=inst.id,
+                student_id=sid,
+                installment_no=idx,
+                title=(entry.title or f"Installment {idx}").strip(),
+                amount=entry_amt,
+                paid_amount=entry_amt if should_pay_now else 0.0,
+                due_date=_normalize_ymd(entry.due_date),
+                status="PAID" if should_pay_now else "PENDING",
+                paid_at=get_ist_now() if should_pay_now else None,
             )
+            db.add(inst_row)
+            db.flush()
+            if should_pay_now:
+                rcpt = FeePaymentReceipt(
+                    institute_id=inst.id,
+                    plan_id=plan.id,
+                    installment_id=inst_row.id,
+                    student_id=sid,
+                    receipt_no="PENDING",
+                    amount_paid=entry_amt,
+                    payment_method=(req.payment_method or "Cash").strip(),
+                    transaction_ref=req.transaction_ref.strip() if req.transaction_ref else None,
+                    payment_date=adm_date,
+                    remarks=f"First installment collected at admission ({inst_row.title})",
+                    collected_by=teacher.name,
+                )
+                db.add(rcpt)
+                db.flush()
+                rcpt.receipt_no = _next_receipt_no(inst.code, rcpt.id)
+                created_receipt = rcpt
+                initial_paid_total += entry_amt
             idx += 1
 
     db.commit()
     db.refresh(plan)
 
-    if mode == "FULL" or (down >= net_fee - 0.01 if mode == "INSTALLMENT" else False):
+    if mode == "FULL" or (initial_paid_total >= net_fee - 0.01):
         _send_student_fee_push(
             student,
             title=f"🎉 Full Course Fee Paid • {student.name}",
@@ -909,7 +979,7 @@ def create_billing_plan(
             extra={"type": "fee_paid_full", "student_id": sid, "institute_code": inst.code},
         )
     elif created_receipt is not None:
-        bal = round(net_fee - float(created_receipt.amount_paid), 2)
+        bal = round(net_fee - initial_paid_total, 2)
         _send_student_fee_push(
             student,
             title=f"✅ Admission Fee Receipt • {student.name}",
@@ -1181,6 +1251,39 @@ def get_student_billing_for_parent(
 # ---------------------------------------------------------
 # Feature 2: Faculty Payslips (Super Admin-Assigned Teacher Only for Generate/Track All)
 # ---------------------------------------------------------
+def _compute_payslip_totals(
+    base_salary: float,
+    hra: float = 0.0,
+    allowances: float = 0.0,
+    bonus: float = 0.0,
+    tds_deduction: float = 0.0,
+    other_deductions: float = 0.0,
+    deductions: float = 0.0,
+) -> Dict[str, float]:
+    base_v = round(max(0.0, float(base_salary or 0.0)), 2)
+    hra_v = round(max(0.0, float(hra or 0.0)), 2)
+    allow_v = round(max(0.0, float(allowances or 0.0)), 2)
+    bonus_v = round(max(0.0, float(bonus or 0.0)), 2)
+    tds_v = round(max(0.0, float(tds_deduction or 0.0)), 2)
+    other_ded_v = round(max(0.0, float(other_deductions or 0.0)), 2)
+    if tds_v > 0 or other_ded_v > 0:
+        total_ded = round(tds_v + other_ded_v, 2)
+    else:
+        total_ded = round(max(0.0, float(deductions or 0.0)), 2)
+    gross = round(base_v + hra_v + allow_v + bonus_v, 2)
+    net_pay = round(max(0.0, gross - total_ded), 2)
+    return {
+        "base_salary": base_v,
+        "hra": hra_v,
+        "allowances": allow_v,
+        "bonus": bonus_v,
+        "tds_deduction": tds_v,
+        "other_deductions": other_ded_v,
+        "deductions": total_ded,
+        "net_pay": net_pay,
+    }
+
+
 def _serialize_payslip(p: FacultyPayslip, inst_code: str = "") -> Dict[str, Any]:
     return {
         "id": p.id,
@@ -1191,8 +1294,11 @@ def _serialize_payslip(p: FacultyPayslip, inst_code: str = "") -> Dict[str, Any]
         "payslip_no": p.payslip_no,
         "pay_month": p.pay_month,
         "base_salary": round(float(p.base_salary), 2),
+        "hra": round(float(getattr(p, "hra", 0.0) or 0.0), 2),
         "allowances": round(float(p.allowances or 0.0), 2),
         "bonus": round(float(p.bonus or 0.0), 2),
+        "tds_deduction": round(float(getattr(p, "tds_deduction", 0.0) or 0.0), 2),
+        "other_deductions": round(float(getattr(p, "other_deductions", 0.0) or 0.0), 2),
         "deductions": round(float(p.deductions or 0.0), 2),
         "net_pay": round(float(p.net_pay), 2),
         "payment_status": p.payment_status,
@@ -1203,6 +1309,50 @@ def _serialize_payslip(p: FacultyPayslip, inst_code: str = "") -> Dict[str, Any]
         "created_at": p.created_at.strftime("%Y-%m-%d %I:%M %p") if p.created_at else None,
         "pdf_url": f"/api/institutes/{inst_code}/faculty-payslips/{p.id}/pdf" if inst_code else None,
     }
+
+
+def _issue_payslip_record(
+    db: Session,
+    *,
+    inst: Institute,
+    target_faculty: Teacher,
+    admin_teacher: Teacher,
+    pay_month: str,
+    totals: Dict[str, float],
+    status_val: str,
+    payment_method: str,
+    payment_date: str,
+    notes: Optional[str],
+) -> FacultyPayslip:
+    slip = FacultyPayslip(
+        institute_id=inst.id,
+        teacher_id=target_faculty.id,
+        teacher_name=target_faculty.name,
+        teacher_phone=target_faculty.phone,
+        teacher_subject=target_faculty.subject,
+        payslip_no="PENDING",
+        pay_month=pay_month,
+        base_salary=totals["base_salary"],
+        hra=totals["hra"],
+        allowances=totals["allowances"],
+        bonus=totals["bonus"],
+        tds_deduction=totals["tds_deduction"],
+        other_deductions=totals["other_deductions"],
+        deductions=totals["deductions"],
+        net_pay=totals["net_pay"],
+        payment_status=status_val,
+        payment_method=payment_method,
+        payment_date=payment_date,
+        notes=notes,
+        generated_by_teacher_id=admin_teacher.id,
+        generated_by_name=admin_teacher.name,
+    )
+    db.add(slip)
+    db.flush()
+    slip.payslip_no = _next_payslip_no(inst.code, slip.id)
+    db.commit()
+    db.refresh(slip)
+    return slip
 
 
 @router.get("/api/institutes/{institute_code}/faculty-payslips")
@@ -1225,9 +1375,20 @@ def list_faculty_payslips(
     rows = query.order_by(FacultyPayslip.pay_month.desc(), FacultyPayslip.id.desc()).all()
     items = [_serialize_payslip(r, inst_code=inst.code) for r in rows]
 
+    faculties_out = []
+    if teacher.is_payroll_admin:
+        all_faculties = (
+            db.query(Teacher)
+            .filter(Teacher.institute_id == inst.id, Teacher.is_active == True)
+            .order_by(Teacher.id.asc())
+            .all()
+        )
+        faculties_out = [serialize_teacher_summary(f, inst_code=inst.code) for f in all_faculties]
+
     return {
         "can_generate": bool(teacher.is_payroll_admin),
-        "current_teacher": serialize_teacher_summary(teacher),
+        "current_teacher": serialize_teacher_summary(teacher, inst_code=inst.code),
+        "faculties": faculties_out,
         "summary": {
             "count": len(items),
             "total_payroll": round(sum(x["net_pay"] for x in items), 2),
@@ -1254,41 +1415,88 @@ def generate_faculty_payslip(
     if not target_faculty:
         raise HTTPException(status_code=404, detail="Selected faculty member not found.")
 
-    base = max(0.0, float(req.base_salary))
-    allowances = max(0.0, float(req.allowances or 0.0))
-    bonus = max(0.0, float(req.bonus or 0.0))
-    deductions = max(0.0, float(req.deductions or 0.0))
-    net_pay = round(max(0.0, base + allowances + bonus - deductions), 2)
+    use_predefined = (float(req.base_salary or 0.0) <= 0.0) and (float(getattr(target_faculty, "basic_salary", 0.0) or 0.0) > 0.0)
+    if use_predefined:
+        totals = _compute_payslip_totals(
+            base_salary=target_faculty.basic_salary,
+            hra=getattr(target_faculty, "hra", 0.0) or 0.0,
+            allowances=getattr(target_faculty, "other_allowances", 0.0) or 0.0,
+            bonus=req.bonus or 0.0,
+            tds_deduction=getattr(target_faculty, "tds_deduction", 0.0) or 0.0,
+            other_deductions=getattr(target_faculty, "other_deductions", 0.0) or 0.0,
+        )
+    else:
+        totals = _compute_payslip_totals(
+            base_salary=req.base_salary,
+            hra=req.hra,
+            allowances=req.allowances,
+            bonus=req.bonus,
+            tds_deduction=req.tds_deduction,
+            other_deductions=req.other_deductions,
+            deductions=req.deductions,
+        )
 
     status_val = (req.payment_status or "PAID").strip().upper()
     if status_val not in ("PAID", "PENDING"):
         status_val = "PAID"
 
-    slip = FacultyPayslip(
-        institute_id=inst.id,
-        teacher_id=target_faculty.id,
-        teacher_name=target_faculty.name,
-        teacher_phone=target_faculty.phone,
-        teacher_subject=target_faculty.subject,
-        payslip_no="PENDING",
+    slip = _issue_payslip_record(
+        db,
+        inst=inst,
+        target_faculty=target_faculty,
+        admin_teacher=admin_teacher,
         pay_month=(req.pay_month or get_ist_now().strftime("%Y-%m")).strip(),
-        base_salary=round(base, 2),
-        allowances=round(allowances, 2),
-        bonus=round(bonus, 2),
-        deductions=round(deductions, 2),
-        net_pay=net_pay,
-        payment_status=status_val,
+        totals=totals,
+        status_val=status_val,
         payment_method=(req.payment_method or "Bank Transfer").strip(),
         payment_date=_normalize_ymd(req.payment_date),
         notes=req.notes.strip() if req.notes else None,
-        generated_by_teacher_id=admin_teacher.id,
-        generated_by_name=admin_teacher.name,
     )
-    db.add(slip)
-    db.flush()
-    slip.payslip_no = _next_payslip_no(inst.code, slip.id)
-    db.commit()
-    db.refresh(slip)
+    return {"status": "ok", "payslip": _serialize_payslip(slip, inst_code=inst.code)}
+
+
+@router.post("/api/institutes/{institute_code}/faculty-payslips/quick-pay")
+def quick_pay_faculty_payslip(
+    institute_code: str,
+    req: FacultyQuickPayRequest,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    target_faculty = (
+        db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.id == req.teacher_id)
+        .first()
+    )
+    if not target_faculty:
+        raise HTTPException(status_code=404, detail="Selected faculty member not found.")
+
+    totals = _compute_payslip_totals(
+        base_salary=getattr(target_faculty, "basic_salary", 0.0) or 0.0,
+        hra=getattr(target_faculty, "hra", 0.0) or 0.0,
+        allowances=getattr(target_faculty, "other_allowances", 0.0) or 0.0,
+        bonus=req.bonus or 0.0,
+        tds_deduction=getattr(target_faculty, "tds_deduction", 0.0) or 0.0,
+        other_deductions=getattr(target_faculty, "other_deductions", 0.0) or 0.0,
+    )
+    if totals["base_salary"] <= 0 and totals["net_pay"] <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Predefined salary not configured for {target_faculty.name}. Edit faculty salary first.",
+        )
+
+    slip = _issue_payslip_record(
+        db,
+        inst=inst,
+        target_faculty=target_faculty,
+        admin_teacher=admin_teacher,
+        pay_month=(req.pay_month or get_ist_now().strftime("%Y-%m")).strip(),
+        totals=totals,
+        status_val="PAID",
+        payment_method=(req.payment_method or "Bank Transfer").strip(),
+        payment_date=_normalize_ymd(req.payment_date),
+        notes=req.notes.strip() if req.notes else "Generated from predefined faculty salary profile",
+    )
     return {"status": "ok", "payslip": _serialize_payslip(slip, inst_code=inst.code)}
 
 
@@ -1311,16 +1519,27 @@ def update_faculty_payslip(
 
     if req.base_salary is not None:
         slip.base_salary = round(max(0.0, float(req.base_salary)), 2)
+    if req.hra is not None:
+        slip.hra = round(max(0.0, float(req.hra)), 2)
     if req.allowances is not None:
         slip.allowances = round(max(0.0, float(req.allowances)), 2)
     if req.bonus is not None:
         slip.bonus = round(max(0.0, float(req.bonus)), 2)
-    if req.deductions is not None:
-        slip.deductions = round(max(0.0, float(req.deductions)), 2)
-    slip.net_pay = round(
-        max(0.0, float(slip.base_salary) + float(slip.allowances or 0.0) + float(slip.bonus or 0.0) - float(slip.deductions or 0.0)),
-        2,
+    if req.tds_deduction is not None:
+        slip.tds_deduction = round(max(0.0, float(req.tds_deduction)), 2)
+    if req.other_deductions is not None:
+        slip.other_deductions = round(max(0.0, float(req.other_deductions)), 2)
+    totals = _compute_payslip_totals(
+        base_salary=slip.base_salary,
+        hra=getattr(slip, "hra", 0.0) or 0.0,
+        allowances=slip.allowances or 0.0,
+        bonus=slip.bonus or 0.0,
+        tds_deduction=getattr(slip, "tds_deduction", 0.0) or 0.0,
+        other_deductions=getattr(slip, "other_deductions", 0.0) or 0.0,
+        deductions=req.deductions if req.deductions is not None else (slip.deductions or 0.0),
     )
+    slip.deductions = totals["deductions"]
+    slip.net_pay = totals["net_pay"]
     if req.payment_status is not None and req.payment_status.strip().upper() in ("PAID", "PENDING"):
         slip.payment_status = req.payment_status.strip().upper()
     if req.payment_method is not None and req.payment_method.strip():
@@ -1405,9 +1624,37 @@ def list_institute_expenses(
     company_total = round(sum(float(r.amount) for r in month_rows if r.expense_group == "COMPANY"), 2)
     marketing_total = round(sum(float(r.amount) for r in month_rows if r.expense_group == "MARKETING"), 2)
     by_category: Dict[str, float] = {}
+    monthly_buckets: Dict[str, Dict[str, Any]] = {}
     for r in filtered:
         key = f"{r.expense_group}: {r.category}"
         by_category[key] = round(by_category.get(key, 0.0) + float(r.amount), 2)
+        ym = (r.expense_date or "")[:7] or "Unknown"
+        bucket = monthly_buckets.setdefault(
+            ym,
+            {"month": ym, "company_total": 0.0, "marketing_total": 0.0, "total": 0.0, "count": 0},
+        )
+        amt_val = float(r.amount)
+        if r.expense_group == "COMPANY":
+            bucket["company_total"] = round(bucket["company_total"] + amt_val, 2)
+        elif r.expense_group == "MARKETING":
+            bucket["marketing_total"] = round(bucket["marketing_total"] + amt_val, 2)
+        bucket["total"] = round(bucket["total"] + amt_val, 2)
+        bucket["count"] += 1
+
+    monthly_breakdown = []
+    for ym in sorted(monthly_buckets.keys(), reverse=True):
+        entry = monthly_buckets[ym]
+        try:
+            label = datetime.strptime(ym, "%Y-%m").strftime("%B %Y")
+        except Exception:
+            label = ym
+        entry["month_label"] = label
+        monthly_breakdown.append(entry)
+
+    available_months = sorted(
+        {(r.expense_date or "")[:7] for r in all_rows if r.expense_date and len(r.expense_date) >= 7},
+        reverse=True,
+    )
 
     return {
         "summary": {
@@ -1417,6 +1664,8 @@ def list_institute_expenses(
             "count": len(filtered),
             "by_category": by_category,
         },
+        "available_months": available_months,
+        "monthly_breakdown": monthly_breakdown,
         "expenses": [_serialize_expense(r) for r in filtered],
     }
 
@@ -1514,6 +1763,169 @@ def delete_institute_expense(
     if not exp:
         raise HTTPException(status_code=404, detail="Expense entry not found")
     db.delete(exp)
+    db.commit()
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Feature 5: Enquiries & Lead Generation Response Tracking
+# ---------------------------------------------------------
+ENQUIRY_STATUSES = ("New", "Follow-up", "Interested", "Visited", "Converted", "Not Interested")
+ENQUIRY_SOURCES = ("Calling", "Walk-in", "WhatsApp", "Referral", "Online / Ads", "Other")
+
+
+def _serialize_enquiry(e: LeadEnquiry) -> Dict[str, Any]:
+    return {
+        "id": e.id,
+        "name": e.name,
+        "phone": e.phone,
+        "target_class": e.target_class or "",
+        "source": e.source or "Calling",
+        "status": e.status or "New",
+        "last_conversation": e.last_conversation or "",
+        "next_followup_date": e.next_followup_date or "",
+        "handled_by": e.handled_by or "",
+        "created_at": e.created_at.strftime("%Y-%m-%d %I:%M %p") if e.created_at else None,
+        "updated_at": e.updated_at.strftime("%Y-%m-%d %I:%M %p") if e.updated_at else None,
+    }
+
+
+@router.get("/api/institutes/{institute_code}/enquiries")
+def list_lead_enquiries(
+    institute_code: str,
+    status: Optional[str] = Query(default=None),
+    source: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    rows = (
+        db.query(LeadEnquiry)
+        .filter(LeadEnquiry.institute_id == inst.id)
+        .order_by(LeadEnquiry.updated_at.desc(), LeadEnquiry.id.desc())
+        .all()
+    )
+
+    summary = {
+        "total": len(rows),
+        "new_count": sum(1 for r in rows if r.status == "New"),
+        "followup_count": sum(1 for r in rows if r.status in ("Follow-up", "Interested", "Visited")),
+        "converted_count": sum(1 for r in rows if r.status == "Converted"),
+    }
+
+    clean_status = (status or "").strip()
+    clean_source = (source or "").strip()
+    clean_q = (q or "").strip().lower()
+
+    filtered = []
+    for r in rows:
+        if clean_status and clean_status.upper() != "ALL" and (r.status or "").lower() != clean_status.lower():
+            continue
+        if clean_source and clean_source.upper() != "ALL" and (r.source or "").lower() != clean_source.lower():
+            continue
+        if clean_q:
+            hay = f"{r.name} {r.phone} {r.target_class or ''} {r.source or ''} {r.status or ''} {r.last_conversation or ''}".lower()
+            if clean_q not in hay:
+                continue
+        filtered.append(r)
+
+    return {
+        "summary": summary,
+        "statuses": list(ENQUIRY_STATUSES),
+        "sources": list(ENQUIRY_SOURCES),
+        "enquiries": [_serialize_enquiry(r) for r in filtered],
+    }
+
+
+@router.post("/api/institutes/{institute_code}/enquiries")
+def create_lead_enquiry(
+    institute_code: str,
+    req: EnquiryCreate,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    clean_name = req.name.strip()
+    clean_phone = req.phone.strip()
+    if not clean_name or not clean_phone:
+        raise HTTPException(status_code=400, detail="Lead Name and Contact Number are required.")
+
+    now = get_ist_now()
+    row = LeadEnquiry(
+        institute_id=inst.id,
+        name=clean_name,
+        phone=clean_phone,
+        target_class=req.target_class.strip() if req.target_class else None,
+        source=(req.source or "Calling").strip(),
+        status=(req.status or "New").strip(),
+        last_conversation=req.last_conversation.strip() if req.last_conversation else None,
+        next_followup_date=_normalize_ymd(req.next_followup_date) if req.next_followup_date and req.next_followup_date.strip() else None,
+        handled_by=teacher.name,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"status": "ok", "enquiry": _serialize_enquiry(row)}
+
+
+@router.put("/api/institutes/{institute_code}/enquiries/{enquiry_id}")
+def update_lead_enquiry(
+    institute_code: str,
+    enquiry_id: int,
+    req: EnquiryUpdate,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    row = (
+        db.query(LeadEnquiry)
+        .filter(LeadEnquiry.institute_id == inst.id, LeadEnquiry.id == enquiry_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Enquiry not found")
+
+    if req.name is not None and req.name.strip():
+        row.name = req.name.strip()
+    if req.phone is not None and req.phone.strip():
+        row.phone = req.phone.strip()
+    if req.target_class is not None:
+        row.target_class = req.target_class.strip() or None
+    if req.source is not None and req.source.strip():
+        row.source = req.source.strip()
+    if req.status is not None and req.status.strip():
+        row.status = req.status.strip()
+    if req.last_conversation is not None:
+        row.last_conversation = req.last_conversation.strip() or None
+    if req.next_followup_date is not None:
+        row.next_followup_date = _normalize_ymd(req.next_followup_date) if req.next_followup_date.strip() else None
+    row.handled_by = teacher.name
+    row.updated_at = get_ist_now()
+
+    db.commit()
+    db.refresh(row)
+    return {"status": "ok", "enquiry": _serialize_enquiry(row)}
+
+
+@router.delete("/api/institutes/{institute_code}/enquiries/{enquiry_id}")
+def delete_lead_enquiry(
+    institute_code: str,
+    enquiry_id: int,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    row = (
+        db.query(LeadEnquiry)
+        .filter(LeadEnquiry.institute_id == inst.id, LeadEnquiry.id == enquiry_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Enquiry not found")
+    db.delete(row)
     db.commit()
     return {"status": "ok"}
 

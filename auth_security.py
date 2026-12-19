@@ -183,12 +183,31 @@ def serialize_institute_meta(inst: Institute) -> Dict[str, Any]:
     }
 
 
-def serialize_teacher_summary(t: Teacher) -> Dict[str, Any]:
+def serialize_teacher_summary(t: Teacher, inst_code: str = "") -> Dict[str, Any]:
+    basic = round(float(getattr(t, "basic_salary", 0.0) or 0.0), 2)
+    hra = round(float(getattr(t, "hra", 0.0) or 0.0), 2)
+    other_allowances = round(float(getattr(t, "other_allowances", 0.0) or 0.0), 2)
+    tds = round(float(getattr(t, "tds_deduction", 0.0) or 0.0), 2)
+    other_ded = round(float(getattr(t, "other_deductions", 0.0) or 0.0), 2)
+    gross = round(basic + hra + other_allowances, 2)
+    net = round(max(0.0, gross - tds - other_ded), 2)
+    has_doc = bool(getattr(t, "address_doc_data", None))
     return {
         "id": t.id,
         "name": t.name,
         "phone": t.phone,
         "subject": t.subject,
+        "address": getattr(t, "address", None) or "",
+        "has_address_doc": has_doc,
+        "address_doc_name": getattr(t, "address_doc_name", None) or "",
+        "address_doc_url": f"/api/institutes/{inst_code}/teachers/{t.id}/address-doc" if (has_doc and inst_code) else None,
+        "basic_salary": basic,
+        "hra": hra,
+        "other_allowances": other_allowances,
+        "tds_deduction": tds,
+        "other_deductions": other_ded,
+        "gross_salary": gross,
+        "net_salary": net,
         "is_active": bool(t.is_active),
         "is_payroll_admin": bool(t.is_payroll_admin),
         "has_bound_device": bool(t.bound_device_id),

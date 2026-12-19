@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import bridge_common  # noqa: E402
 import sync_attendancetracker_db as db_bridge  # noqa: E402
+import sync_rs9n_realtime as realtime_bridge  # noqa: E402
 import sync_rs9n_zk as zk_bridge  # noqa: E402
 
 
@@ -176,6 +177,81 @@ def test_case2_attendancetracker_db_flow(tmp_dir: Path) -> None:
     assert session.calls[0][1]["dateTime"] == "2026-12-15T09:12:45+05:30"
 
 
+def test_realtime_5005_sbxpc_bridge_flow(tmp_dir: Path) -> None:
+    state = bridge_common.PunchStateStore(tmp_dir / "rs9n_5005_state.json")
+    session = FakeSession()
+    url = bridge_common.build_webhook_url(bridge_common.DEFAULT_BASE_URL, "super30")
+
+    # Initial poll from SBXPCDLL64 (including an invalid empty row that must be skipped)
+    raw_initial = [
+        (1, 2026, 12, 17, 20, 9, 57),
+        (1, 2026, 12, 17, 20, 26, 43),
+        (0, 0, 0, 0, 0, 0, 0),
+    ]
+    punches1 = realtime_bridge.normalize_sbxpc_records(raw_initial, strip_leading_zeros=True)
+    assert len(punches1) == 2
+    sent1, failed1 = bridge_common.sync_normalized_punches(
+        punches1, state, session, url, "Super30 RS9N Gate"
+    )
+    assert (sent1, failed1) == (0, 0)
+    assert len(session.calls) == 0
+
+    # Idle poll with same device records -> ZERO requests sent to Render
+    sent_idle, failed_idle = bridge_common.sync_normalized_punches(
+        punches1, state, session, url, "Super30 RS9N Gate"
+    )
+    assert (sent_idle, failed_idle) == (0, 0)
+    assert len(session.calls) == 0
+
+    # New punch arrives -> exactly 1 POST sent
+    raw_next = raw_initial + [(1, 2026, 12, 17, 20, 41, 50)]
+    punches2 = realtime_bridge.normalize_sbxpc_records(raw_next, strip_leading_zeros=True)
+    sent2, failed2 = bridge_common.sync_normalized_punches(
+        punches2, state, session, url, "Super30 RS9N Gate"
+    )
+    assert (sent2, failed2) == (1, 0)
+    assert len(session.calls) == 1
+    assert session.calls[0][1]["AccessControllerEvent"]["employeeNoString"] == "1"
+    assert session.calls[0][1]["dateTime"] == "2026-12-17T20:41:50+05:30"
+
+    # Isolated subprocess JSON dump parser round-trip
+    import json as py_json
+    dumped = py_json.dumps({"rows": [[4, 2026, 12, 19, 11, 35, 10]]})
+    parsed = realtime_bridge.parse_isolated_dump_output(dumped, strip_leading_zeros=True)
+    assert parsed == [("4", datetime(2026, 12, 19, 11, 35, 10, tzinfo=bridge_common.IST))]
+
+    fake_proc = SimpleNamespace(returncode=0, stdout=dumped, stderr="")
+    with patch("sync_rs9n_realtime.subprocess.run", return_value=fake_proc):
+        iso_punches = realtime_bridge.fetch_rs9n_punches_isolated(
+            ip="192.168.1.103", port=5005, strip_leading_zeros=True
+        )
+    assert iso_punches == [("4", datetime(2026, 12, 19, 11, 35, 10, tzinfo=bridge_common.IST))]
+
+    # CMOS clock-reset punch (2010-01-01) detected live must forward with PC time once
+    fixed_now = datetime(2026, 12, 19, 11, 45, 0, tzinfo=bridge_common.IST)
+    reset_sent = realtime_bridge.forward_clock_reset_punches(
+        added_items=[("4", "2010-01-01T00:12:32+05:30")],
+        state=state,
+        session=session,
+        webhook_url=url,
+        device_name="Super30 RS9N Gate",
+        now_fn=lambda: fixed_now,
+    )
+    assert reset_sent == 1
+    assert session.calls[-1][1]["AccessControllerEvent"]["employeeNoString"] == "4"
+    assert session.calls[-1][1]["dateTime"] == "2026-12-19T11:45:00+05:30"
+    # Same raw key must not re-send
+    reset_dup = realtime_bridge.forward_clock_reset_punches(
+        added_items=[("4", "2010-01-01T00:12:32+05:30")],
+        state=state,
+        session=session,
+        webhook_url=url,
+        device_name="Super30 RS9N Gate",
+        now_fn=lambda: fixed_now,
+    )
+    assert reset_dup == 0
+
+
 def test_webhook_payload_against_fastapi_backend(tmp_dir: Path) -> None:
     import asyncio
     import json as py_json
@@ -210,6 +286,8 @@ def test_webhook_payload_against_fastapi_backend(tmp_dir: Path) -> None:
     finally:
         db.close()
 
+    from fastapi import BackgroundTasks  # type: ignore
+
     class DirectAsgiSession:
         def post(self, url: str, json: dict, timeout: int = 30):
             body_bytes = py_json.dumps(json).encode("utf-8")
@@ -234,6 +312,7 @@ def test_webhook_payload_against_fastapi_backend(tmp_dir: Path) -> None:
                 res = asyncio.run(
                     main.receive_biometric_event(
                         request=req,
+                        background_tasks=BackgroundTasks(),
                         institute_code="super30",
                         db=session_db,
                     )
@@ -244,24 +323,26 @@ def test_webhook_payload_against_fastapi_backend(tmp_dir: Path) -> None:
                 return FakeResponse(200, res)
             return FakeResponse(getattr(res, "status_code", 200), {})
 
-    ok, info = bridge_common.post_punch(
-        DirectAsgiSession(),  # type: ignore[arg-type]
-        "http://testserver/api/institutes/super30/events",
-        "101",
-        datetime(2026, 12, 15, 10, 30, 0),
-        "Super30 RS9N Gate",
-    )
-    assert ok, info
-    assert "ENTRY" in info
-
-    db = database.SessionLocal()
     try:
-        rec = db.query(database.AttendanceRecord).filter_by(student_id="101").first()
-        assert rec is not None
-        assert rec.device_name == "Super30 RS9N Gate"
-        assert rec.punch_type == "ENTRY"
+        ok, info = bridge_common.post_punch(
+            DirectAsgiSession(),  # type: ignore[arg-type]
+            "http://testserver/api/institutes/super30/events",
+            "101",
+            datetime(2026, 12, 15, 10, 30, 0),
+            "Super30 RS9N Gate",
+        )
+        assert ok, info
+        assert "ENTRY" in info
+
+        db = database.SessionLocal()
+        try:
+            rec = db.query(database.AttendanceRecord).filter_by(student_id="101").first()
+            assert rec is not None
+            assert rec.device_name == "Super30 RS9N Gate"
+            assert rec.punch_type == "ENTRY"
+        finally:
+            db.close()
     finally:
-        db.close()
         database.engine.dispose()
 
 
@@ -271,6 +352,7 @@ def main() -> int:
         test_normalize_and_timestamps()
         test_case1_zk_bridge_flow(tmp_dir)
         test_case2_attendancetracker_db_flow(tmp_dir)
+        test_realtime_5005_sbxpc_bridge_flow(tmp_dir)
         test_webhook_payload_against_fastapi_backend(tmp_dir)
     print("ALL_BRIDGE_TESTS_PASSED")
     return 0

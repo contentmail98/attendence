@@ -322,7 +322,13 @@ def build_course_receipt_pdf(inst: Any, student: Optional[Any], plan: Any, recei
         ("Total Course Fee", _fmt_rs(plan.total_fee), False),
     ]
     if float(plan.discount or 0.0) > 0:
-        table_rows.append(("Scholarship / Discount", f"- {_fmt_rs(plan.discount)}", False))
+        disc_pct = float(getattr(plan, "discount_pct", 0.0) or 0.0)
+        disc_label = (
+            f"Special Discount ({round(disc_pct, 2):g}%)"
+            if disc_pct > 0
+            else "Scholarship / Discount"
+        )
+        table_rows.append((disc_label, f"- {_fmt_rs(plan.discount)}", False))
     table_rows.extend([
         ("Net Payable Course Fee", _fmt_rs(plan.net_fee), False),
         ("Amount Paid (This Receipt)", _fmt_rs(receipt.amount_paid), True),
@@ -389,19 +395,30 @@ def build_faculty_payslip_pdf(inst: Any, payslip: Any) -> bytes:
         ],
     )
 
-    gross = (
-        float(payslip.base_salary or 0.0)
-        + float(payslip.allowances or 0.0)
-        + float(payslip.bonus or 0.0)
-    )
-    rows = [
-        ("Basic Salary", _fmt_rs(payslip.base_salary), False),
-        ("Allowances", _fmt_rs(payslip.allowances), False),
-        ("Bonus / Incentives", _fmt_rs(payslip.bonus), False),
-        ("Gross Earnings", _fmt_rs(gross), False),
-        ("Deductions (PF / Tax / Leave)", f"- {_fmt_rs(payslip.deductions)}", False),
-        ("NET SALARY PAYABLE", _fmt_rs(payslip.net_pay), True),
-    ]
+    base_val = float(payslip.base_salary or 0.0)
+    hra_val = float(getattr(payslip, "hra", 0.0) or 0.0)
+    allow_val = float(payslip.allowances or 0.0)
+    bonus_val = float(payslip.bonus or 0.0)
+    tds_val = float(getattr(payslip, "tds_deduction", 0.0) or 0.0)
+    other_ded_val = float(getattr(payslip, "other_deductions", 0.0) or 0.0)
+    total_ded_val = float(payslip.deductions or 0.0)
+    gross = base_val + hra_val + allow_val + bonus_val
+
+    rows = [("Basic Salary", _fmt_rs(base_val), False)]
+    if hra_val > 0:
+        rows.append(("HRA (House Rent Allowance)", _fmt_rs(hra_val), False))
+    rows.append(("Other Allowances" if hra_val > 0 else "Allowances", _fmt_rs(allow_val), False))
+    rows.append(("Bonus / Incentives", _fmt_rs(bonus_val), False))
+    rows.append(("Gross Earnings", _fmt_rs(gross), False))
+    if tds_val > 0 or other_ded_val > 0:
+        if tds_val > 0:
+            rows.append(("TDS Deduction", f"- {_fmt_rs(tds_val)}", False))
+        if other_ded_val > 0:
+            rows.append(("Other Deductions (PF / Leave)", f"- {_fmt_rs(other_ded_val)}", False))
+        rows.append(("Total Deductions", f"- {_fmt_rs(total_ded_val)}", False))
+    else:
+        rows.append(("Deductions (PF / Tax / Leave)", f"- {_fmt_rs(total_ded_val)}", False))
+    rows.append(("NET SALARY PAYABLE", _fmt_rs(payslip.net_pay), True))
     _draw_amount_table(pdf, y, "EARNINGS & DEDUCTIONS", rows)
     _draw_footer(pdf, inst, extra_note=payslip.notes)
     return bytes(pdf.output())

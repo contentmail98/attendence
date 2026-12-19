@@ -69,6 +69,7 @@ import {
   TeacherBillingScreen,
   TeacherPayrollScreen,
   TeacherExpensesScreen,
+  TeacherEnquiriesScreen,
 } from './components/TeacherFinanceScreens';
 
 // Tracks active auth session role so foreground handler blocks student alerts during Teacher login
@@ -750,6 +751,22 @@ function SidebarDrawer({
                   </View>
                   <Text style={styles.drawerNavArrow}>›</Text>
                 </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.drawerNavItem, activeTab === 'enquiries_mgmt' && styles.drawerNavItemActive]}
+                  onPress={() => { onNavigate('enquiries_mgmt'); onClose(); }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#E0F2FE' }]}>
+                    <MegaphoneNoticeIcon size={18} color="#0284C7" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.drawerNavText, activeTab === 'enquiries_mgmt' && styles.drawerNavTextActive]}>
+                      Enquiries & Leads
+                    </Text>
+                    <Text style={styles.drawerNavSubText}>Calls, walk-ins & response tracking</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
               </>
             )}
 
@@ -996,9 +1013,17 @@ export default function App() {
   const [cumModalData, setCumModalData] = useState(null);
 
   // Teacher Faculty Members Form
+  const [editingTeacherId, setEditingTeacherId] = useState(null);
   const [teacherNameInput, setTeacherNameInput] = useState('');
   const [teacherPhoneInput, setTeacherPhoneInput] = useState('');
   const [teacherSubjectInput, setTeacherSubjectInput] = useState('');
+  const [teacherAddressInput, setTeacherAddressInput] = useState('');
+  const [teacherAddressDoc, setTeacherAddressDoc] = useState(null);
+  const [teacherBasicInput, setTeacherBasicInput] = useState('0');
+  const [teacherHraInput, setTeacherHraInput] = useState('0');
+  const [teacherAllowInput, setTeacherAllowInput] = useState('0');
+  const [teacherTdsInput, setTeacherTdsInput] = useState('0');
+  const [teacherOtherDedInput, setTeacherOtherDedInput] = useState('0');
   const [teacherSubmitting, setTeacherSubmitting] = useState(false);
 
   // Teacher Announcement Form
@@ -1031,6 +1056,9 @@ export default function App() {
   const [newTestMaxMarks, setNewTestMaxMarks] = useState('100');
   const [newTestDate, setNewTestDate] = useState('');
   const [newTestGrade, setNewTestGrade] = useState('');
+  const [newTestQpDoc, setNewTestQpDoc] = useState(null);
+  const [newTestAsDoc, setNewTestAsDoc] = useState(null);
+  const [uploadingTestDocKey, setUploadingTestDocKey] = useState('');
   const [testSubmitting, setTestSubmitting] = useState(false);
 
   // Teacher Edit Test Modal
@@ -2500,6 +2528,77 @@ export default function App() {
     }
   };
 
+  const pickMediaFileBase64 = async (purposeLabel = 'file') => {
+    const c = instituteCode.trim().toLowerCase();
+    let ImagePicker;
+    try {
+      ImagePicker = require('expo-image-picker');
+    } catch (e) {
+      ImagePicker = null;
+    }
+    if (!ImagePicker || !ImagePicker.launchImageLibraryAsync) {
+      Alert.alert(
+        'Use Web Portal Upload',
+        `Gallery upload for ${purposeLabel} needs expo-image-picker or use the Institute Web Portal (supports PDF & images).`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Web Portal', onPress: () => Linking.openURL(`${SERVER_URL}/portal/${c}`) },
+        ]
+      );
+      return null;
+    }
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm?.granted) {
+      Alert.alert('Permission Required', `Allow gallery access to pick ${purposeLabel}.`);
+      return null;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions ? ImagePicker.MediaTypeOptions.Images : ['images'],
+      allowsEditing: false,
+      quality: 0.85,
+      base64: true,
+    });
+    if (result.canceled || !result.assets || !result.assets[0]) return null;
+    const asset = result.assets[0];
+    if (!asset.base64) {
+      Alert.alert('Error', 'Could not read selected file data.');
+      return null;
+    }
+    return {
+      base64: asset.base64,
+      mimeType: asset.mimeType || 'image/jpeg',
+      fileName: asset.fileName || `${purposeLabel.replace(/\s+/g, '_').toLowerCase()}.jpg`,
+    };
+  };
+
+  const resetTeacherForm = () => {
+    setEditingTeacherId(null);
+    setTeacherNameInput('');
+    setTeacherPhoneInput('');
+    setTeacherSubjectInput('');
+    setTeacherAddressInput('');
+    setTeacherAddressDoc(null);
+    setTeacherBasicInput('0');
+    setTeacherHraInput('0');
+    setTeacherAllowInput('0');
+    setTeacherTdsInput('0');
+    setTeacherOtherDedInput('0');
+  };
+
+  const startEditTeacher = (t) => {
+    setEditingTeacherId(t.id);
+    setTeacherNameInput(t.name || '');
+    setTeacherPhoneInput(t.phone || '');
+    setTeacherSubjectInput(t.subject || '');
+    setTeacherAddressInput(t.address || '');
+    setTeacherAddressDoc(null);
+    setTeacherBasicInput(String(t.basic_salary || 0));
+    setTeacherHraInput(String(t.hra || 0));
+    setTeacherAllowInput(String(t.other_allowances || 0));
+    setTeacherTdsInput(String(t.tds_deduction || 0));
+    setTeacherOtherDedInput(String(t.other_deductions || 0));
+  };
+
   const handleSaveTeacher = async () => {
     if (!teacherNameInput.trim() || !teacherPhoneInput.trim()) {
       Alert.alert('Required', 'Teacher Full Name and Mobile Number are required.');
@@ -2509,30 +2608,44 @@ export default function App() {
     setTeacherSubmitting(true);
     try {
       const c = instituteCode.trim().toLowerCase();
+      const url = editingTeacherId
+        ? `${SERVER_URL}/api/institutes/${c}/teachers/${editingTeacherId}`
+        : `${SERVER_URL}/api/institutes/${c}/teachers`;
+      const payload = {
+        name: teacherNameInput.trim(),
+        phone: teacherPhoneInput.trim(),
+        subject: teacherSubjectInput.trim() || undefined,
+        address: teacherAddressInput.trim() || undefined,
+        basic_salary: parseFloat(teacherBasicInput || '0') || 0,
+        hra: parseFloat(teacherHraInput || '0') || 0,
+        other_allowances: parseFloat(teacherAllowInput || '0') || 0,
+        tds_deduction: parseFloat(teacherTdsInput || '0') || 0,
+        other_deductions: parseFloat(teacherOtherDedInput || '0') || 0,
+        ...(teacherAddressDoc ? {
+          address_doc_base64: teacherAddressDoc.base64,
+          address_doc_mime: teacherAddressDoc.mimeType,
+          address_doc_name: teacherAddressDoc.fileName,
+        } : {}),
+      };
       const res = await fetchWithTimeout(
-        `${SERVER_URL}/api/institutes/${c}/teachers`,
+        url,
         {
-          method: 'POST',
+          method: editingTeacherId ? 'PUT' : 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: teacherNameInput.trim(),
-            phone: teacherPhoneInput.trim(),
-            subject: teacherSubjectInput.trim() || undefined,
-          }),
+          body: JSON.stringify(payload),
         },
-        10000
+        15000
       );
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Failed to add faculty member.');
+        throw new Error(err.detail || 'Failed to save faculty member.');
       }
-      Alert.alert('Faculty Added', `${teacherNameInput.trim()} can now log in to the Teacher Portal.`);
-      setTeacherNameInput('');
-      setTeacherPhoneInput('');
-      setTeacherSubjectInput('');
+      const actionMsg = editingTeacherId ? 'Faculty Updated' : 'Faculty Added';
+      Alert.alert(actionMsg, `${teacherNameInput.trim()} profile and salary structure saved.`);
+      resetTeacherForm();
       fetchTeachersList(c);
     } catch (e) {
-      Alert.alert('Error', e.message || 'Failed to add faculty member.');
+      Alert.alert('Error', e.message || 'Failed to save faculty member.');
     } finally {
       setTeacherSubmitting(false);
     }
@@ -2725,6 +2838,44 @@ export default function App() {
     ]);
   };
 
+  const uploadTestDocBase64 = async (testId, docType, docObj) => {
+    const c = instituteCode.trim().toLowerCase();
+    const res = await fetchWithTimeout(
+      `${SERVER_URL}/api/institutes/${c}/tests/${testId}/documents/${docType}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          file_base64: docObj.base64,
+          content_type: docObj.mimeType,
+          filename: docObj.fileName,
+          uploaded_by: teacherData?.name || 'Faculty',
+        }),
+      },
+      25000
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Failed to upload ${docType.replace('_', ' ')}`);
+    }
+  };
+
+  const handleUploadDocForExistingTest = async (testId, docType) => {
+    const picked = await pickMediaFileBase64(docType === 'question_paper' ? 'Question Paper' : 'Answer Sheet');
+    if (!picked) return;
+    const key = `${testId}:${docType}`;
+    setUploadingTestDocKey(key);
+    try {
+      await uploadTestDocBase64(testId, docType, picked);
+      await fetchTeacherTests(instituteCode.trim().toLowerCase());
+      Alert.alert('Uploaded', `${docType === 'question_paper' ? 'Question Paper' : 'Answer Sheet'} uploaded.`);
+    } catch (e) {
+      Alert.alert('Upload Failed', e.message || 'Failed to upload document.');
+    } finally {
+      setUploadingTestDocKey('');
+    }
+  };
+
   const handleCreateTest = async () => {
     if (!newTestName.trim() || !newTestSubject.trim() || !newTestGrade.trim()) {
       Alert.alert('Required', 'Please enter Test Name, Subject, and select Class / Batch.');
@@ -2751,11 +2902,20 @@ export default function App() {
       );
 
       if (!res.ok) throw new Error('Failed to create test.');
+      const created = await res.json().catch(() => ({}));
+      if (created?.test_id && newTestQpDoc) {
+        await uploadTestDocBase64(created.test_id, 'question_paper', newTestQpDoc);
+      }
+      if (created?.test_id && newTestAsDoc) {
+        await uploadTestDocBase64(created.test_id, 'answer_sheet', newTestAsDoc);
+      }
       Alert.alert('Test Created', 'New test created! You can now grade students.');
       setNewTestName('');
       setNewTestSubject('');
       setNewTestDate('');
       setNewTestGrade('');
+      setNewTestQpDoc(null);
+      setNewTestAsDoc(null);
       fetchTeacherTests(c);
     } catch (e) {
       Alert.alert('Error', e.message || 'Failed to create test.');
@@ -3893,6 +4053,27 @@ export default function App() {
                               <Text style={styles.remarksText}>{test.remarks}</Text>
                             </View>
                           )}
+
+                          {(test.has_question_paper || test.has_answer_sheet) && (
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                              {test.has_question_paper && test.question_paper_url && (
+                                <TouchableOpacity
+                                  style={[styles.cardActionBtn, styles.cardActionBtnBlue, { flex: 0 }]}
+                                  onPress={() => Linking.openURL(`${SERVER_URL}${test.question_paper_url}`)}
+                                >
+                                  <Text style={[styles.cardActionBtnText, { color: '#0284C7' }]}>View Question Paper</Text>
+                                </TouchableOpacity>
+                              )}
+                              {test.has_answer_sheet && test.answer_sheet_url && (
+                                <TouchableOpacity
+                                  style={[styles.cardActionBtn, { flex: 0, backgroundColor: '#DCFCE7', borderColor: '#86EFAC' }]}
+                                  onPress={() => Linking.openURL(`${SERVER_URL}${test.answer_sheet_url}`)}
+                                >
+                                  <Text style={[styles.cardActionBtnText, { color: '#166534' }]}>View Answer Sheet</Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          )}
                         </View>
                       ))}
                     </View>
@@ -4080,6 +4261,7 @@ export default function App() {
                       {teacherTab === 'billing_mgmt' && 'Course Billing'}
                       {teacherTab === 'payroll_mgmt' && 'Faculty Payslips'}
                       {teacherTab === 'expenses_mgmt' && 'Company & Marketing'}
+                      {teacherTab === 'enquiries_mgmt' && 'Enquiries & Leads'}
                     </Text>
                   </View>
 
@@ -4351,26 +4533,36 @@ export default function App() {
 
                     {/* Tile 9: Company & Marketing Expenses */}
                     <TouchableOpacity
-                      style={[styles.gridTile, { width: '100%' }]}
+                      style={styles.gridTile}
                       onPress={() => setTeacherTab('expenses_mgmt')}
                       activeOpacity={0.8}
                     >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-                          <View style={[styles.tileIconContainer, { backgroundColor: '#FCE7F3', marginBottom: 0, marginRight: 12 }]}>
-                            <ExpenseChartIcon size={24} color="#DB2777" />
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                              <Text style={styles.tileTitle}>Company & Marketing Expense</Text>
-                            </View>
-                            <Text style={[styles.tileSubtitle, { minHeight: 0 }]}>
-                              Track center overhead & marketing spend
-                            </Text>
-                          </View>
-                        </View>
-                        <Text style={[styles.tileActionLink, { color: '#DB2777', marginTop: 0 }]}>Track ›</Text>
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#FCE7F3' }]}>
+                        <ExpenseChartIcon size={24} color="#DB2777" />
                       </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={[styles.tileBadgeBlue, { color: '#BE185D', backgroundColor: '#FCE7F3' }]}>Month-Wise</Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Expenses</Text>
+                      <Text style={styles.tileSubtitle}>Company & marketing monthly split</Text>
+                      <Text style={[styles.tileActionLink, { color: '#DB2777' }]}>Track Spend ›</Text>
+                    </TouchableOpacity>
+
+                    {/* Tile 10: Enquiries & Leads */}
+                    <TouchableOpacity
+                      style={styles.gridTile}
+                      onPress={() => setTeacherTab('enquiries_mgmt')}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#E0F2FE' }]}>
+                        <MegaphoneNoticeIcon size={24} color="#0284C7" />
+                      </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={styles.tileBadgeBlue}>CRM Leads</Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Enquiries</Text>
+                      <Text style={styles.tileSubtitle}>Calls, walk-ins & follow-ups</Text>
+                      <Text style={[styles.tileActionLink, { color: '#0284C7' }]}>Track Leads ›</Text>
                     </TouchableOpacity>
 
                     {/* Tile 10: Live Biometric Feed */}
@@ -4926,14 +5118,21 @@ export default function App() {
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                 >
                   <View style={styles.formCard}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-                      <FacultyTieIcon size={20} color="#7C3AED" />
-                      <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
-                        Add Faculty Member
-                      </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <FacultyTieIcon size={20} color="#7C3AED" />
+                        <Text style={[styles.formCardTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                          {editingTeacherId ? 'Edit Faculty & Salary' : 'Add Faculty Member'}
+                        </Text>
+                      </View>
+                      {editingTeacherId && (
+                        <TouchableOpacity onPress={resetTeacherForm}>
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: '#64748B' }}>Cancel Edit</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                     <Text style={styles.formCardDesc}>
-                      Faculty sign in to the mobile app with Institute Code + Mobile Number to access the Teacher Portal.
+                      Add faculty details, address proof &amp; predefined salary (Basic, HRA, TDS, Deductions) for quick payslip generation.
                     </Text>
 
                     <Text style={styles.formLabel}>TEACHER FULL NAME *</Text>
@@ -4962,6 +5161,60 @@ export default function App() {
                       onChangeText={setTeacherSubjectInput}
                     />
 
+                    <Text style={[styles.formLabel, { marginTop: 10 }]}>FULL ADDRESS</Text>
+                    <TextInput
+                      style={[styles.textInputFull, { minHeight: 56, textAlignVertical: 'top' }]}
+                      multiline
+                      placeholder="House / Street / City / PIN Code"
+                      value={teacherAddressInput}
+                      onChangeText={setTeacherAddressInput}
+                    />
+
+                    <TouchableOpacity
+                      style={[styles.cardActionBtn, { marginTop: 10, backgroundColor: '#F3E8FF', borderColor: '#D8B4FE', flex: 0, paddingVertical: 10 }]}
+                      onPress={async () => {
+                        const doc = await pickMediaFileBase64('Address Proof');
+                        if (doc) setTeacherAddressDoc(doc);
+                      }}
+                    >
+                      <Text style={[styles.cardActionBtnText, { color: '#6D28D9' }]}>
+                        {teacherAddressDoc ? `Attached: ${teacherAddressDoc.fileName}` : 'Upload Address Proof / Aadhaar Image'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <View style={{ marginTop: 12, padding: 10, borderRadius: 12, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                        <Text style={[styles.formLabel, { marginBottom: 0 }]}>PREDEFINED SALARY STRUCTURE</Text>
+                        <Text style={{ fontSize: 11, fontWeight: '900', color: '#059669' }}>
+                          Net: ₹{Math.max(0, (parseFloat(teacherBasicInput) || 0) + (parseFloat(teacherHraInput) || 0) + (parseFloat(teacherAllowInput) || 0) - (parseFloat(teacherTdsInput) || 0) - (parseFloat(teacherOtherDedInput) || 0)).toLocaleString()}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#64748B' }}>BASIC (₹)</Text>
+                          <TextInput style={styles.textInputFull} keyboardType="numeric" value={teacherBasicInput} onChangeText={setTeacherBasicInput} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#64748B' }}>HRA (₹)</Text>
+                          <TextInput style={styles.textInputFull} keyboardType="numeric" value={teacherHraInput} onChangeText={setTeacherHraInput} />
+                        </View>
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#64748B' }}>ALLOWANCES (₹)</Text>
+                          <TextInput style={styles.textInputFull} keyboardType="numeric" value={teacherAllowInput} onChangeText={setTeacherAllowInput} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#64748B' }}>TDS (₹)</Text>
+                          <TextInput style={styles.textInputFull} keyboardType="numeric" value={teacherTdsInput} onChangeText={setTeacherTdsInput} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: '#64748B' }}>OTHER DED. (₹)</Text>
+                          <TextInput style={styles.textInputFull} keyboardType="numeric" value={teacherOtherDedInput} onChangeText={setTeacherOtherDedInput} />
+                        </View>
+                      </View>
+                    </View>
+
                     <TouchableOpacity
                       style={[styles.submitActionBtn, { backgroundColor: '#7C3AED' }]}
                       onPress={handleSaveTeacher}
@@ -4970,7 +5223,9 @@ export default function App() {
                       {teacherSubmitting ? (
                         <ActivityIndicator color="#FFFFFF" />
                       ) : (
-                        <Text style={styles.submitActionBtnText}>+ Add Faculty Member</Text>
+                        <Text style={styles.submitActionBtnText}>
+                          {editingTeacherId ? 'Update Faculty & Salary' : '+ Add Faculty Member'}
+                        </Text>
                       )}
                     </TouchableOpacity>
                   </View>
@@ -4996,13 +5251,33 @@ export default function App() {
                             <Text style={styles.directorySub}>
                               {t.phone} • {t.subject || 'All Subjects'}
                             </Text>
+                            {!!t.address && (
+                              <Text style={{ fontSize: 11, color: '#475569', marginTop: 3 }}>
+                                Address: {t.address}
+                              </Text>
+                            )}
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#059669', marginTop: 3 }}>
+                              Net Salary: ₹{Number(t.net_salary || 0).toLocaleString()} (Basic ₹{Number(t.basic_salary || 0).toLocaleString()} • HRA ₹{Number(t.hra || 0).toLocaleString()} • TDS ₹{Number(t.tds_deduction || 0).toLocaleString()})
+                            </Text>
+                            {t.has_address_doc && t.address_doc_url && (
+                              <TouchableOpacity
+                                style={{ marginTop: 4 }}
+                                onPress={() => Linking.openURL(`${SERVER_URL}${t.address_doc_url}`)}
+                              >
+                                <Text style={{ fontSize: 11, fontWeight: '800', color: '#6D28D9' }}>View Address Proof ›</Text>
+                              </TouchableOpacity>
+                            )}
                           </View>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                            <View style={[styles.appStatusPill, styles.appStatusConnected]}>
-                              <Text style={[styles.appStatusText, styles.appStatusConnectedText]}>Active</Text>
-                            </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                             <TouchableOpacity
-                              style={[styles.cardActionBtn, styles.cardActionBtnRed, { flex: 0, flexGrow: 0, flexShrink: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
+                              style={[styles.cardActionBtn, styles.cardActionBtnBlue, { flex: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
+                              onPress={() => startEditTeacher(t)}
+                              activeOpacity={0.75}
+                            >
+                              <EditPencilIcon size={14} color="#0284C7" />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnRed, { flex: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
                               onPress={() => handleDeleteTeacher(t)}
                               activeOpacity={0.75}
                             >
@@ -5708,6 +5983,31 @@ export default function App() {
                           />
                         </View>
 
+                        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                          <TouchableOpacity
+                            style={[styles.cardActionBtn, styles.cardActionBtnBlue, { paddingVertical: 10 }]}
+                            onPress={async () => {
+                              const doc = await pickMediaFileBase64('Question Paper');
+                              if (doc) setNewTestQpDoc(doc);
+                            }}
+                          >
+                            <Text style={[styles.cardActionBtnText, { color: '#0284C7', textAlign: 'center' }]}>
+                              {newTestQpDoc ? 'QP Selected ✓' : 'Upload Question Paper'}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.cardActionBtn, { backgroundColor: '#DCFCE7', borderColor: '#86EFAC', paddingVertical: 10 }]}
+                            onPress={async () => {
+                              const doc = await pickMediaFileBase64('Answer Sheet');
+                              if (doc) setNewTestAsDoc(doc);
+                            }}
+                          >
+                            <Text style={[styles.cardActionBtnText, { color: '#166534', textAlign: 'center' }]}>
+                              {newTestAsDoc ? 'Ans Selected ✓' : 'Upload Answer Sheet'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+
                         <TouchableOpacity
                           style={styles.submitActionBtn}
                           onPress={handleCreateTest}
@@ -5757,6 +6057,48 @@ export default function App() {
                             >
                               <Text style={styles.gradeActionBtnText}>Grade Marks</Text>
                             </TouchableOpacity>
+                          </View>
+
+                          {/* Question Paper & Answer Sheet Upload / View Buttons */}
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, styles.cardActionBtnBlue, { flex: 1 }]}
+                              disabled={uploadingTestDocKey === `${t.id}:question_paper`}
+                              onPress={() => handleUploadDocForExistingTest(t.id, 'question_paper')}
+                            >
+                              <Text style={[styles.cardActionBtnText, { color: '#0284C7' }]}>
+                                {uploadingTestDocKey === `${t.id}:question_paper`
+                                  ? 'Uploading...'
+                                  : t.has_question_paper ? 'Replace QP' : 'Upload Question Paper'}
+                              </Text>
+                            </TouchableOpacity>
+                            {t.has_question_paper && t.question_paper_url && (
+                              <TouchableOpacity
+                                style={[styles.cardActionBtn, { flex: 0, backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' }]}
+                                onPress={() => Linking.openURL(`${SERVER_URL}${t.question_paper_url}`)}
+                              >
+                                <Text style={[styles.cardActionBtnText, { color: '#3730A3' }]}>View QP</Text>
+                              </TouchableOpacity>
+                            )}
+                            <TouchableOpacity
+                              style={[styles.cardActionBtn, { flex: 1, backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
+                              disabled={uploadingTestDocKey === `${t.id}:answer_sheet`}
+                              onPress={() => handleUploadDocForExistingTest(t.id, 'answer_sheet')}
+                            >
+                              <Text style={[styles.cardActionBtnText, { color: '#047857' }]}>
+                                {uploadingTestDocKey === `${t.id}:answer_sheet`
+                                  ? 'Uploading...'
+                                  : t.has_answer_sheet ? 'Replace Ans' : 'Upload Answer Sheet'}
+                              </Text>
+                            </TouchableOpacity>
+                            {t.has_answer_sheet && t.answer_sheet_url && (
+                              <TouchableOpacity
+                                style={[styles.cardActionBtn, { flex: 0, backgroundColor: '#DCFCE7', borderColor: '#86EFAC' }]}
+                                onPress={() => Linking.openURL(`${SERVER_URL}${t.answer_sheet_url}`)}
+                              >
+                                <Text style={[styles.cardActionBtnText, { color: '#166534' }]}>View Ans</Text>
+                              </TouchableOpacity>
+                            )}
                           </View>
 
                           {/* Edit & Delete Buttons on Each Test Grade Card */}
@@ -5847,6 +6189,17 @@ export default function App() {
                   serverUrl={SERVER_URL}
                   instituteCode={instituteCode}
                   teacherToken={teacherSessionToken}
+                  onAuthInvalid={handleLogout}
+                />
+              )}
+
+              {/* ================= TEACHER TAB: ENQUIRIES & LEADS ================= */}
+              {teacherTab === 'enquiries_mgmt' && (
+                <TeacherEnquiriesScreen
+                  serverUrl={SERVER_URL}
+                  instituteCode={instituteCode}
+                  teacherToken={teacherSessionToken}
+                  instituteClasses={instituteClasses}
                   onAuthInvalid={handleLogout}
                 />
               )}

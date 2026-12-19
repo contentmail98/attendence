@@ -27,11 +27,39 @@ function addDaysYmd(baseYmd, days) {
 }
 
 const INSTALLMENT_FREQUENCIES = [
-  { key: 'MONTHLY', label: 'Monthly', subtitle: 'Every 1 mo', stepMonths: 1, defaultCount: 6, titlePrefix: 'Month' },
+  { key: 'MONTHLY', label: 'Monthly', subtitle: 'Every 1 mo', stepMonths: 1, defaultCount: 3, titlePrefix: 'Installment' },
   { key: 'QUARTERLY', label: 'Quarterly', subtitle: 'Every 3 mo', stepMonths: 3, defaultCount: 4, titlePrefix: 'Quarter' },
   { key: 'TRI_ANNUALLY', label: 'Tri-Annually', subtitle: 'Every 4 mo', stepMonths: 4, defaultCount: 3, titlePrefix: 'Tri-Annual' },
   { key: 'BI_ANNUALLY', label: 'Bi-Annually', subtitle: 'Every 6 mo', stepMonths: 6, defaultCount: 2, titlePrefix: 'Half-Year' },
 ];
+
+const BILL_SPLIT_PRESETS = [
+  { key: 'AUTO', label: 'Smart (50-50 / 50-25-25 / 25×4)', pcts: null },
+  { key: '50_50', label: '2 Inst: 50% + 50%', pcts: [50, 50] },
+  { key: '50_25_25', label: '3 Inst: 50% + 25% + 25%', pcts: [50, 25, 25] },
+  { key: '25_25_25_25', label: '4 Inst: 25% × 4', pcts: [25, 25, 25, 25] },
+  { key: '60_40', label: '2 Inst: 60% + 40%', pcts: [60, 40] },
+  { key: '40_30_30', label: '3 Inst: 40% + 30% + 30%', pcts: [40, 30, 30] },
+  { key: 'EQUAL', label: 'Equal Split', pcts: null },
+  { key: 'CUSTOM', label: 'Custom % Split', pcts: null },
+];
+
+function getPresetPercentages(presetKey, count) {
+  const found = BILL_SPLIT_PRESETS.find((p) => p.key === presetKey);
+  if (found && Array.isArray(found.pcts)) return [...found.pcts];
+  if (presetKey === 'AUTO') {
+    if (count === 2) return [50, 50];
+    if (count === 3) return [50, 25, 25];
+    if (count === 4) return [25, 25, 25, 25];
+  }
+  const base = Math.floor(10000 / count) / 100;
+  let acc = 0;
+  return Array.from({ length: count }, (_, idx) => {
+    if (idx === count - 1) return Math.round((100 - acc) * 100) / 100;
+    acc += base;
+    return base;
+  });
+}
 
 function getFrequencyConfig(freqKey) {
   return INSTALLMENT_FREQUENCIES.find((f) => f.key === freqKey) || INSTALLMENT_FREQUENCIES[0];
@@ -200,12 +228,16 @@ export function TeacherBillingScreen({
   const [courseName, setCourseName] = useState('');
   const [admissionDate, setAdmissionDate] = useState(todayYmd());
   const [totalFee, setTotalFee] = useState('');
+  const [discountPct, setDiscountPct] = useState('0');
   const [discount, setDiscount] = useState('0');
   const [paymentMode, setPaymentMode] = useState('FULL'); // 'FULL' | 'INSTALLMENT'
   const [installmentFreq, setInstallmentFreq] = useState('MONTHLY');
+  const [splitPreset, setSplitPreset] = useState('AUTO');
   const [downPayment, setDownPayment] = useState('0');
   const [splitCount, setSplitCount] = useState('3');
-  const [firstDueDate, setFirstDueDate] = useState(addDaysYmd(todayYmd(), 30));
+  const [firstDueDate, setFirstDueDate] = useState(addMonthsYmd(todayYmd(), 1));
+  const [markFirstPaid, setMarkFirstPaid] = useState(true);
+  const [customInstallments, setCustomInstallments] = useState([]);
   const [payMethod, setPayMethod] = useState('Cash');
   const [txnRef, setTxnRef] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -254,32 +286,89 @@ export function TeacherBillingScreen({
     fetchPlans();
   }, [fetchPlans]);
 
+  const handleTotalFeeChange = (val) => {
+    setTotalFee(val);
+    const t = parseFloat(val) || 0;
+    const p = Math.max(0, Math.min(99.9, parseFloat(discountPct) || 0));
+    setDiscount(t > 0 && p > 0 ? String(Math.round(t * (p / 100) * 100) / 100) : '0');
+  };
+
+  const handleDiscountPctChange = (val) => {
+    setDiscountPct(val);
+    const t = parseFloat(totalFee) || 0;
+    const p = Math.max(0, Math.min(99.9, parseFloat(val) || 0));
+    setDiscount(t > 0 ? String(Math.round(t * (p / 100) * 100) / 100) : '0');
+  };
+
+  const handleDiscountAmtChange = (val) => {
+    setDiscount(val);
+    const t = parseFloat(totalFee) || 0;
+    const a = Math.max(0, parseFloat(val) || 0);
+    setDiscountPct(t > 0 ? String(Math.round((a / t) * 10000) / 100) : '0');
+  };
+
   const handleSelectFrequency = (freqKey) => {
     setInstallmentFreq(freqKey);
     const cfg = getFrequencyConfig(freqKey);
-    setSplitCount(String(cfg.defaultCount));
+    setFirstDueDate(addMonthsYmd(admissionDate || todayYmd(), cfg.stepMonths));
   };
 
-  const buildAutoInstallments = () => {
+  const rebuildInstallments = useCallback(() => {
     const net = Math.max(0, (parseFloat(totalFee) || 0) - (parseFloat(discount) || 0));
     const down = Math.max(0, parseFloat(downPayment) || 0);
     const rem = Math.max(0, net - down);
-    if (rem <= 0.01) return [];
+    if (rem <= 0.01) {
+      setCustomInstallments([]);
+      return;
+    }
     const cfg = getFrequencyConfig(installmentFreq);
     const cnt = Math.max(1, Math.min(24, parseInt(splitCount || '1', 10)));
-    const each = Math.floor((rem / cnt) * 100) / 100;
+    const pcts = getPresetPercentages(splitPreset, cnt);
+    const adm = admissionDate || todayYmd();
+    const secondDate = firstDueDate || addMonthsYmd(adm, cfg.stepMonths);
+
     let acc = 0;
-    const rows = [];
-    for (let i = 0; i < cnt; i++) {
-      const amt = i === cnt - 1 ? Math.round((rem - acc) * 100) / 100 : each;
+    const rows = pcts.map((pct, i) => {
+      const amt =
+        i === pcts.length - 1
+          ? Math.round((rem - acc) * 100) / 100
+          : Math.round(rem * (pct / 100) * 100) / 100;
       acc += amt;
-      rows.push({
-        title: `${cfg.titlePrefix} ${i + 1}`,
+      const due = i === 0 ? adm : addMonthsYmd(secondDate, (i - 1) * cfg.stepMonths);
+      const dayLabel = i === 0 ? (markFirstPaid ? ' (Day 1 Paid)' : ' (Day 1)') : '';
+      return {
+        title: `Installment ${i + 1}${dayLabel}`,
+        pct: String(pct),
         amount: amt,
-        due_date: addMonthsYmd(firstDueDate || todayYmd(), i * cfg.stepMonths),
-      });
+        due_date: due,
+      };
+    });
+    setCustomInstallments(rows);
+  }, [totalFee, discount, downPayment, installmentFreq, splitCount, splitPreset, admissionDate, firstDueDate, markFirstPaid]);
+
+  useEffect(() => {
+    if (paymentMode === 'INSTALLMENT') {
+      rebuildInstallments();
     }
-    return rows;
+  }, [paymentMode, rebuildInstallments]);
+
+  const updateInstallmentRow = (idx, field, value) => {
+    const net = Math.max(0, (parseFloat(totalFee) || 0) - (parseFloat(discount) || 0));
+    const down = Math.max(0, parseFloat(downPayment) || 0);
+    const rem = Math.max(0, net - down);
+    setCustomInstallments((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        if (field === 'pct') {
+          const p = Math.max(0, Math.min(100, parseFloat(value) || 0));
+          return { ...row, pct: value, amount: Math.round(rem * (p / 100) * 100) / 100 };
+        }
+        if (field === 'amount') {
+          return { ...row, amount: parseFloat(value) || 0 };
+        }
+        return { ...row, [field]: value };
+      })
+    );
   };
 
   const handleCreatePlan = async () => {
@@ -299,11 +388,20 @@ export function TeacherBillingScreen({
         admission_date: admissionDate || todayYmd(),
         total_fee: parseFloat(totalFee),
         discount: parseFloat(discount || '0'),
+        discount_pct: parseFloat(discountPct || '0'),
         payment_mode: paymentMode,
         down_payment: paymentMode === 'INSTALLMENT' ? parseFloat(downPayment || '0') : 0,
+        mark_first_paid: paymentMode === 'INSTALLMENT' ? markFirstPaid : false,
         payment_method: payMethod,
         transaction_ref: txnRef.trim() || null,
-        installments: paymentMode === 'INSTALLMENT' ? buildAutoInstallments() : null,
+        installments:
+          paymentMode === 'INSTALLMENT'
+            ? customInstallments.map((r) => ({
+                title: r.title,
+                amount: Number(r.amount),
+                due_date: r.due_date,
+              }))
+            : null,
       };
       const res = await fetch(`${serverUrl}/api/institutes/${instituteCode}/billing/plans`, {
         method: 'POST',
@@ -316,6 +414,7 @@ export function TeacherBillingScreen({
       setCourseName('');
       setTotalFee('');
       setDiscount('0');
+      setDiscountPct('0');
       setDownPayment('0');
       setTxnRef('');
       await fetchPlans();
@@ -577,9 +676,19 @@ export function TeacherBillingScreen({
               <TextInput
                 style={styles.input}
                 keyboardType="numeric"
-                placeholder="45000"
+                placeholder="100000"
                 value={totalFee}
-                onChangeText={setTotalFee}
+                onChangeText={handleTotalFeeChange}
+              />
+            </View>
+            <View style={{ flex: 0.85 }}>
+              <Text style={styles.fieldLbl}>SPECIAL DISC (%)</Text>
+              <TextInput
+                style={[styles.input, { borderColor: '#818CF8', backgroundColor: '#EEF2FF', fontWeight: '800', color: '#3730A3' }]}
+                keyboardType="numeric"
+                placeholder="20"
+                value={discountPct}
+                onChangeText={handleDiscountPctChange}
               />
             </View>
             <View style={{ flex: 1 }}>
@@ -589,9 +698,15 @@ export function TeacherBillingScreen({
                 keyboardType="numeric"
                 placeholder="0"
                 value={discount}
-                onChangeText={setDiscount}
+                onChangeText={handleDiscountAmtChange}
               />
             </View>
+          </View>
+          <View style={{ backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 10, flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 11, fontWeight: '800', color: '#065F46' }}>Net Payable After Discount</Text>
+            <Text style={{ fontSize: 12, fontWeight: '900', color: '#047857' }}>
+              ₹{Math.max(0, (parseFloat(totalFee) || 0) - (parseFloat(discount) || 0)).toLocaleString()}
+            </Text>
           </View>
 
           <Text style={styles.fieldLbl}>PAYMENT MODE</Text>
@@ -611,6 +726,21 @@ export function TeacherBillingScreen({
 
           {paymentMode === 'INSTALLMENT' && (
             <View style={styles.subBox}>
+              <SearchableSelector
+                label="INSTALLMENT % DIVISION DROPDOWN"
+                placeholder="Select split..."
+                selectedValue={splitPreset}
+                valueLabel={(BILL_SPLIT_PRESETS.find((x) => x.key === splitPreset) || {}).label}
+                options={BILL_SPLIT_PRESETS.map((p) => ({ value: p.key, label: p.label }))}
+                onSelect={(val) => {
+                  setSplitPreset(val);
+                  const found = BILL_SPLIT_PRESETS.find((x) => x.key === val);
+                  if (found && Array.isArray(found.pcts)) {
+                    setSplitCount(String(found.pcts.length));
+                  }
+                }}
+              />
+
               <Text style={styles.fieldLbl}>INSTALLMENT FREQUENCY</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
                 {INSTALLMENT_FREQUENCIES.map((freq) => {
@@ -630,7 +760,30 @@ export function TeacherBillingScreen({
               </View>
               <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLbl}>PAID TODAY (₹)</Text>
+                  <Text style={styles.fieldLbl}>NO. INSTALLMENTS</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="numeric"
+                    value={splitCount}
+                    onChangeText={(v) => {
+                      setSplitCount(v);
+                      if (BILL_SPLIT_PRESETS.find((x) => x.key === splitPreset)?.pcts) {
+                        setSplitPreset('AUTO');
+                      }
+                    }}
+                  />
+                </View>
+                <View style={{ flex: 1.2 }}>
+                  <Text style={styles.fieldLbl}>2ND INST. DUE DATE</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="2027-01-19"
+                    value={firstDueDate}
+                    onChangeText={setFirstDueDate}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLbl}>EXTRA UPFRONT (₹)</Text>
                   <TextInput
                     style={styles.input}
                     keyboardType="numeric"
@@ -638,62 +791,92 @@ export function TeacherBillingScreen({
                     onChangeText={setDownPayment}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLbl}>INSTALLMENTS</Text>
-                  <TextInput
-                    style={styles.input}
-                    keyboardType="numeric"
-                    value={splitCount}
-                    onChangeText={setSplitCount}
-                  />
-                </View>
               </View>
-              <Text style={styles.fieldLbl}>FIRST DUE DATE (YYYY-MM-DD)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="2026-12-30"
-                value={firstDueDate}
-                onChangeText={setFirstDueDate}
-              />
-              {(() => {
-                const previewRows = buildAutoInstallments();
-                if (previewRows.length === 0) {
-                  return (
-                    <Text style={{ fontSize: 11, color: '#059669', fontWeight: '700' }}>
-                      Enter total fee above paid-today amount to preview scheduled installments.
+
+              <TouchableOpacity
+                onPress={() => setMarkFirstPaid(!markFirstPaid)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  backgroundColor: markFirstPaid ? '#ECFDF5' : '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: markFirstPaid ? '#6EE7B7' : '#CBD5E1',
+                  borderRadius: 10,
+                  padding: 8,
+                  marginBottom: 8,
+                }}
+              >
+                <Text style={{ fontSize: 13, fontWeight: '900', color: markFirstPaid ? '#059669' : '#64748B' }}>
+                  {markFirstPaid ? '☑' : '☐'}
+                </Text>
+                <Text style={{ flex: 1, fontSize: 11, fontWeight: '800', color: '#065F46' }}>
+                  Day 1 Payment: Mark 1st Installment PAID Today & Generate Receipt
+                </Text>
+              </TouchableOpacity>
+
+              {customInstallments.length === 0 ? (
+                <Text style={{ fontSize: 11, color: '#059669', fontWeight: '700' }}>
+                  Enter total fee above upfront amount to configure installments.
+                </Text>
+              ) : (
+                <View style={{ marginTop: 4, gap: 6 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <Text style={styles.fieldLbl}>CUSTOMIZE % &amp; CHARGE DATE PER INSTALLMENT</Text>
+                    <Text style={{ fontSize: 10, fontWeight: '900', color: '#4F46E5' }}>
+                      {Math.round(customInstallments.reduce((s, r) => s + (parseFloat(r.pct) || 0), 0) * 10) / 10}%
                     </Text>
-                  );
-                }
-                return (
-                  <View style={{ marginTop: 4, gap: 4 }}>
-                    <Text style={styles.fieldLbl}>
-                      SCHEDULE PREVIEW ({previewRows.length} × {getFrequencyConfig(installmentFreq).label.toUpperCase()})
-                    </Text>
-                    {previewRows.map((row, idx) => (
-                      <View
-                        key={idx}
-                        style={{
-                          flexDirection: 'row',
-                          justifyContent: 'space-between',
-                          backgroundColor: '#FFFFFF',
-                          borderWidth: 1,
-                          borderColor: '#E2E8F0',
-                          borderRadius: 8,
-                          paddingHorizontal: 9,
-                          paddingVertical: 6,
-                        }}
-                      >
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155' }}>
-                          {row.title} • {row.due_date}
-                        </Text>
-                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#4F46E5' }}>
+                  </View>
+                  {customInstallments.map((row, idx) => (
+                    <View
+                      key={idx}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderWidth: 1,
+                        borderColor: '#E2E8F0',
+                        borderRadius: 10,
+                        padding: 8,
+                        gap: 6,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#0F172A' }}>{row.title}</Text>
+                        <Text style={{ fontSize: 12, fontWeight: '900', color: '#4F46E5' }}>
                           ₹{Number(row.amount).toLocaleString()}
                         </Text>
                       </View>
-                    ))}
-                  </View>
-                );
-              })()}
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <View style={{ flex: 0.7 }}>
+                          <Text style={{ fontSize: 9, fontWeight: '700', color: '#64748B' }}>% SHARE</Text>
+                          <TextInput
+                            style={[styles.input, { marginBottom: 0, paddingVertical: 5, fontSize: 12, fontWeight: '800' }]}
+                            keyboardType="numeric"
+                            value={String(row.pct)}
+                            onChangeText={(v) => updateInstallmentRow(idx, 'pct', v)}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 9, fontWeight: '700', color: '#64748B' }}>AMOUNT (₹)</Text>
+                          <TextInput
+                            style={[styles.input, { marginBottom: 0, paddingVertical: 5, fontSize: 12, fontWeight: '700' }]}
+                            keyboardType="numeric"
+                            value={String(row.amount)}
+                            onChangeText={(v) => updateInstallmentRow(idx, 'amount', v)}
+                          />
+                        </View>
+                        <View style={{ flex: 1.3 }}>
+                          <Text style={{ fontSize: 9, fontWeight: '700', color: '#64748B' }}>DUE / CHARGE DATE</Text>
+                          <TextInput
+                            style={[styles.input, { marginBottom: 0, paddingVertical: 5, fontSize: 11 }]}
+                            value={row.due_date}
+                            onChangeText={(v) => updateInstallmentRow(idx, 'due_date', v)}
+                          />
+                        </View>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
           )}
 
@@ -936,6 +1119,7 @@ export function TeacherPayrollScreen({
   onAuthInvalid,
 }) {
   const [payslips, setPayslips] = useState([]);
+  const [facultiesRoster, setFacultiesRoster] = useState([]);
   const [summary, setSummary] = useState({});
   const [canGenerate, setCanGenerate] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -945,19 +1129,32 @@ export function TeacherPayrollScreen({
   const [selectedTeacherId, setSelectedTeacherId] = useState(teachersList[0]?.id || null);
   const [payMonth, setPayMonth] = useState(todayYmd().slice(0, 7));
   const [baseSalary, setBaseSalary] = useState('');
+  const [hra, setHra] = useState('0');
   const [allowances, setAllowances] = useState('0');
   const [bonus, setBonus] = useState('0');
-  const [deductions, setDeductions] = useState('0');
+  const [tdsDeduction, setTdsDeduction] = useState('0');
+  const [otherDeductions, setOtherDeductions] = useState('0');
   const [payStatus, setPayStatus] = useState('PAID');
   const [payMethod, setPayMethod] = useState('Bank Transfer');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const applyPredefinedSalary = useCallback((teacherObj) => {
+    if (!teacherObj) return;
+    setBaseSalary(String(teacherObj.basic_salary || 0));
+    setHra(String(teacherObj.hra || 0));
+    setAllowances(String(teacherObj.other_allowances || 0));
+    setTdsDeduction(String(teacherObj.tds_deduction || 0));
+    setOtherDeductions(String(teacherObj.other_deductions || 0));
+  }, []);
+
   useEffect(() => {
-    if (!selectedTeacherId && teachersList.length > 0) {
-      setSelectedTeacherId(teachersList[0].id);
+    const src = facultiesRoster.length > 0 ? facultiesRoster : teachersList;
+    if (!selectedTeacherId && src.length > 0) {
+      setSelectedTeacherId(src[0].id);
+      applyPredefinedSalary(src[0]);
     }
-  }, [teachersList, selectedTeacherId]);
+  }, [facultiesRoster, teachersList, selectedTeacherId, applyPredefinedSalary]);
 
   const fetchPayslips = useCallback(async () => {
     if (!instituteCode || !teacherToken) return;
@@ -973,6 +1170,7 @@ export function TeacherPayrollScreen({
       const data = await res.json();
       setCanGenerate(!!data.can_generate);
       setPayslips(data.payslips || []);
+      if (Array.isArray(data.faculties)) setFacultiesRoster(data.faculties);
       setSummary(data.summary || {});
     } catch (e) {
       Alert.alert('Error', 'Unable to load faculty payslips.');
@@ -985,8 +1183,32 @@ export function TeacherPayrollScreen({
     fetchPayslips();
   }, [fetchPayslips]);
 
+  const handleQuickPay = async (faculty) => {
+    try {
+      const res = await fetch(`${serverUrl}/api/institutes/${instituteCode}/faculty-payslips/quick-pay`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Teacher-Token': teacherToken,
+        },
+        body: JSON.stringify({
+          teacher_id: Number(faculty.id),
+          pay_month: payMonth.trim() || todayYmd().slice(0, 7),
+          payment_method: payMethod,
+          payment_date: todayYmd(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Quick pay failed');
+      await fetchPayslips();
+      Alert.alert('Paid & Payslip Issued', `${data.payslip?.payslip_no} generated and visible in ${faculty.name}'s account.`);
+    } catch (e) {
+      Alert.alert('Error', e.message);
+    }
+  };
+
   const handleGenerate = async () => {
-    if (!selectedTeacherId || !baseSalary) {
+    if (!selectedTeacherId || baseSalary === '') {
       Alert.alert('Required', 'Select faculty member and enter Base Salary.');
       return;
     }
@@ -1001,10 +1223,12 @@ export function TeacherPayrollScreen({
         body: JSON.stringify({
           teacher_id: Number(selectedTeacherId),
           pay_month: payMonth.trim() || todayYmd().slice(0, 7),
-          base_salary: parseFloat(baseSalary),
+          base_salary: parseFloat(baseSalary || '0'),
+          hra: parseFloat(hra || '0'),
           allowances: parseFloat(allowances || '0'),
           bonus: parseFloat(bonus || '0'),
-          deductions: parseFloat(deductions || '0'),
+          tds_deduction: parseFloat(tdsDeduction || '0'),
+          other_deductions: parseFloat(otherDeductions || '0'),
           payment_status: payStatus,
           payment_method: payMethod,
           payment_date: todayYmd(),
@@ -1014,7 +1238,6 @@ export function TeacherPayrollScreen({
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Failed to issue payslip');
       setShowForm(false);
-      setBaseSalary('');
       setNotes('');
       await fetchPayslips();
       Alert.alert('Payslip Issued', `Salary slip ${data.payslip?.payslip_no} generated.`);
@@ -1123,13 +1346,39 @@ export function TeacherPayrollScreen({
         </View>
       </View>
 
+      {canGenerate && (facultiesRoster.length > 0 || teachersList.length > 0) && (
+        <View style={styles.formCard}>
+          <Text style={styles.cardHeading}>All Faculties — Predefined Salary &amp; Quick Pay</Text>
+          {(facultiesRoster.length > 0 ? facultiesRoster : teachersList).map((f) => (
+            <View key={f.id} style={[styles.instRow, { marginTop: 6, justifyContent: 'space-between' }]}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>{f.name}</Text>
+                <Text style={{ fontSize: 10, color: '#64748B' }}>
+                  Basic ₹{Number(f.basic_salary || 0).toLocaleString()} • HRA ₹{Number(f.hra || 0).toLocaleString()} • TDS ₹{Number(f.tds_deduction || 0).toLocaleString()}
+                </Text>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: '#059669' }}>
+                  Net Payable: ₹{Number(f.net_salary || 0).toLocaleString()}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.miniGreenBtn, { opacity: Number(f.net_salary || 0) > 0 ? 1 : 0.45 }]}
+                disabled={!(Number(f.net_salary || 0) > 0)}
+                onPress={() => handleQuickPay(f)}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>Mark Paid &amp; Slip</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
+      )}
+
       {canGenerate && (
         <TouchableOpacity
           style={[styles.successBtn, { marginBottom: 12 }]}
           onPress={() => setShowForm(!showForm)}
         >
           <Text style={styles.primaryBtnText}>
-            {showForm ? 'Hide Payslip Form' : '+ Generate Faculty Payslip'}
+            {showForm ? 'Hide Custom Payslip Form' : '+ Custom / Override Payslip'}
           </Text>
         </TouchableOpacity>
       )}
@@ -1147,12 +1396,16 @@ export function TeacherPayrollScreen({
                 ? `${selectedFacultyObj.name} (${selectedFacultyObj.phone})`
                 : ''
             }
-            options={teachersList.map((t) => ({
+            options={(facultiesRoster.length > 0 ? facultiesRoster : teachersList).map((t) => ({
               value: t.id,
               label: t.name,
-              subLabel: `${t.phone} • ${t.subject || 'Faculty'}`,
+              subLabel: `${t.phone} • Net ₹${Number(t.net_salary || 0).toLocaleString()}`,
             }))}
-            onSelect={(id) => setSelectedTeacherId(id)}
+            onSelect={(id) => {
+              setSelectedTeacherId(id);
+              const found = (facultiesRoster.length > 0 ? facultiesRoster : teachersList).find((x) => Number(x.id) === Number(id));
+              applyPredefinedSalary(found);
+            }}
           />
 
           <View style={styles.twoCol}>
@@ -1161,7 +1414,7 @@ export function TeacherPayrollScreen({
               <TextInput style={styles.input} value={payMonth} onChangeText={setPayMonth} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.fieldLbl}>BASE SALARY (₹) *</Text>
+              <Text style={styles.fieldLbl}>BASIC SALARY (₹) *</Text>
               <TextInput
                 style={styles.input}
                 keyboardType="numeric"
@@ -1173,6 +1426,15 @@ export function TeacherPayrollScreen({
           </View>
 
           <View style={styles.twoCol}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLbl}>HRA (₹)</Text>
+              <TextInput
+                style={styles.input}
+                keyboardType="numeric"
+                value={hra}
+                onChangeText={setHra}
+              />
+            </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.fieldLbl}>ALLOWANCES (₹)</Text>
               <TextInput
@@ -1195,12 +1457,21 @@ export function TeacherPayrollScreen({
 
           <View style={styles.twoCol}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.fieldLbl}>DEDUCTIONS (₹)</Text>
+              <Text style={styles.fieldLbl}>TDS DEDUCTION (₹)</Text>
               <TextInput
                 style={styles.input}
                 keyboardType="numeric"
-                value={deductions}
-                onChangeText={setDeductions}
+                value={tdsDeduction}
+                onChangeText={setTdsDeduction}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLbl}>OTHER DED. (₹)</Text>
+              <TextInput
+                style={styles.input}
+                keyboardType="numeric"
+                value={otherDeductions}
+                onChangeText={setOtherDeductions}
               />
             </View>
             <View style={{ flex: 1 }}>
@@ -1326,8 +1597,11 @@ export function TeacherExpensesScreen({
   onAuthInvalid,
 }) {
   const [expenses, setExpenses] = useState([]);
+  const [monthlyBreakdown, setMonthlyBreakdown] = useState([]);
+  const [availableMonths, setAvailableMonths] = useState([]);
   const [summary, setSummary] = useState({});
   const [filterGroup, setFilterGroup] = useState('ALL');
+  const [filterMonth, setFilterMonth] = useState('');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -1347,8 +1621,9 @@ export function TeacherExpensesScreen({
     if (!instituteCode || !teacherToken) return;
     setLoading(true);
     try {
+      const mParam = filterMonth ? `&month=${encodeURIComponent(filterMonth)}` : '';
       const res = await fetch(
-        `${serverUrl}/api/institutes/${instituteCode}/expenses?group=${filterGroup}`,
+        `${serverUrl}/api/institutes/${instituteCode}/expenses?group=${filterGroup}${mParam}`,
         { headers: { 'X-Teacher-Token': teacherToken } }
       );
       if (res.status === 401) {
@@ -1357,13 +1632,15 @@ export function TeacherExpensesScreen({
       }
       const data = await res.json();
       setExpenses(data.expenses || []);
+      setMonthlyBreakdown(data.monthly_breakdown || []);
+      setAvailableMonths(data.available_months || []);
       setSummary(data.summary || {});
     } catch (e) {
       Alert.alert('Error', 'Unable to load expenses.');
     } finally {
       setLoading(false);
     }
-  }, [serverUrl, instituteCode, teacherToken, filterGroup, onAuthInvalid]);
+  }, [serverUrl, instituteCode, teacherToken, filterGroup, filterMonth, onAuthInvalid]);
 
   useEffect(() => {
     fetchExpenses();
@@ -1483,7 +1760,7 @@ export function TeacherExpensesScreen({
         </Text>
       </TouchableOpacity>
 
-      <View style={{ flexDirection: 'row', gap: 6, marginBottom: 12 }}>
+      <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8 }}>
         {['ALL', 'COMPANY', 'MARKETING'].map((g) => (
           <TouchableOpacity
             key={g}
@@ -1496,6 +1773,28 @@ export function TeacherExpensesScreen({
           </TouchableOpacity>
         ))}
       </View>
+
+      {availableMonths.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <TouchableOpacity
+              onPress={() => setFilterMonth('')}
+              style={[styles.chip, filterMonth === '' && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, filterMonth === '' && styles.chipTextActive]}>All Months</Text>
+            </TouchableOpacity>
+            {availableMonths.map((ym) => (
+              <TouchableOpacity
+                key={ym}
+                onPress={() => setFilterMonth(ym)}
+                style={[styles.chip, filterMonth === ym && styles.chipActive]}
+              >
+                <Text style={[styles.chipText, filterMonth === ym && styles.chipTextActive]}>{ym}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </ScrollView>
+      )}
 
       {showForm && (
         <View style={styles.formCard}>
@@ -1597,64 +1896,424 @@ export function TeacherExpensesScreen({
           <Text style={styles.emptySub}>Track center overhead and marketing spend separately.</Text>
         </View>
       ) : (
-        expenses.map((e) => (
-          <View key={e.id} style={styles.itemCard}>
-            <View style={styles.itemHeader}>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View
-                    style={[
-                      styles.badge,
-                      {
-                        backgroundColor: e.expense_group === 'MARKETING' ? '#FCE7F3' : '#EEF2FF',
-                      },
-                    ]}
+        (() => {
+          const grouped = {};
+          expenses.forEach((e) => {
+            const ym = (e.expense_date || '').slice(0, 7) || 'Unknown';
+            if (!grouped[ym]) grouped[ym] = [];
+            grouped[ym].push(e);
+          });
+          const metaByMonth = {};
+          (monthlyBreakdown || []).forEach((mb) => { metaByMonth[mb.month] = mb; });
+          return Object.keys(grouped).sort().reverse().map((ym) => {
+            const meta = metaByMonth[ym] || { month_label: ym, company_total: 0, marketing_total: 0, total: 0 };
+            return (
+              <View key={ym} style={{ marginBottom: 14 }}>
+                <View style={{ backgroundColor: '#F1F5F9', borderRadius: 12, padding: 10, borderWidth: 1, borderColor: '#CBD5E1', marginBottom: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 13, fontWeight: '900', color: '#0F172A' }}>{meta.month_label || ym}</Text>
+                    <Text style={{ fontSize: 13, fontWeight: '900', color: '#0F172A' }}>₹{Number(meta.total || 0).toLocaleString()}</Text>
+                  </View>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569', marginTop: 2 }}>
+                    Company: ₹{Number(meta.company_total || 0).toLocaleString()} • Marketing: ₹{Number(meta.marketing_total || 0).toLocaleString()}
+                  </Text>
+                </View>
+                {grouped[ym].map((e) => (
+                  <View key={e.id} style={styles.itemCard}>
+                    <View style={styles.itemHeader}>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <View
+                            style={[
+                              styles.badge,
+                              { backgroundColor: e.expense_group === 'MARKETING' ? '#FCE7F3' : '#EEF2FF' },
+                            ]}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 9,
+                                fontWeight: '900',
+                                color: e.expense_group === 'MARKETING' ? '#9D174D' : '#3730A3',
+                              }}
+                            >
+                              {e.expense_group}
+                            </Text>
+                          </View>
+                          <Text style={styles.itemTitle}>{e.title}</Text>
+                        </View>
+                        <Text style={styles.itemSub}>
+                          {e.category} • {e.expense_date} • {e.payment_mode}
+                          {e.vendor_name ? ` • ${e.vendor_name}` : ''}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 15, fontWeight: '900', color: '#0F172A' }}>
+                        ₹{Number(e.amount).toLocaleString()}
+                      </Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+                      <TouchableOpacity
+                        style={styles.receiptChip}
+                        onPress={() => {
+                          setEditId(e.id);
+                          setExpGroup(e.expense_group);
+                          setExpCategory(e.category);
+                          setExpTitle(e.title);
+                          setExpAmount(String(e.amount));
+                          setExpDate(e.expense_date);
+                          setExpMode(e.payment_mode || 'UPI');
+                          setExpVendor(e.vendor_name || '');
+                          setExpNotes(e.notes || '');
+                          setShowForm(true);
+                        }}
+                      >
+                        <Text style={styles.receiptChipText}>Edit</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.miniDelBtn} onPress={() => handleDelete(e)}>
+                        <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '800' }}>Delete</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            );
+          });
+        })()
+      )}
+    </ScrollView>
+  );
+}
+
+// =====================================================================
+// 4. TEACHER ENQUIRIES & LEAD RESPONSE TRACKING SCREEN
+// =====================================================================
+const ENQ_SOURCES = ['Calling', 'Walk-in', 'WhatsApp', 'Referral', 'Online / Ads', 'Other'];
+const ENQ_STATUSES = ['New', 'Follow-up', 'Interested', 'Visited', 'Converted', 'Not Interested'];
+
+export function TeacherEnquiriesScreen({
+  serverUrl,
+  instituteCode,
+  teacherToken,
+  instituteClasses = [],
+  onAuthInvalid,
+}) {
+  const [enquiries, setEnquiries] = useState([]);
+  const [summary, setSummary] = useState({});
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [searchQ, setSearchQ] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+
+  const [editId, setEditId] = useState(null);
+  const [nameInput, setNameInput] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [classInput, setClassInput] = useState('');
+  const [sourceInput, setSourceInput] = useState('Calling');
+  const [statusInput, setStatusInput] = useState('New');
+  const [convInput, setConvInput] = useState('');
+  const [followupInput, setFollowupInput] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const fetchEnquiries = useCallback(async () => {
+    if (!instituteCode || !teacherToken) return;
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `${serverUrl}/api/institutes/${instituteCode}/enquiries?status=${encodeURIComponent(statusFilter)}`,
+        { headers: { 'X-Teacher-Token': teacherToken } }
+      );
+      if (res.status === 401) {
+        onAuthInvalid && onAuthInvalid();
+        return;
+      }
+      const data = await res.json();
+      setEnquiries(data.enquiries || []);
+      setSummary(data.summary || {});
+    } catch (e) {
+      Alert.alert('Error', 'Unable to load enquiries.');
+    } finally {
+      setLoading(false);
+    }
+  }, [serverUrl, instituteCode, teacherToken, statusFilter, onAuthInvalid]);
+
+  useEffect(() => {
+    fetchEnquiries();
+  }, [fetchEnquiries]);
+
+  const resetForm = () => {
+    setEditId(null);
+    setNameInput('');
+    setPhoneInput('');
+    setClassInput('');
+    setSourceInput('Calling');
+    setStatusInput('New');
+    setConvInput('');
+    setFollowupInput('');
+  };
+
+  const handleSave = async () => {
+    if (!nameInput.trim() || !phoneInput.trim()) {
+      Alert.alert('Required', 'Lead Name and Contact Number are required.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const url = editId
+        ? `${serverUrl}/api/institutes/${instituteCode}/enquiries/${editId}`
+        : `${serverUrl}/api/institutes/${instituteCode}/enquiries`;
+      const res = await fetch(url, {
+        method: editId ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Teacher-Token': teacherToken,
+        },
+        body: JSON.stringify({
+          name: nameInput.trim(),
+          phone: phoneInput.trim(),
+          target_class: classInput.trim() || null,
+          source: sourceInput,
+          status: statusInput,
+          last_conversation: convInput.trim() || null,
+          next_followup_date: followupInput.trim() || null,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Failed to save enquiry');
+      resetForm();
+      setShowForm(false);
+      await fetchEnquiries();
+    } catch (e) {
+      Alert.alert('Error', e.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = (item) => {
+    Alert.alert('Delete Lead?', `Remove enquiry for ${item.name}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const res = await fetch(`${serverUrl}/api/institutes/${instituteCode}/enquiries/${item.id}`, {
+            method: 'DELETE',
+            headers: { 'X-Teacher-Token': teacherToken },
+          });
+          if (res.ok) fetchEnquiries();
+        },
+      },
+    ]);
+  };
+
+  const filtered = enquiries.filter((r) => {
+    const q = searchQ.trim().toLowerCase();
+    if (!q) return true;
+    return `${r.name} ${r.phone} ${r.target_class} ${r.source} ${r.status} ${r.last_conversation}`.toLowerCase().includes(q);
+  });
+
+  const statusColor = (st) => {
+    if (st === 'Converted') return { bg: '#DCFCE7', fg: '#166534' };
+    if (st === 'Interested' || st === 'Visited') return { bg: '#EEF2FF', fg: '#3730A3' };
+    if (st === 'Follow-up') return { bg: '#FEF3C7', fg: '#92400E' };
+    if (st === 'Not Interested') return { bg: '#FEE2E2', fg: '#B91C1C' };
+    return { bg: '#E0F2FE', fg: '#0369A1' };
+  };
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={async () => {
+            setRefreshing(true);
+            await fetchEnquiries();
+            setRefreshing(false);
+          }}
+          colors={['#0284C7']}
+        />
+      }
+    >
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiBox}>
+          <Text style={styles.kpiLbl}>TOTAL</Text>
+          <Text style={styles.kpiVal}>{summary.total || 0}</Text>
+        </View>
+        <View style={styles.kpiBox}>
+          <Text style={styles.kpiLbl}>NEW</Text>
+          <Text style={[styles.kpiVal, { color: '#0284C7' }]}>{summary.new_count || 0}</Text>
+        </View>
+        <View style={styles.kpiBox}>
+          <Text style={styles.kpiLbl}>FOLLOW-UP</Text>
+          <Text style={[styles.kpiVal, { color: '#D97706' }]}>{summary.followup_count || 0}</Text>
+        </View>
+        <View style={styles.kpiBox}>
+          <Text style={styles.kpiLbl}>CONVERTED</Text>
+          <Text style={[styles.kpiVal, { color: '#059669' }]}>{summary.converted_count || 0}</Text>
+        </View>
+      </View>
+
+      <TouchableOpacity
+        style={[styles.primaryBtn, { marginBottom: 10, backgroundColor: '#0284C7' }]}
+        onPress={() => {
+          if (showForm) resetForm();
+          setShowForm(!showForm);
+        }}
+      >
+        <Text style={styles.primaryBtnText}>
+          {showForm ? 'Hide Enquiry Form' : '+ Add New Enquiry / Lead'}
+        </Text>
+      </TouchableOpacity>
+
+      {showForm && (
+        <View style={styles.formCard}>
+          <Text style={styles.cardHeading}>{editId ? 'Update Lead Response' : 'Log Call / Walk-in Enquiry'}</Text>
+          <TextInput style={styles.input} placeholder="Lead / Student Name *" value={nameInput} onChangeText={setNameInput} />
+          <View style={styles.twoCol}>
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              placeholder="Contact Number *"
+              keyboardType="phone-pad"
+              value={phoneInput}
+              onChangeText={setPhoneInput}
+            />
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              placeholder="Class Enquired (e.g. Class 12)"
+              value={classInput}
+              onChangeText={setClassInput}
+            />
+          </View>
+          {instituteClasses.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                {instituteClasses.map((c) => (
+                  <TouchableOpacity
+                    key={c.id}
+                    onPress={() => setClassInput(c.name)}
+                    style={[styles.chip, classInput === c.name && styles.chipActive]}
                   >
-                    <Text
-                      style={{
-                        fontSize: 9,
-                        fontWeight: '900',
-                        color: e.expense_group === 'MARKETING' ? '#9D174D' : '#3730A3',
+                    <Text style={[styles.chipText, classInput === c.name && styles.chipTextActive]}>{c.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </ScrollView>
+          )}
+          <Text style={styles.fieldLbl}>LEAD SOURCE</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+            {ENQ_SOURCES.map((src) => (
+              <TouchableOpacity key={src} onPress={() => setSourceInput(src)} style={[styles.chip, sourceInput === src && styles.chipActive]}>
+                <Text style={[styles.chipText, sourceInput === src && styles.chipTextActive]}>{src}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <Text style={styles.fieldLbl}>CURRENT STATUS</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+            {ENQ_STATUSES.map((st) => (
+              <TouchableOpacity key={st} onPress={() => setStatusInput(st)} style={[styles.chip, statusInput === st && styles.chipActive]}>
+                <Text style={[styles.chipText, statusInput === st && styles.chipTextActive]}>{st}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <TextInput
+            style={styles.input}
+            placeholder="Next Follow-Up Date (YYYY-MM-DD optional)"
+            value={followupInput}
+            onChangeText={setFollowupInput}
+          />
+          <TextInput
+            style={[styles.input, { minHeight: 68, textAlignVertical: 'top' }]}
+            multiline
+            placeholder="Last Conversation / Remarks..."
+            value={convInput}
+            onChangeText={setConvInput}
+          />
+          <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: '#0284C7' }]} onPress={handleSave} disabled={submitting}>
+            <Text style={styles.primaryBtnText}>{submitting ? 'Saving...' : editId ? 'Update Response' : 'Save Enquiry'}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <TextInput
+        style={styles.input}
+        placeholder="Search lead by name, phone, class or notes..."
+        value={searchQ}
+        onChangeText={setSearchQ}
+      />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {['ALL', ...ENQ_STATUSES].map((st) => (
+            <TouchableOpacity key={st} onPress={() => setStatusFilter(st)} style={[styles.chip, statusFilter === st && styles.chipActive]}>
+              <Text style={[styles.chipText, statusFilter === st && styles.chipTextActive]}>{st === 'ALL' ? 'All' : st}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
+
+      {loading && enquiries.length === 0 ? (
+        <ActivityIndicator color="#0284C7" style={{ marginVertical: 24 }} />
+      ) : filtered.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>No Enquiries Logged Yet</Text>
+          <Text style={styles.emptySub}>Track calling &amp; walk-in leads with response history here.</Text>
+        </View>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={true}>
+          <View style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 14, overflow: 'hidden', backgroundColor: '#FFFFFF', minWidth: 680 }}>
+            <View style={{ flexDirection: 'row', backgroundColor: '#F1F5F9', paddingVertical: 9, paddingHorizontal: 10, borderBottomWidth: 1, borderColor: '#CBD5E1' }}>
+              <Text style={{ width: 120, fontSize: 10, fontWeight: '900', color: '#475569' }}>NAME / SOURCE</Text>
+              <Text style={{ width: 100, fontSize: 10, fontWeight: '900', color: '#475569' }}>CONTACT</Text>
+              <Text style={{ width: 95, fontSize: 10, fontWeight: '900', color: '#475569' }}>CLASS</Text>
+              <Text style={{ width: 95, fontSize: 10, fontWeight: '900', color: '#475569' }}>STATUS</Text>
+              <Text style={{ width: 185, fontSize: 10, fontWeight: '900', color: '#475569' }}>LAST CONVERSATION</Text>
+              <Text style={{ width: 95, fontSize: 10, fontWeight: '900', color: '#475569', textAlign: 'right' }}>ACTION</Text>
+            </View>
+            {filtered.map((r) => {
+              const sc = statusColor(r.status);
+              return (
+                <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 10, borderBottomWidth: 1, borderColor: '#F1F5F9' }}>
+                  <View style={{ width: 120, paddingRight: 6 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>{r.name}</Text>
+                    <Text style={{ fontSize: 10, color: '#64748B' }}>{r.source}</Text>
+                  </View>
+                  <Text style={{ width: 100, fontSize: 11, fontWeight: '700', color: '#4F46E5' }}>{r.phone}</Text>
+                  <Text style={{ width: 95, fontSize: 11, fontWeight: '700', color: '#334155' }}>{r.target_class || '-'}</Text>
+                  <View style={{ width: 95 }}>
+                    <View style={{ alignSelf: 'flex-start', backgroundColor: sc.bg, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 }}>
+                      <Text style={{ fontSize: 10, fontWeight: '800', color: sc.fg }}>{r.status}</Text>
+                    </View>
+                  </View>
+                  <Text style={{ width: 185, fontSize: 11, color: '#475569', paddingRight: 6 }} numberOfLines={3}>
+                    {r.last_conversation || 'No conversation logged'}
+                  </Text>
+                  <View style={{ width: 95, flexDirection: 'row', justifyContent: 'flex-end', gap: 6 }}>
+                    <TouchableOpacity
+                      style={styles.receiptChip}
+                      onPress={() => {
+                        setEditId(r.id);
+                        setNameInput(r.name || '');
+                        setPhoneInput(r.phone || '');
+                        setClassInput(r.target_class || '');
+                        setSourceInput(r.source || 'Calling');
+                        setStatusInput(r.status || 'New');
+                        setConvInput(r.last_conversation || '');
+                        setFollowupInput(r.next_followup_date || '');
+                        setShowForm(true);
                       }}
                     >
-                      {e.expense_group}
-                    </Text>
+                      <Text style={styles.receiptChipText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.miniDelBtn} onPress={() => handleDelete(r)}>
+                      <Text style={{ color: '#DC2626', fontSize: 10, fontWeight: '800' }}>Del</Text>
+                    </TouchableOpacity>
                   </View>
-                  <Text style={styles.itemTitle}>{e.title}</Text>
                 </View>
-                <Text style={styles.itemSub}>
-                  {e.category} • {e.expense_date} • {e.payment_mode}
-                  {e.vendor_name ? ` • ${e.vendor_name}` : ''}
-                </Text>
-              </View>
-              <Text style={{ fontSize: 15, fontWeight: '900', color: '#0F172A' }}>
-                ₹{Number(e.amount).toLocaleString()}
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
-              <TouchableOpacity
-                style={styles.receiptChip}
-                onPress={() => {
-                  setEditId(e.id);
-                  setExpGroup(e.expense_group);
-                  setExpCategory(e.category);
-                  setExpTitle(e.title);
-                  setExpAmount(String(e.amount));
-                  setExpDate(e.expense_date);
-                  setExpMode(e.payment_mode || 'UPI');
-                  setExpVendor(e.vendor_name || '');
-                  setExpNotes(e.notes || '');
-                  setShowForm(true);
-                }}
-              >
-                <Text style={styles.receiptChipText}>Edit</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.miniDelBtn} onPress={() => handleDelete(e)}>
-                <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '800' }}>Delete</Text>
-              </TouchableOpacity>
-            </View>
+              );
+            })}
           </View>
-        ))
+        </ScrollView>
       )}
     </ScrollView>
   );
