@@ -115,6 +115,7 @@ class Teacher(Base):
     name = Column(String, nullable=False)
     phone = Column(String, index=True, nullable=False)
     subject = Column(String, nullable=True)
+    biometric_id = Column(String, index=True, nullable=True)
     is_active = Column(Boolean, default=True)
     is_payroll_admin = Column(Boolean, default=False)
     payroll_pin_hash = Column(String, nullable=True)
@@ -452,6 +453,7 @@ def _run_init_db():
             ("address_doc_name", "VARCHAR"),
             ("address_doc_mime", "VARCHAR"),
             ("address_doc_data", "BLOB" if is_sqlite else "BYTEA"),
+            ("biometric_id", "VARCHAR"),
             ("basic_salary", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
             ("hra", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
             ("other_allowances", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
@@ -584,6 +586,7 @@ def _run_init_db():
             "CREATE INDEX IF NOT EXISTS ix_test_scores_test_id ON test_scores (test_id)",
             "CREATE INDEX IF NOT EXISTS ix_test_docs_inst_test_type ON test_documents (institute_id, test_id, doc_type)",
             "CREATE INDEX IF NOT EXISTS ix_lead_enquiries_inst_status ON lead_enquiries (institute_id, status)",
+            "CREATE INDEX IF NOT EXISTS ix_teachers_inst_biometric_id ON teachers (institute_id, biometric_id)",
         ]
         for idx_sql in perf_indexes:
             try:

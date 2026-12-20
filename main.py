@@ -54,6 +54,7 @@ from auth_security import (
     generate_six_digit_otp,
     issue_session_token,
     issue_super_admin_token,
+    require_payroll_admin_session,
     require_super_admin_session,
     serialize_institute_meta,
     serialize_teacher_summary,
@@ -251,6 +252,7 @@ class ParentTokenUnregister(BaseModel):
     expo_push_token: str
     institute_code: Optional[str] = None
     parent_phone: Optional[str] = None
+    clear_teacher: bool = False
 
 
 class LoginRequest(BaseModel):
@@ -315,6 +317,7 @@ class TeacherCreate(BaseModel):
     name: str
     phone: str
     subject: Optional[str] = None
+    biometric_id: Optional[str] = None
     address: Optional[str] = None
     address_doc_base64: Optional[str] = None
     address_doc_name: Optional[str] = None
@@ -330,6 +333,7 @@ class TeacherUpdate(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
     subject: Optional[str] = None
+    biometric_id: Optional[str] = None
     address: Optional[str] = None
     address_doc_base64: Optional[str] = None
     address_doc_name: Optional[str] = None
@@ -1003,21 +1007,34 @@ async def receive_biometric_event(
 
         _invalidate_punch_caches(inst.id, student_id)
 
-        # Send push notification to parents registered under this institute
+        # Send push notification to matched student parent and/or faculty member
         student = (
             db.query(Student)
             .filter(Student.institute_id == inst.id, Student.student_id == student_id)
             .first()
         )
-        student_name = student.name if student else f"Student #{student_id}"
+        faculty = (
+            db.query(Teacher)
+            .filter(
+                Teacher.institute_id == inst.id,
+                Teacher.biometric_id == student_id,
+                Teacher.is_active == True,
+            )
+            .first()
+        )
+        person_name = (
+            student.name if student else (faculty.name if faculty else f"Student #{student_id}")
+        )
+        date_tag = f" on {now.strftime('%d %b')}" if now.date() != server_received_at.date() else ""
 
         if punch_type == "ENTRY":
             title = f"🏫 Check-In • {inst.name}"
-            body = f"{student_name} entered the center at {now.strftime('%I:%M %p')}."
+            body = f"{person_name} entered the center at {now.strftime('%I:%M %p')}{date_tag}."
         else:
             title = f"👋 Check-Out • {inst.name}"
-            body = f"{student_name} has left the center at {now.strftime('%I:%M %p')}."
+            body = f"{person_name} has left the center at {now.strftime('%I:%M %p')}{date_tag}."
 
+        notified_any = False
         if student and student.parent_fcm_token:
             logger.info("📲 Queueing push notification for %s (token: %s...)", student.name, student.parent_fcm_token[:30])
             background_tasks.add_task(
@@ -1031,8 +1048,27 @@ async def receive_biometric_event(
                     "punch_type": punch_type,
                 },
             )
-        else:
-            logger.warning("⚠ NO PUSH TOKEN for student %s (ID: %s) — notification NOT sent!", student_name, student_id)
+            notified_any = True
+
+        if faculty and faculty.trusted_push_token:
+            logger.info("📲 Queueing faculty biometric push for %s (Bio ID: %s)", faculty.name, student_id)
+            background_tasks.add_task(
+                send_expo_push_notification,
+                token=faculty.trusted_push_token,
+                title=title,
+                body=body,
+                data={
+                    "type": "FACULTY_ATTENDANCE",
+                    "teacher_id": faculty.id,
+                    "biometric_id": student_id,
+                    "institute_code": inst.code,
+                    "punch_type": punch_type,
+                },
+            )
+            notified_any = True
+
+        if not notified_any:
+            logger.warning("⚠ NO PUSH TOKEN for %s (ID: %s) — notification NOT sent!", person_name, student_id)
 
         return {
             "status": "success",
@@ -1203,16 +1239,27 @@ def get_institute_recent_punches(
         .all()
     )
 
+    teachers_by_bio = {
+        t.biometric_id: t.name
+        for t in db.query(Teacher)
+        .filter(Teacher.institute_id == inst.id, Teacher.biometric_id.isnot(None), Teacher.is_active == True)
+        .all()
+        if t.biometric_id
+    }
+
     deduped = _deduplicate_punches_by_buffer(records, get_record=lambda row: row[0])
     out = []
     for r in deduped[:safe_limit]:
         rec = r[0]
         student_name = r[1]
+        teacher_name = None if student_name else teachers_by_bio.get(rec.student_id)
+        display_name = student_name or (f"{teacher_name} (Faculty)" if teacher_name else f"Student #{rec.student_id}")
         out.append({
             "id": rec.id,
             "student_id": rec.student_id,
-            "student_name": student_name or f"Student #{rec.student_id}",
-            "is_registered": bool(student_name),
+            "student_name": display_name,
+            "is_registered": bool(student_name or teacher_name),
+            "role": "student" if student_name else ("faculty" if teacher_name else "unknown"),
             "punch_time": format_punch_time(rec.punch_time),
             "punch_type": rec.punch_type,
             "device_name": rec.device_name,
@@ -1353,6 +1400,14 @@ def institute_unified_login(
                 "institute": serialize_institute_meta(inst),
             }
 
+        if not t.is_payroll_admin and req.expo_push_token and req.expo_push_token.strip():
+            clean_t_token = req.expo_push_token.strip()
+            for other_t in db.query(Teacher).filter(Teacher.trusted_push_token == clean_t_token, Teacher.id != t.id).all():
+                other_t.trusted_push_token = None
+            t.trusted_push_token = clean_t_token
+            db.commit()
+            db.refresh(t)
+
         teacher_data = serialize_teacher_summary(t, inst_code=inst.code)
         session_token = issue_session_token(
             db,
@@ -1430,7 +1485,7 @@ def register_parent_token(req: ParentTokenRegister, db: Session = Depends(get_db
     if not inst:
         raise HTTPException(status_code=404, detail="Invalid Institute Code")
 
-    # Teachers always log into Teacher Portal — never bind a teacher's device token to a student
+    # Teachers always log into Teacher Portal — bind push token to Teacher and never to Student
     active_teacher = (
         db.query(Teacher)
         .filter(Teacher.institute_id == inst.id, Teacher.phone == clean_phone, Teacher.is_active == True)
@@ -1438,14 +1493,15 @@ def register_parent_token(req: ParentTokenRegister, db: Session = Depends(get_db
     )
     if active_teacher:
         if clean_token:
-            stale = db.query(Student).filter(Student.parent_fcm_token == clean_token).all()
-            for s in stale:
+            for s in db.query(Student).filter(Student.parent_fcm_token == clean_token).all():
                 s.parent_fcm_token = None
-            if stale:
-                db.commit()
-        return {"status": "skipped", "reason": "teacher_account", "updated": 0}
+            for other_t in db.query(Teacher).filter(Teacher.trusted_push_token == clean_token, Teacher.id != active_teacher.id).all():
+                other_t.trusted_push_token = None
+            active_teacher.trusted_push_token = clean_token
+            db.commit()
+        return {"status": "ok", "reason": "teacher_account", "updated": 1 if clean_token else 0}
 
-    # Detach this device token from any other parent/institute first (handles shared devices)
+    # Detach this device token from any other parent/institute/teacher first (handles shared devices)
     if clean_token:
         stale_students = (
             db.query(Student)
@@ -1457,6 +1513,8 @@ def register_parent_token(req: ParentTokenRegister, db: Session = Depends(get_db
         )
         for stale in stale_students:
             stale.parent_fcm_token = None
+        for stale_t in db.query(Teacher).filter(Teacher.trusted_push_token == clean_token).all():
+            stale_t.trusted_push_token = None
 
     students = (
         db.query(Student)
@@ -1489,8 +1547,15 @@ def unregister_parent_token(req: ParentTokenUnregister, db: Session = Depends(ge
     students = query.all()
     for s in students:
         s.parent_fcm_token = None
+    cleared_count = len(students)
+
+    if req.clear_teacher:
+        for t in db.query(Teacher).filter(Teacher.trusted_push_token == clean_token).all():
+            t.trusted_push_token = None
+            cleared_count += 1
+
     db.commit()
-    return {"status": "ok", "cleared": len(students)}
+    return {"status": "ok", "cleared": cleared_count}
 
 
 @app.get("/api/institutes/{institute_code}/students/{student_id}/attendance")
@@ -2489,10 +2554,31 @@ def list_teachers(
     return [serialize_teacher_summary(t, inst_code=inst.code) for t in teachers]
 
 
+def _validate_teacher_biometric_id(
+    db: Session, institute_id: int, raw_bio_id: Optional[str], exclude_teacher_id: Optional[int] = None
+) -> Optional[str]:
+    clean_bio = (raw_bio_id or "").strip()
+    if not clean_bio:
+        return None
+    dup_q = db.query(Teacher).filter(
+        Teacher.institute_id == institute_id,
+        Teacher.biometric_id == clean_bio,
+        Teacher.is_active == True,
+    )
+    if exclude_teacher_id is not None:
+        dup_q = dup_q.filter(Teacher.id != exclude_teacher_id)
+    if dup_q.first():
+        raise HTTPException(status_code=400, detail=f"Biometric ID '{clean_bio}' is already assigned to another faculty member.")
+    if db.query(Student).filter(Student.institute_id == institute_id, Student.student_id == clean_bio).first():
+        raise HTTPException(status_code=400, detail=f"Biometric ID '{clean_bio}' is already registered to a student.")
+    return clean_bio
+
+
 @app.post("/api/institutes/{institute_code}/teachers")
 def add_teacher(
     institute_code: str,
     req: TeacherCreate,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
@@ -2507,6 +2593,8 @@ def add_teacher(
     )
     if existing:
         raise HTTPException(status_code=400, detail="A faculty member with this mobile number already exists.")
+
+    clean_bio = _validate_teacher_biometric_id(db, inst.id, req.biometric_id)
 
     doc_bytes = None
     doc_mime = None
@@ -2524,6 +2612,7 @@ def add_teacher(
         name=req.name.strip(),
         phone=clean_phone,
         subject=req.subject.strip() if req.subject else None,
+        biometric_id=clean_bio,
         address=req.address.strip() if req.address else None,
         address_doc_name=doc_name,
         address_doc_mime=doc_mime,
@@ -2545,6 +2634,7 @@ def update_teacher(
     institute_code: str,
     teacher_id: int,
     req: TeacherUpdate,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
     db: Session = Depends(get_db),
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
@@ -2569,6 +2659,8 @@ def update_teacher(
         teacher.phone = clean_phone
     if req.subject is not None:
         teacher.subject = req.subject.strip() or None
+    if req.biometric_id is not None:
+        teacher.biometric_id = _validate_teacher_biometric_id(db, inst.id, req.biometric_id, exclude_teacher_id=teacher.id)
     if req.address is not None:
         teacher.address = req.address.strip() or None
     if req.basic_salary is not None:
@@ -2602,6 +2694,7 @@ async def upload_teacher_address_doc(
     institute_code: str,
     teacher_id: int,
     request: Request,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
     db: Session = Depends(get_db),
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
@@ -2647,6 +2740,7 @@ def download_teacher_address_doc(
 def delete_teacher(
     institute_code: str,
     teacher_id: int,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()

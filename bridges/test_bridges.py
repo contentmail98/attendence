@@ -346,6 +346,71 @@ def test_webhook_payload_against_fastapi_backend(tmp_dir: Path) -> None:
         database.engine.dispose()
 
 
+def test_offline_queue_and_recovery_after_restart(tmp_dir: Path) -> None:
+    import requests
+    from datetime import timedelta
+
+    state_file = tmp_dir / "offline_state.json"
+    store = bridge_common.PunchStateStore(state_file)
+    now_dt = datetime.now().replace(microsecond=0)
+    today_dt = now_dt - timedelta(minutes=15)
+    earlier_today_dt = now_dt - timedelta(hours=2)
+    yesterday_dt = now_dt - timedelta(days=1)
+
+    class OfflineSession:
+        def __init__(self):
+            self.calls = []
+
+        def post(self, url, json, headers=None, timeout=None):
+            self.calls.append((url, json))
+            raise requests.ConnectionError("Reception PC offline")
+
+    # 1) Fresh state with backfill_today=True should skip yesterday, queue today's punches
+    #    and abort remaining batch immediately on first offline outage without dropping any punch.
+    punches = [
+        ("101", yesterday_dt),
+        ("102", earlier_today_dt),
+        ("103", today_dt),
+    ]
+    offline_session = OfflineSession()
+    with patch("time.sleep"):
+        sent, failed = bridge_common.sync_normalized_punches(
+            punches,
+            store,
+            offline_session,  # type: ignore[arg-type]
+            webhook_url="https://example.invalid/webhook/test",
+            device_name="Reception PC",
+            backfill_today=True,
+        )
+    assert sent == 0
+    assert failed == 2, f"Expected 2 queued failures when offline, got {failed}"
+    # _post_punch_detailed runs 2 retries on item 0 and breaks out of the loop without trying item 1 ("103")
+    assert len(offline_session.calls) == 2
+    assert offline_session.calls[0][1]["AccessControllerEvent"]["employeeNoString"] == "102"
+
+    # 2) Simulate Reception PC reboot: load fresh store from disk and verify pending_queue survived
+    reloaded = bridge_common.PunchStateStore(state_file)
+    assert len(reloaded.pending_queue) == 2
+    assert [p["student_id"] for p in reloaded.pending_queue] == ["102", "103"]
+
+    # 3) Internet/PC returns: pending_queue drains cleanly in chronological order and empties
+    online_session = FakeSession(fail_first=False)
+    sent2, failed2 = bridge_common.sync_normalized_punches(
+        [],
+        reloaded,
+        online_session,  # type: ignore[arg-type]
+        webhook_url="https://example.invalid/webhook/test",
+        device_name="Reception PC",
+        backfill_today=True,
+    )
+    assert (sent2, failed2) == (2, 0)
+    assert [
+        call[1]["AccessControllerEvent"]["employeeNoString"]
+        for call in online_session.calls
+    ] == ["102", "103"]
+    assert reloaded.pending_queue == []
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as td:
         tmp_dir = Path(td)
@@ -353,6 +418,7 @@ def main() -> int:
         test_case1_zk_bridge_flow(tmp_dir)
         test_case2_attendancetracker_db_flow(tmp_dir)
         test_realtime_5005_sbxpc_bridge_flow(tmp_dir)
+        test_offline_queue_and_recovery_after_restart(tmp_dir)
         test_webhook_payload_against_fastapi_backend(tmp_dir)
     print("ALL_BRIDGE_TESTS_PASSED")
     return 0

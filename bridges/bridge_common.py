@@ -68,6 +68,8 @@ class PunchStateStore:
         self.last_seen_iso: Optional[str] = None
         self._sent_order: list[str] = []
         self._sent_set: set[str] = set()
+        self.pending_queue: list[dict[str, str]] = []
+        self._pending_keys: set[str] = set()
         self._load()
 
     def _load(self) -> None:
@@ -85,6 +87,18 @@ class PunchStateStore:
             keys = keys[-self.max_keys :]
         self._sent_order = keys
         self._sent_set = set(keys)
+        raw_pending = data.get("pending_queue", [])
+        self.pending_queue = []
+        self._pending_keys = set()
+        for item in raw_pending:
+            if not isinstance(item, dict):
+                continue
+            k = str(item.get("key") or "").strip()
+            sid = str(item.get("student_id") or "").strip()
+            p_iso = str(item.get("punch_iso") or "").strip()
+            if k and sid and p_iso and k not in self._sent_set and k not in self._pending_keys:
+                self.pending_queue.append({"key": k, "student_id": sid, "punch_iso": p_iso})
+                self._pending_keys.add(k)
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,6 +107,7 @@ class PunchStateStore:
             "baseline_cutoff_iso": self.baseline_cutoff_iso,
             "last_seen_iso": self.last_seen_iso,
             "sent_keys": self._sent_order[-self.max_keys :],
+            "pending_queue": self.pending_queue,
         }
         fd, tmp_name = tempfile.mkstemp(
             dir=str(self.path.parent),
@@ -169,11 +184,40 @@ class PunchStateStore:
         prev = self.last_seen_datetime()
         if prev is None or punch_ist > prev:
             self.last_seen_iso = punch_ist.isoformat()
+        if key in self._pending_keys:
+            self._pending_keys.discard(key)
+            self.pending_queue = [p for p in self.pending_queue if p.get("key") != key]
         self.initialized = True
         self._save()
 
+    def enqueue_many(self, items: Iterable[Tuple[str, str, datetime]]) -> int:
+        """Persist unseen punches locally so offline periods never drop records."""
+        added = 0
+        for key, sid, dt in items:
+            if key in self._sent_set or key in self._pending_keys:
+                continue
+            self.pending_queue.append(
+                {
+                    "key": key,
+                    "student_id": sid,
+                    "punch_iso": ensure_ist_iso(dt),
+                }
+            )
+            self._pending_keys.add(key)
+            added += 1
+        if added > 0:
+            self.initialized = True
+            self._save()
+        return added
 
-def post_punch(
+    def drop_pending(self, key: str) -> None:
+        if key in self._pending_keys:
+            self._pending_keys.discard(key)
+            self.pending_queue = [p for p in self.pending_queue if p.get("key") != key]
+            self._save()
+
+
+def _post_punch_detailed(
     session: requests.Session,
     webhook_url: str,
     student_id: str,
@@ -181,8 +225,8 @@ def post_punch(
     device_name: str,
     timeout: int = 30,
     max_retries: int = 3,
-) -> Tuple[bool, str]:
-    """Post a single punch to FastAPI webhook /api/institutes/{code}/events."""
+) -> Tuple[bool, bool, str]:
+    """Post a single punch and distinguish server/network reachability errors."""
     payload = {
         "dateTime": ensure_ist_iso(punch_dt),
         "eventType": "AccessControllerEvent",
@@ -197,6 +241,7 @@ def post_punch(
     }
 
     last_err = "unknown error"
+    unreachable = False
     for attempt in range(1, max_retries + 1):
         try:
             resp = session.post(webhook_url, json=payload, timeout=timeout)
@@ -206,18 +251,42 @@ def post_punch(
                     punch_type = data.get("punch_type", data.get("status", "OK"))
                 except Exception:
                     punch_type = "OK"
-                return True, f"HTTP {resp.status_code} ({punch_type})"
+                return True, False, f"HTTP {resp.status_code} ({punch_type})"
 
             last_err = f"HTTP {resp.status_code}: {resp.text[:200]}"
             if resp.status_code < 500 and resp.status_code != 429:
-                return False, last_err
+                return False, False, last_err
+            unreachable = True
         except requests.RequestException as exc:
             last_err = str(exc)
+            unreachable = True
 
         if attempt < max_retries:
             time.sleep(min(2 * attempt, 6))
 
-    return False, last_err
+    return False, unreachable, last_err
+
+
+def post_punch(
+    session: requests.Session,
+    webhook_url: str,
+    student_id: str,
+    punch_dt: datetime,
+    device_name: str,
+    timeout: int = 30,
+    max_retries: int = 3,
+) -> Tuple[bool, str]:
+    """Post a single punch to FastAPI webhook /api/institutes/{code}/events."""
+    ok, _, detail = _post_punch_detailed(
+        session=session,
+        webhook_url=webhook_url,
+        student_id=student_id,
+        punch_dt=punch_dt,
+        device_name=device_name,
+        timeout=timeout,
+        max_retries=max_retries,
+    )
+    return ok, detail
 
 
 def sync_normalized_punches(
@@ -228,7 +297,7 @@ def sync_normalized_punches(
     device_name: str,
     backfill_today: bool = False,
 ) -> Tuple[int, int]:
-    """Initialize baseline safely on first run or forward unseen punches in order."""
+    """Initialize baseline safely, persist unseen punches locally, and flush when online."""
     ordered = sorted(punches, key=lambda item: (to_ist(item[1]), item[0]))
 
     if state.needs_baseline():
@@ -260,19 +329,47 @@ def sync_normalized_punches(
             )
             return 0, 0
 
-    sent = 0
-    failed = 0
+    to_queue = []
     for sid, dt in ordered:
         key = make_punch_key(sid, dt)
         if state.has_sent(key) or state.is_before_baseline(dt):
             continue
-        ok, detail = post_punch(session, webhook_url, sid, dt, device_name)
+        to_queue.append((key, sid, dt))
+    newly_queued = state.enqueue_many(to_queue)
+    if newly_queued:
+        print(f"[QUEUE] Saved {newly_queued} new punch(es) locally for delivery.", flush=True)
+
+    sent = 0
+    failed = 0
+    pending_snapshot = list(state.pending_queue)
+    pending_snapshot.sort(key=lambda item: (item.get("punch_iso", ""), item.get("student_id", "")))
+    for idx, item in enumerate(pending_snapshot):
+        key = item["key"]
+        sid = item["student_id"]
+        try:
+            dt = to_ist(datetime.fromisoformat(item["punch_iso"]))
+        except ValueError:
+            state.drop_pending(key)
+            continue
+
+        ok, unreachable, detail = _post_punch_detailed(
+            session, webhook_url, sid, dt, device_name, timeout=15, max_retries=2
+        )
         if ok:
             state.mark_sent(key, dt)
-            print(f"[SENT] Student #{sid} @ {ensure_ist_iso(dt)} -> {detail}")
+            print(f"[SENT] ID #{sid} @ {ensure_ist_iso(dt)} -> {detail}", flush=True)
             sent += 1
+        elif unreachable:
+            remaining = len(pending_snapshot) - idx
+            failed += remaining
+            print(
+                f"[OFFLINE] Server unreachable ({detail}). "
+                f"{remaining} queued punch(es) preserved locally — will retry automatically.",
+                flush=True,
+            )
+            break
         else:
-            print(f"[WARN] Failed Student #{sid} @ {ensure_ist_iso(dt)}: {detail}")
+            print(f"[WARN] Failed ID #{sid} @ {ensure_ist_iso(dt)}: {detail}", flush=True)
             failed += 1
     return sent, failed
 

@@ -197,6 +197,7 @@ def serialize_teacher_summary(t: Teacher, inst_code: str = "") -> Dict[str, Any]
         "name": t.name,
         "phone": t.phone,
         "subject": t.subject,
+        "biometric_id": getattr(t, "biometric_id", None) or "",
         "address": getattr(t, "address", None) or "",
         "has_address_doc": has_doc,
         "address_doc_name": getattr(t, "address_doc_name", None) or "",

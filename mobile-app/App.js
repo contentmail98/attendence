@@ -80,7 +80,8 @@ Notifications.setNotificationHandler({
     const data = notification?.request?.content?.data || {};
     const allowAlert =
       Boolean(data.isLocalSystemTest) ||
-      (_authSnapshot.isLoggedIn && _authSnapshot.activeRole === 'parent');
+      (_authSnapshot.isLoggedIn && _authSnapshot.activeRole === 'parent') ||
+      (_authSnapshot.isLoggedIn && _authSnapshot.activeRole === 'teacher' && (data.type === 'FACULTY_ATTENDANCE' || data.type === 'payroll_admin_otp'));
 
     if (!allowAlert) {
       return {
@@ -1017,6 +1018,7 @@ export default function App() {
   const [teacherNameInput, setTeacherNameInput] = useState('');
   const [teacherPhoneInput, setTeacherPhoneInput] = useState('');
   const [teacherSubjectInput, setTeacherSubjectInput] = useState('');
+  const [teacherBiometricIdInput, setTeacherBiometricIdInput] = useState('');
   const [teacherAddressInput, setTeacherAddressInput] = useState('');
   const [teacherAddressDoc, setTeacherAddressDoc] = useState(null);
   const [teacherBasicInput, setTeacherBasicInput] = useState('0');
@@ -1116,7 +1118,7 @@ export default function App() {
     return false;
   }, []);
 
-  const unregisterPushTokenFromServer = useCallback(async (tokenToClear) => {
+  const unregisterPushTokenFromServer = useCallback(async (tokenToClear, clearTeacher = false) => {
     if (!tokenToClear) return false;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -1125,7 +1127,7 @@ export default function App() {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ expo_push_token: tokenToClear }),
+            body: JSON.stringify({ expo_push_token: tokenToClear, clear_teacher: !!clearTeacher }),
           },
           15000
         );
@@ -1220,8 +1222,7 @@ export default function App() {
                 setInstituteMeta(metaJson);
                 loadTeacherData(savedCode);
                 if (existingToken) {
-                  unregisteredTokenRef.current = existingToken;
-                  unregisterPushTokenFromServer(existingToken);
+                  syncPushTokenToServer(existingToken, savedCode, savedPhone);
                 }
                 setIsLoggedIn(true);
                 return;
@@ -1805,8 +1806,13 @@ export default function App() {
 
     if (chosenRole === 'parent' && !existingToken) {
       await ensurePushToken();
-    } else if (chosenRole === 'teacher' && existingToken) {
-      unregisterPushTokenFromServer(existingToken);
+    } else if (chosenRole === 'teacher') {
+      if (existingToken) {
+        unregisterPushTokenFromServer(existingToken, false);
+      } else {
+        const tok = await ensurePushToken();
+        if (tok) syncPushTokenToServer(tok, cleanCode, cleanPhone);
+      }
     }
   };
 
@@ -1933,7 +1939,7 @@ export default function App() {
   const handleLogout = async () => {
     const tokenToClear = deviceToken || (await silentGetExistingPushToken());
     if (tokenToClear) {
-      await unregisterPushTokenFromServer(tokenToClear);
+      await unregisterPushTokenFromServer(tokenToClear, true);
     }
     _authSnapshot = { isLoggedIn: false, activeRole: 'parent' };
     try {
@@ -2576,6 +2582,7 @@ export default function App() {
     setTeacherNameInput('');
     setTeacherPhoneInput('');
     setTeacherSubjectInput('');
+    setTeacherBiometricIdInput('');
     setTeacherAddressInput('');
     setTeacherAddressDoc(null);
     setTeacherBasicInput('0');
@@ -2590,6 +2597,7 @@ export default function App() {
     setTeacherNameInput(t.name || '');
     setTeacherPhoneInput(t.phone || '');
     setTeacherSubjectInput(t.subject || '');
+    setTeacherBiometricIdInput(t.biometric_id || '');
     setTeacherAddressInput(t.address || '');
     setTeacherAddressDoc(null);
     setTeacherBasicInput(String(t.basic_salary || 0));
@@ -2600,6 +2608,10 @@ export default function App() {
   };
 
   const handleSaveTeacher = async () => {
+    if (!teacherData?.is_payroll_admin) {
+      Alert.alert('Restricted', 'Only the Super Admin-assigned Payroll Admin can add or edit faculty.');
+      return;
+    }
     if (!teacherNameInput.trim() || !teacherPhoneInput.trim()) {
       Alert.alert('Required', 'Teacher Full Name and Mobile Number are required.');
       return;
@@ -2615,6 +2627,7 @@ export default function App() {
         name: teacherNameInput.trim(),
         phone: teacherPhoneInput.trim(),
         subject: teacherSubjectInput.trim() || undefined,
+        biometric_id: teacherBiometricIdInput.trim() || undefined,
         address: teacherAddressInput.trim() || undefined,
         basic_salary: parseFloat(teacherBasicInput || '0') || 0,
         hra: parseFloat(teacherHraInput || '0') || 0,
@@ -2631,7 +2644,10 @@ export default function App() {
         url,
         {
           method: editingTeacherId ? 'PUT' : 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Teacher-Token': teacherSessionToken || '',
+          },
           body: JSON.stringify(payload),
         },
         15000
@@ -2665,10 +2681,16 @@ export default function App() {
               const c = instituteCode.trim().toLowerCase();
               const res = await fetchWithTimeout(
                 `${SERVER_URL}/api/institutes/${c}/teachers/${teacher.id}`,
-                { method: 'DELETE' },
+                {
+                  method: 'DELETE',
+                  headers: { 'X-Teacher-Token': teacherSessionToken || '' },
+                },
                 8000
               );
-              if (!res.ok) throw new Error('Failed to remove faculty member.');
+              if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.detail || 'Failed to remove faculty member.');
+              }
               fetchTeachersList(c);
             } catch (e) {
               Alert.alert('Error', e.message || 'Failed to remove faculty member.');
@@ -5117,6 +5139,7 @@ export default function App() {
                   keyboardShouldPersistTaps="handled"
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                 >
+                  {teacherData?.is_payroll_admin ? (
                   <View style={styles.formCard}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -5132,7 +5155,7 @@ export default function App() {
                       )}
                     </View>
                     <Text style={styles.formCardDesc}>
-                      Add faculty details, address proof &amp; predefined salary (Basic, HRA, TDS, Deductions) for quick payslip generation.
+                      Payroll Admin only: add faculty details, biometric ID (for punch alerts), address proof &amp; predefined salary.
                     </Text>
 
                     <Text style={styles.formLabel}>TEACHER FULL NAME *</Text>
@@ -5159,6 +5182,14 @@ export default function App() {
                       placeholder="e.g. Chemistry & Science"
                       value={teacherSubjectInput}
                       onChangeText={setTeacherSubjectInput}
+                    />
+
+                    <Text style={[styles.formLabel, { marginTop: 10 }]}>BIOMETRIC / TERMINAL ID (FOR PUSH ALERTS)</Text>
+                    <TextInput
+                      style={styles.textInputFull}
+                      placeholder="e.g. 201 or T101 (optional)"
+                      value={teacherBiometricIdInput}
+                      onChangeText={setTeacherBiometricIdInput}
                     />
 
                     <Text style={[styles.formLabel, { marginTop: 10 }]}>FULL ADDRESS</Text>
@@ -5229,6 +5260,16 @@ export default function App() {
                       )}
                     </TouchableOpacity>
                   </View>
+                  ) : (
+                    <View style={[styles.formCard, { backgroundColor: '#FEF3C7', borderColor: '#FCD34D' }]}>
+                      <Text style={{ fontSize: 13, fontWeight: '800', color: '#92400E', marginBottom: 4 }}>
+                        Payroll Admin Access Only
+                      </Text>
+                      <Text style={{ fontSize: 12, color: '#78350F' }}>
+                        Only the Super Admin-assigned Payroll Teacher can add, edit, or remove faculty profiles and biometric IDs.
+                      </Text>
+                    </View>
+                  )}
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 8 }}>
                     <Text style={styles.sectionHeading}>Faculty Members ({teachersList.length})</Text>
@@ -5249,7 +5290,7 @@ export default function App() {
                           <View style={{ flex: 1, flexShrink: 1, marginRight: 10 }}>
                             <Text style={styles.directoryTitle}>{t.name || 'Faculty Member'}</Text>
                             <Text style={styles.directorySub}>
-                              {t.phone} • {t.subject || 'All Subjects'}
+                              {t.phone} • {t.subject || 'All Subjects'}{t.biometric_id ? ` • Bio ID #${t.biometric_id}` : ''}
                             </Text>
                             {!!t.address && (
                               <Text style={{ fontSize: 11, color: '#475569', marginTop: 3 }}>
@@ -5268,22 +5309,28 @@ export default function App() {
                               </TouchableOpacity>
                             )}
                           </View>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                            <TouchableOpacity
-                              style={[styles.cardActionBtn, styles.cardActionBtnBlue, { flex: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
-                              onPress={() => startEditTeacher(t)}
-                              activeOpacity={0.75}
-                            >
-                              <EditPencilIcon size={14} color="#0284C7" />
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={[styles.cardActionBtn, styles.cardActionBtnRed, { flex: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
-                              onPress={() => handleDeleteTeacher(t)}
-                              activeOpacity={0.75}
-                            >
-                              <TrashDeleteIcon size={14} color="#DC2626" />
-                            </TouchableOpacity>
-                          </View>
+                          {teacherData?.is_payroll_admin ? (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                              <TouchableOpacity
+                                style={[styles.cardActionBtn, styles.cardActionBtnBlue, { flex: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
+                                onPress={() => startEditTeacher(t)}
+                                activeOpacity={0.75}
+                              >
+                                <EditPencilIcon size={14} color="#0284C7" />
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={[styles.cardActionBtn, styles.cardActionBtnRed, { flex: 0, paddingHorizontal: 10, paddingVertical: 6 }]}
+                                onPress={() => handleDeleteTeacher(t)}
+                                activeOpacity={0.75}
+                              >
+                                <TrashDeleteIcon size={14} color="#DC2626" />
+                              </TouchableOpacity>
+                            </View>
+                          ) : (
+                            <View style={[styles.appStatusPill, styles.appStatusConnected]}>
+                              <Text style={[styles.appStatusText, styles.appStatusConnectedText]}>Active</Text>
+                            </View>
+                          )}
                         </View>
                       </View>
                     ))

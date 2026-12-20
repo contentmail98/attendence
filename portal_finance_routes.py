@@ -731,7 +731,7 @@ def check_teacher_session(
     institute_code: str,
     teacher: Teacher = Depends(require_teacher_session),
 ):
-    return {"status": "ok", "teacher": serialize_teacher_summary(teacher)}
+    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=institute_code.lower().strip())}
 
 
 # ---------------------------------------------------------

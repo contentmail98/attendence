@@ -368,13 +368,21 @@
     <!-- ================= TAB 3: FACULTY MEMBERS ================= -->
     <div id="section_teachers" class="hidden space-y-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <!-- Add Teacher Form (4 cols) -->
+        <!-- Add Teacher Form (4 cols — Payroll Admin Only) -->
         <div class="lg:col-span-4">
-          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sticky top-28">
+          <div id="teachersAdminNotice" class="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3 mb-4">
+            <i class="fa-solid fa-user-shield text-2xl text-amber-600"></i>
+            <h3 class="text-sm font-bold text-slate-900">Payroll Admin Required</h3>
+            <p class="text-xs text-slate-600">Only the Super Admin-assigned Payroll Teacher can add or edit faculty profiles, biometric IDs, and salaries.</p>
+            <button onclick="openFinanceAuthModal()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs shadow transition">
+              Verify as Payroll Admin
+            </button>
+          </div>
+          <div id="teachersFormCard" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sticky top-28">
             <h2 class="text-base font-bold text-slate-800 mb-2 flex items-center gap-2">
               <i class="fa-solid fa-user-tie text-purple-600"></i> <span id="teacherFormTitle">Add Faculty Member</span>
             </h2>
-            <p class="text-xs text-slate-500 mb-4">Add contact, address proof & predefined salary structure (auto-fills Faculty Payslips).</p>
+            <p class="text-xs text-slate-500 mb-4">Add contact, biometric ID (for punch alerts), address proof &amp; predefined salary structure.</p>
 
             <form id="teacherForm" onsubmit="handleSaveTeacher(event)" class="space-y-3">
               <input type="hidden" id="teacher_edit_id" value="" />
@@ -415,6 +423,18 @@
                     class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 transition"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  Biometric / Terminal ID (For Attendance Push Alerts)
+                </label>
+                <input
+                  type="text"
+                  id="teacher_biometric_id"
+                  placeholder="e.g. 201 or T101 (optional)"
+                  class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 transition"
+                />
               </div>
 
               <div>
@@ -1879,6 +1899,8 @@
       });
       if (['billing', 'payroll', 'expenses', 'enquiries'].includes(tabId)) {
         refreshFinanceTab(tabId);
+      } else if (tabId === 'teachers') {
+        syncPayrollAdminAccess();
       }
     }
 
@@ -2091,6 +2113,30 @@
 
     // --- TEACHERS ---
     let payrollFacultiesList = [];
+    let currentTeacherIsPayrollAdmin = false;
+
+    async function syncPayrollAdminAccess() {
+      const tok = getTeacherSessionToken();
+      currentTeacherIsPayrollAdmin = false;
+      if (tok) {
+        try {
+          const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/auth/me`, {
+            headers: { 'X-Teacher-Token': tok },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            currentTeacherIsPayrollAdmin = !!(data.teacher && data.teacher.is_payroll_admin);
+          } else if (res.status === 401) {
+            setTeacherSessionToken('');
+          }
+        } catch (e) {}
+      }
+      const noticeEl = document.getElementById('teachersAdminNotice');
+      const formCard = document.getElementById('teachersFormCard');
+      if (noticeEl) noticeEl.classList.toggle('hidden', currentTeacherIsPayrollAdmin);
+      if (formCard) formCard.classList.toggle('hidden', !currentTeacherIsPayrollAdmin);
+      renderTeachersTable(teachersList);
+    }
 
     function refreshTeacherSalaryPreview() {
       const b = parseFloat(document.getElementById('teacher_basic_salary')?.value) || 0;
@@ -2107,7 +2153,7 @@
       try {
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/teachers`);
         teachersList = await res.json();
-        renderTeachersTable(teachersList);
+        await syncPayrollAdminAccess();
         populatePayrollTeachersDropdown();
         document.getElementById('statTeachers').innerText = teachersList.length;
       } catch (err) {
@@ -2130,6 +2176,7 @@
             <div class="font-bold text-slate-900">
               ${escapeHtml(t.name)}
               ${t.is_payroll_admin ? '<span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Payroll Admin</span>' : ''}
+              ${t.biometric_id ? `<span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-100 text-indigo-700">Bio #${escapeHtml(t.biometric_id)}</span>` : ''}
             </div>
             <div class="text-[11px] text-slate-500 mt-0.5">${t.address ? escapeHtml(t.address) : '<span class="text-slate-400 italic">No address added</span>'}</div>
             ${docUrl ? `<a href="${docUrl}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 hover:underline mt-0.5"><i class="fa-solid fa-file-shield"></i> View Address Proof</a>` : ''}
@@ -2144,9 +2191,9 @@
             <div class="text-[10px] text-rose-600">TDS ₹${Number(t.tds_deduction || 0).toLocaleString()} • Ded ₹${Number(t.other_deductions || 0).toLocaleString()}</div>
           </td>
           <td class="px-5 py-3.5 text-right whitespace-nowrap">
-            <button onclick="startEditTeacher(${t.id})" class="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold">
-              <i class="fa-solid fa-pen"></i> Edit / Salary
-            </button>
+            ${currentTeacherIsPayrollAdmin
+              ? `<button onclick="startEditTeacher(${t.id})" class="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold"><i class="fa-solid fa-pen"></i> Edit / Salary</button>`
+              : `<span class="text-[11px] text-slate-400 font-semibold">View Only</span>`}
           </td>
         </tr>
       `;
@@ -2160,6 +2207,7 @@
       document.getElementById('teacher_name').value = t.name || '';
       document.getElementById('teacher_phone').value = t.phone || '';
       document.getElementById('teacher_subject').value = t.subject || '';
+      document.getElementById('teacher_biometric_id').value = t.biometric_id || '';
       document.getElementById('teacher_address').value = t.address || '';
       document.getElementById('teacher_basic_salary').value = t.basic_salary || 0;
       document.getElementById('teacher_hra').value = t.hra || 0;
@@ -2193,6 +2241,7 @@
         name: document.getElementById('teacher_name').value.trim(),
         phone: document.getElementById('teacher_phone').value.trim(),
         subject: document.getElementById('teacher_subject').value.trim(),
+        biometric_id: document.getElementById('teacher_biometric_id').value.trim(),
         address: document.getElementById('teacher_address').value.trim(),
         basic_salary: parseFloat(document.getElementById('teacher_basic_salary').value || '0'),
         hra: parseFloat(document.getElementById('teacher_hra').value || '0'),
@@ -2205,7 +2254,7 @@
         const url = editId
           ? `${API_BASE}/api/institutes/${instituteCode}/teachers/${editId}`
           : `${API_BASE}/api/institutes/${instituteCode}/teachers`;
-        const res = await fetch(url, {
+        const res = await teacherFetch(url, {
           method: editId ? 'PUT' : 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -2214,6 +2263,7 @@
         const data = await res.json();
         if (!res.ok) {
           alert(data.detail || 'Failed to save faculty member');
+          if (res.status === 401 || res.status === 403) syncPayrollAdminAccess();
           return;
         }
 
@@ -2222,7 +2272,7 @@
         if (savedId && docInput && docInput.files && docInput.files[0]) {
           const fd = new FormData();
           fd.append('file', docInput.files[0]);
-          const upRes = await fetch(`${API_BASE}/api/institutes/${instituteCode}/teachers/${savedId}/address-doc`, {
+          const upRes = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/teachers/${savedId}/address-doc`, {
             method: 'POST',
             body: fd,
           });
@@ -3240,7 +3290,9 @@
       }
       setTeacherSessionToken(data.session_token);
       closeFinanceAuthModal();
-      refreshFinanceTab(getActiveTabId());
+      const activeTab = getActiveTabId();
+      if (activeTab === 'teachers') syncPayrollAdminAccess();
+      else refreshFinanceTab(activeTab);
     }
 
     async function handleFinanceVerifyOtp() {
@@ -3260,11 +3312,13 @@
       if (!res.ok) { alert(data.detail || 'OTP verification failed'); return; }
       setTeacherSessionToken(data.session_token);
       closeFinanceAuthModal();
-      refreshFinanceTab(getActiveTabId());
+      const activeTab = getActiveTabId();
+      if (activeTab === 'teachers') syncPayrollAdminAccess();
+      else refreshFinanceTab(activeTab);
     }
 
     function getActiveTabId() {
-      for (const t of ['billing', 'payroll', 'expenses', 'enquiries', 'overview']) {
+      for (const t of ['teachers', 'billing', 'payroll', 'expenses', 'enquiries', 'overview']) {
         const el = document.getElementById(`section_${t}`);
         if (el && !el.classList.contains('hidden')) return t;
       }

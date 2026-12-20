@@ -273,7 +273,7 @@ def forward_clock_reset_punches(
     now_fn: Optional[Callable[[], datetime]] = None,
 ) -> int:
     """Forward brand-new live punches stamped <2024 (e.g. 2010-01-01 CMOS reset) using PC IST time."""
-    sent = 0
+    to_queue = []
     for sid, iso in added_items:
         try:
             dt_obj = datetime.fromisoformat(iso)
@@ -286,17 +286,27 @@ def forward_clock_reset_punches(
             continue
         now_ist = to_ist(now_fn() if now_fn else datetime.now(IST)).replace(microsecond=0)
         print(
-            f"[WARN] RS9N clock reset detected for Student #{sid} (device time {iso}) "
-            f"— forwarding with PC time {ensure_ist_iso(now_ist)}.",
+            f"[WARN] RS9N clock reset detected for ID #{sid} (device time {iso}) "
+            f"— queueing with PC time {ensure_ist_iso(now_ist)}.",
             flush=True,
         )
+        to_queue.append((raw_key, sid, now_ist))
+
+    if to_queue:
+        state.enqueue_many(to_queue)
+
+    sent = 0
+    for raw_key, sid, now_ist in to_queue:
+        if state.has_sent(raw_key):
+            continue
         ok, detail = post_punch(session, webhook_url, sid, now_ist, device_name)
         if ok:
             state.mark_sent(raw_key, now_ist)
-            print(f"[SENT] Student #{sid} @ {ensure_ist_iso(now_ist)} -> {detail}", flush=True)
+            print(f"[SENT] ID #{sid} @ {ensure_ist_iso(now_ist)} -> {detail}", flush=True)
             sent += 1
         else:
-            print(f"[WARN] Failed Student #{sid} (clock reset): {detail}", flush=True)
+            print(f"[OFFLINE] Queued clock-reset ID #{sid} for retry: {detail}", flush=True)
+            break
     return sent
 
 
