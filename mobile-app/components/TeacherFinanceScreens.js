@@ -2408,42 +2408,40 @@ export function TeacherEnquiriesScreen({
   }, [fetchEnquiries, fetchBulkFiles]);
 
   const handlePickBulkDoc = async () => {
-    let DocumentPicker;
+    let DocumentPicker = null;
     try {
-      DocumentPicker = require('expo-document-picker');
+      const mod = require('expo-document-picker');
+      // Guard that native module ExpoDocumentPicker is actually compiled into this app binary
+      if (mod && typeof mod.getDocumentAsync === 'function') {
+        DocumentPicker = mod;
+      }
     } catch (e) {
       DocumentPicker = null;
     }
-    if (!DocumentPicker || !DocumentPicker.getDocumentAsync) {
-      return handlePickBulkPhoto();
+    if (!DocumentPicker) {
+      Alert.alert(
+        'Rebuild App for Excel / PDF Picker',
+        'Your installed app build does not include the native Document Picker module yet (OTA updates only update UI, not native modules). Rebuild once via `eas build` or open in Expo Go to pick Excel, CSV & PDF files — or pick a Photo/Scan instead.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Pick Photo / Scan', onPress: handlePickBulkPhoto },
+        ]
+      );
+      return;
     }
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: [
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'application/vnd.ms-excel',
-          'text/csv',
-          'application/pdf',
-          'image/*',
-          '*/*',
-        ],
+        type: '*/*',
         copyToCacheDirectory: true,
         multiple: false,
-        base64: true,
       });
       if (res?.canceled) return;
       const asset = Array.isArray(res?.assets) && res.assets[0] ? res.assets[0] : (res?.uri ? res : null);
       if (!asset) return;
       if (asset.size && asset.size > 15 * 1024 * 1024) {
-        Alert.alert('File Too Large', 'Please choose an Excel, PDF, or photo file under 15 MB.');
+        Alert.alert('File Too Large', 'Please choose an Excel, CSV, PDF, or photo file under 15 MB.');
         return;
       }
-      const b64 = asset.base64 || (await readBulkUriAsBase64(asset.uri));
-      if (!b64) {
-        Alert.alert('Read Error', 'Could not read selected file bytes.');
-        return;
-      }
-      const rawBytes = asset.size || Math.floor((b64.length * 3) / 4);
       const fname = asset.name || 'bulk_upload.xlsx';
       const lower = fname.toLowerCase();
       let mime = asset.mimeType || 'application/octet-stream';
@@ -2451,12 +2449,54 @@ export function TeacherEnquiriesScreen({
       else if (lower.endsWith('.xls')) mime = 'application/vnd.ms-excel';
       else if (lower.endsWith('.csv')) mime = 'text/csv';
       else if (lower.endsWith('.pdf')) mime = 'application/pdf';
-      setBulkPendingFile({ base64: b64, fileName: fname, mimeType: mime, rawBytes });
+      else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) mime = 'image/jpeg';
+      else if (lower.endsWith('.png')) mime = 'image/png';
+      else if (lower.endsWith('.webp')) mime = 'image/webp';
+
+      const allowedExt = /\.(xlsx|xls|csv|pdf|jpe?g|png|webp)$/i.test(lower);
+      const allowedMime = /(spreadsheetml|ms-excel|csv|pdf|image\/)/i.test(mime);
+      if (!allowedExt && !allowedMime) {
+        Alert.alert('Unsupported File', 'Select an Excel (.xlsx, .xls), CSV (.csv), PDF (.pdf), or image file.');
+        return;
+      }
+
+      let b64 = asset.base64 || '';
+      if (!b64 && asset.uri) {
+        try {
+          b64 = await readBulkUriAsBase64(asset.uri);
+        } catch (readErr) {
+          b64 = '';
+        }
+      }
+      if (!b64 && !asset.uri) {
+        Alert.alert('Read Error', 'Could not read selected file bytes.');
+        return;
+      }
+      const rawBytes = asset.size || (b64 ? Math.floor((b64.length * 3) / 4) : 0);
+      setBulkPendingFile({
+        uri: asset.uri || null,
+        base64: b64 || null,
+        fileName: fname,
+        mimeType: mime,
+        rawBytes,
+      });
       if (!bulkTitle.trim()) {
         setBulkTitle(fname.replace(/\.[^.]+$/, ''));
       }
     } catch (e) {
-      Alert.alert('Picker Error', e.message || 'Could not select file.');
+      const msg = String(e?.message || '');
+      if (msg.includes('ExpoDocumentPicker') || msg.includes('native module')) {
+        Alert.alert(
+          'Rebuild App for Excel / PDF Picker',
+          'The installed binary needs an `eas build` rebuild to enable native Excel/PDF file picking (or open in Expo Go).',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Pick Photo / Scan', onPress: handlePickBulkPhoto },
+          ]
+        );
+      } else {
+        Alert.alert('Picker Error', msg || 'Could not select file.');
+      }
     }
   };
 
@@ -2513,21 +2553,39 @@ export function TeacherEnquiriesScreen({
     }
     setBulkUploading(true);
     try {
-      const res = await fetch(`${serverUrl}/api/institutes/${instituteCode}/bulk-files`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Teacher-Token': teacherToken,
-        },
-        body: JSON.stringify({
-          title: bulkTitle.trim() || bulkPendingFile.fileName,
-          category: bulkCategory,
-          notes: bulkNotes.trim() || null,
-          filename: bulkPendingFile.fileName,
-          content_type: bulkPendingFile.mimeType,
-          file_base64: bulkPendingFile.base64,
-        }),
-      });
+      let res;
+      if (bulkPendingFile.base64) {
+        res = await fetch(`${serverUrl}/api/institutes/${instituteCode}/bulk-files`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Teacher-Token': teacherToken,
+          },
+          body: JSON.stringify({
+            title: bulkTitle.trim() || bulkPendingFile.fileName,
+            category: bulkCategory,
+            notes: bulkNotes.trim() || null,
+            filename: bulkPendingFile.fileName,
+            content_type: bulkPendingFile.mimeType,
+            file_base64: bulkPendingFile.base64,
+          }),
+        });
+      } else {
+        const fd = new FormData();
+        fd.append('title', bulkTitle.trim() || bulkPendingFile.fileName);
+        fd.append('category', bulkCategory);
+        if (bulkNotes.trim()) fd.append('notes', bulkNotes.trim());
+        fd.append('file', {
+          uri: bulkPendingFile.uri,
+          name: bulkPendingFile.fileName,
+          type: bulkPendingFile.mimeType,
+        });
+        res = await fetch(`${serverUrl}/api/institutes/${instituteCode}/bulk-files`, {
+          method: 'POST',
+          headers: { 'X-Teacher-Token': teacherToken },
+          body: fd,
+        });
+      }
       const rawText = await res.text();
       let data = {};
       try {

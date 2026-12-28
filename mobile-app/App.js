@@ -2758,10 +2758,9 @@ export default function App() {
     }
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: ['application/pdf', 'image/*'],
+        type: '*/*',
         copyToCacheDirectory: true,
         multiple: false,
-        base64: true,
       });
       if (res?.canceled) return null;
       const asset = Array.isArray(res?.assets) && res.assets[0] ? res.assets[0] : (res?.uri ? res : null);

@@ -112,6 +112,7 @@ assert.ok(tfSrc.includes("numberOfLines={1}") && tfSrc.includes('placeholderText
 const portalHtml = fs.readFileSync(path.join(ROOT, "templates/institute_portal.html"), "utf8");
 assert.ok(appSrc.includes("paginated=true") && appSrc.includes("Older ›") && portalHtml.includes("goToLivePunchPage") && portalHtml.includes("livePunchSince"), "Low-traffic paginated punch history & date filters present on mobile & web");
 assert.ok(animSrc.includes("export function SkeletonCardList") && tfSrc.includes("<SkeletonCardList") && tfSrc.includes("debouncedSearchQ"), "Mobile SkeletonCardList, optimistic rollback, and debounced enquiries search present");
+assert.ok(tfSrc.includes("type: '*/*'") && tfSrc.includes("Rebuild App for Excel / PDF Picker"), "Bulk DocumentPicker uses '*/*' with FormData fallback and clear old-APK alert");
 assert.ok(portalHtml.includes("Students &amp; Batches") && portalHtml.includes("Faculty &amp; Payslips"), "Unified tabs present in web portal");
 assert.ok(portalHtml.includes("Bulk Entry Vault (Excel / PDF / Photo)") && portalHtml.includes("exportBatchCumulativeExcelWeb"), "Web portal Bulk Entry & Excel export present");
 
