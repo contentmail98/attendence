@@ -1,0 +1,16 @@
+# Fallback .easignore when building with EAS_NO_VCS=1 inside mobile-app/
+node_modules/
+.expo/
+dist/
+web-build/
+android/
+ios/
+*.apk
+*.aab
+*.ipa
+*.jks
+*.keystore
+*.bak
+credentials*
+.DS_Store
+Thumbs.db

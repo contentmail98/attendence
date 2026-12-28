@@ -19,6 +19,8 @@ node_modules/
 .expo/
 dist/
 web-build/
+android/
+ios/
 *.apk
 *.aab
 *.jks
@@ -27,6 +29,7 @@ web-build/
 credentials.json
 credentials.json.bak
 credentials/
+credentials.bak/
 
 # OS
 .DS_Store

@@ -1,0 +1,66 @@
+# Python & Backend (not needed for Expo/EAS native mobile builds)
+__pycache__/
+*.py[cod]
+*$py.class
+*.py
+*.env
+.env
+venv/
+.venv/
+env/
+ENV/
+requirements.txt
+render.yaml
+Procfile
+
+# Database, logs & backups
+attendance.db
+*.db
+hikvision_events.log
+*.log
+backups/
+
+# Repo directories unrelated to mobile-app
+.agents/
+agents/
+video-promo/
+docs/
+tests/
+bridges/
+scripts/
+templates/
+static/
+skills-lock.json
+
+# Generated / local-only mobile folders (EAS CNG regenerates android/ & ios/ via prebuild)
+node_modules/
+**/node_modules/
+.expo/
+**/.expo/
+dist/
+**/dist/
+web-build/
+android/
+ios/
+mobile-app/android/
+mobile-app/ios/
+
+# Local binaries & credentials (EAS uses remote managed credentials)
+*.apk
+*.aab
+*.ipa
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+*.bak
+credentials.json
+credentials.json.bak
+credentials/
+credentials.bak/
+mobile-app/credentials*
+
+# OS
+.DS_Store
+Thumbs.db
