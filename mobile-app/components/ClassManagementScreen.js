@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -7,10 +7,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import TextInput from './StyledTextInput';
 import { UsersDirectoryIcon } from './CustomIcons';
 
 export default function ClassManagementScreen({
@@ -30,6 +30,12 @@ export default function ClassManagementScreen({
   const [groupingClass, setGroupingClass] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [groupSearch, setGroupSearch] = useState('');
+  const [debouncedGroupSearch, setDebouncedGroupSearch] = useState('');
+  useEffect(() => {
+    if (!groupSearch) { setDebouncedGroupSearch(''); return; }
+    const timer = setTimeout(() => setDebouncedGroupSearch(groupSearch), 220);
+    return () => clearTimeout(timer);
+  }, [groupSearch]);
   const [savingGroup, setSavingGroup] = useState(false);
 
   const cleanCode = (instituteCode || '').trim().toLowerCase();
@@ -146,7 +152,7 @@ export default function ClassManagementScreen({
   };
 
   const filteredStudentsForGroup = allStudents.filter((st) => {
-    const q = groupSearch.trim().toLowerCase();
+    const q = debouncedGroupSearch.trim().toLowerCase();
     if (!q) return true;
     return (
       (st.name || '').toLowerCase().includes(q) ||

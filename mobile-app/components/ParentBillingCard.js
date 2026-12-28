@@ -9,6 +9,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import {
+  AnimatedEntrance,
+  AnimatedProgressBar,
+  LivePulseBadge,
+} from './AnimatedPrimitives';
+import { downloadAndOpenMaskedDocument } from './maskedDownloader';
 
 /**
  * Parent-only Course Billing Countdown & Receipts View.
@@ -29,9 +35,11 @@ export default function ParentBillingCard({
   const upcoming = billing.upcoming_due;
   const showDueCountdown = !!(upcoming && upcoming.show_on_landing);
   const urgent = !!(upcoming && upcoming.days_remaining <= 3);
+  const totalFeeVal = Math.max(1, Number(billing.total_fee || 0));
+  const paidPct = Math.min(100, Math.round((Number(billing.total_paid || 0) / totalFeeVal) * 100));
 
   return (
-    <>
+    <AnimatedEntrance delay={110}>
       {showDueCountdown ? (
         <TouchableOpacity
           activeOpacity={0.85}
@@ -42,15 +50,25 @@ export default function ParentBillingCard({
           ]}
         >
           <View style={{ flex: 1 }}>
-            <Text style={[styles.eyebrow, { color: urgent ? '#B91C1C' : '#B45309' }]}>
-              COURSE INSTALLMENT REMINDER
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <LivePulseBadge color={urgent ? '#DC2626' : '#D97706'} size={7} />
+              <Text style={[styles.eyebrow, { color: urgent ? '#B91C1C' : '#B45309' }]}>
+                COURSE INSTALLMENT REMINDER
+              </Text>
+            </View>
             <Text style={styles.countdownTitle}>
               {upcoming.countdown_label} • ₹{Number(upcoming.remaining_amount).toLocaleString()}
             </Text>
             <Text style={styles.countdownSub}>
               {upcoming.title} • Due Date: {upcoming.due_date}
             </Text>
+            <AnimatedProgressBar
+              percent={paidPct}
+              color={urgent ? '#DC2626' : '#D97706'}
+              trackColor="rgba(0,0,0,0.08)"
+              height={5}
+              style={{ marginTop: 8 }}
+            />
           </View>
           <View style={[styles.pillBtn, { borderColor: urgent ? '#FCA5A5' : '#FCD34D' }]}>
             <Text style={[styles.pillBtnText, { color: urgent ? '#B91C1C' : '#B45309' }]}>
@@ -71,6 +89,13 @@ export default function ParentBillingCard({
                 : `Course Fee Plan Active • Due ₹${Number(billing.balance_due || 0).toLocaleString()}`}
             </Text>
             <Text style={styles.compactSub}>Tap to view schedule & admission payslips</Text>
+            <AnimatedProgressBar
+              percent={paidPct}
+              color="#059669"
+              trackColor="#E2E8F0"
+              height={5}
+              style={{ marginTop: 8 }}
+            />
           </View>
           <Text style={styles.compactAction}>View ›</Text>
         </TouchableOpacity>
@@ -127,6 +152,7 @@ export default function ParentBillingCard({
 
                   <Text style={styles.planMeta}>
                     Admission: {plan.admission_date} • Net Fee: ₹{Number(plan.net_fee).toLocaleString()}
+                    {(plan.payment_mode === 'MONTHLY' || (plan.notes || '').includes('Monthly Payment System')) ? ' • Monthly Payment System' : ''}
                   </Text>
 
                   {(plan.installments || []).map((inst) => (
@@ -171,11 +197,17 @@ export default function ParentBillingCard({
                           {!!(serverUrl && rcpt.pdf_url && parentPhone) && (
                             <TouchableOpacity
                               style={[styles.shareBtn, { backgroundColor: '#DC2626', marginLeft: 6 }]}
-                              onPress={() => {
+                              onPress={async () => {
                                 const url = `${serverUrl}${rcpt.pdf_url}?parent_phone=${encodeURIComponent(parentPhone)}`;
-                                Linking.openURL(url).catch(() =>
-                                  Alert.alert('PDF Error', 'Unable to open PDF viewer.')
-                                );
+                                try {
+                                  await downloadAndOpenMaskedDocument({
+                                    url,
+                                    fileName: `Receipt_${rcpt.receipt_no || rcpt.id}.pdf`,
+                                    title: `Fee Receipt • ${rcpt.receipt_no || ''}`,
+                                  });
+                                } catch (e) {
+                                  Alert.alert('PDF Error', e?.message || 'Unable to open PDF viewer.');
+                                }
                               }}
                             >
                               <Text style={styles.shareBtnText}>Download PDF</Text>
@@ -191,7 +223,7 @@ export default function ParentBillingCard({
           </View>
         </View>
       </Modal>
-    </>
+    </AnimatedEntrance>
   );
 }
 

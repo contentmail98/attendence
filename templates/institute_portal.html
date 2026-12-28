@@ -15,6 +15,196 @@
       background: #CBD5E1;
       border-radius: 4px;
     }
+
+    /* Animated Classroom Story Stage (21ar/open-ui 1934970719 + 1782833425 & craft.md) */
+    .story-card-shell {
+      background: #ffffff;
+      border-radius: 1rem;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+      padding: 1.25rem;
+    }
+    .story-stage-viewport {
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(180deg, #F8FAFC 0%, #EEF2FF 100%);
+      border: 1px solid #CBD5E1;
+      border-radius: 1rem;
+      padding: 1rem 1.25rem;
+      touch-action: pan-y;
+      user-select: none;
+    }
+    .story-room-grid {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1rem;
+      align-items: center;
+      padding-top: 46px;
+      padding-bottom: 10px;
+      min-height: 215px;
+    }
+    @media (min-width: 768px) {
+      .story-room-grid {
+        grid-template-columns: 3fr 9fr;
+        min-height: 205px;
+      }
+    }
+    .story-desk-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+    @media (min-width: 640px) {
+      .story-desk-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+    .story-actor {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 68px;
+      z-index: 25;
+      pointer-events: none;
+      transform: translate3d(var(--actor-x, 36px), var(--actor-y, 72px), 0) scale(var(--actor-scale, 1));
+      transition: transform 760ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+      will-change: transform;
+    }
+    .story-actor.is-walking .story-actor-svg {
+      animation: storyWalkBob 340ms ease-in-out infinite alternate;
+    }
+    .story-actor.is-seated .story-actor-legs {
+      transform: translateY(-6px) scaleY(0.68);
+      transform-origin: center top;
+    }
+    .story-actor-legs {
+      transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes storyWalkBob {
+      0% { transform: translateY(0px) rotate(-2deg); }
+      100% { transform: translateY(-5px) rotate(2deg); }
+    }
+
+    /* 1934970719 speech bubble spring settle */
+    .story-speech {
+      position: absolute;
+      bottom: calc(100% + 4px);
+      left: 50%;
+      transform: translateX(-50%) translateY(6px) scale(0.86);
+      transform-origin: bottom center;
+      opacity: 0;
+      white-space: nowrap;
+      max-width: 210px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      background: #FFFBEB;
+      border: 1px solid #FCD34D;
+      color: #0F172A;
+      border-radius: 0.75rem;
+      padding: 0.25rem 0.6rem;
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
+      transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+      pointer-events: none;
+    }
+    .story-speech.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+
+    /* 1782833425 anchored desk map + spring badge */
+    .story-desk-btn {
+      position: relative;
+      min-height: 64px;
+      background: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      border-radius: 0.75rem;
+      padding: 0.6rem 0.75rem;
+      text-align: left;
+      cursor: default;
+      transition: border-color 220ms ease, background-color 220ms ease, box-shadow 220ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .story-desk-btn:focus-visible,
+    .story-ctrl-btn:focus-visible,
+    .story-tab-btn:focus-visible,
+    .story-stage-viewport:focus-visible,
+    .punch-story-row:focus-visible {
+      outline: 2px solid #4F46E5;
+      outline-offset: 2px;
+    }
+    .story-seat-pill {
+      position: absolute;
+      top: -11px;
+      right: 6px;
+      background: #0F172A;
+      color: #FFFFFF;
+      border-radius: 9999px;
+      padding: 2px 8px;
+      font-size: 9px;
+      font-weight: 900;
+      transform: translateY(4px) scale(0.82);
+      opacity: 0;
+      transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+      pointer-events: none;
+    }
+    .story-seat-pill.is-shown {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    .story-gate-ring {
+      animation: storyPulseScan 1.8s ease-out infinite;
+    }
+    @keyframes storyPulseScan {
+      0% { transform: scale(0.92); opacity: 0.75; }
+      100% { transform: scale(1.45); opacity: 0; }
+    }
+
+    .story-footstep {
+      transition: opacity 280ms ease, transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Reduced motion branch: OS preference OR interactive Reduce Motion toggle */
+    .story-reduced-motion *,
+    .story-reduced-motion *::before,
+    .story-reduced-motion *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .tab-panel-anim {
+      animation: fadeSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes skeletonPulse {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .skeleton-shimmer {
+      background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+      background-size: 200% 100%;
+      animation: skeletonPulse 1.4s ease-in-out infinite;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .tab-panel-anim, .skeleton-shimmer { animation: none !important; }
+    }
+      scroll-behavior: auto !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #classroomStorySection *,
+      #classroomStorySection *::before,
+      #classroomStorySection *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans min-h-screen selection:bg-indigo-500 selection:text-white">
@@ -67,13 +257,10 @@
           <i class="fa-solid fa-chart-pie"></i> Overview & Live Feeds
         </button>
         <button onclick="switchTab('students')" id="tabBtn_students" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
-          <i class="fa-solid fa-user-graduate"></i> Students Directory
+          <i class="fa-solid fa-user-graduate"></i> Students &amp; Batches
         </button>
-        <button onclick="switchTab('classes')" id="tabBtn_classes" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
-          <i class="fa-solid fa-layer-group"></i> Classes / Batches
-        </button>
-        <button onclick="switchTab('teachers')" id="tabBtn_teachers" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition">
-          <i class="fa-solid fa-chalkboard-user"></i> Faculty Members
+        <button onclick="switchTab('teachers')" id="tabBtn_teachers" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+          <i class="fa-solid fa-chalkboard-user"></i> Faculty &amp; Payslips
         </button>
         <button onclick="switchTab('announcements')" id="tabBtn_announcements" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition">
           <i class="fa-solid fa-bullhorn"></i> Notices & Holidays
@@ -86,9 +273,6 @@
         </button>
         <button onclick="switchTab('billing')" id="tabBtn_billing" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-file-invoice-dollar"></i> Course Billing
-        </button>
-        <button onclick="switchTab('payroll')" id="tabBtn_payroll" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
-          <i class="fa-solid fa-money-check-dollar"></i> Faculty Payslips
         </button>
         <button onclick="switchTab('expenses')" id="tabBtn_expenses" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-wallet"></i> Company & Marketing Expenses
@@ -132,21 +316,244 @@
         </div>
       </div>
 
+      <!-- Animated Live Classroom Story Stage (Inspired by 21ar/open-ui 1934970719 & 1782833425 + MotionSites) -->
+      <section id="classroomStorySection" aria-label="Interactive Classroom Story" class="story-card-shell bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
+        <!-- Anchored Header & Progress Track (1934970719) -->
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0" style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;">
+              <svg width="20" height="20" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 20h20"/><path d="M4 20V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14"/><path d="M9 20v-6h6v6"/>
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Classroom Story Stage</h2>
+                <span id="storyChapterCounter" class="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">01 / 05</span>
+                <span id="storyModeBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Live Sync Ready</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">Biometric gate punches fill classroom desks automatically in First-In, First-Out (FIFO) arrival order with live parent sync.</p>
+            </div>
+          </div>
+
+          <!-- Scenario Quick-Play & Reduced Motion Controls -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" onclick="triggerStoryScenario('entry')" class="story-ctrl-btn min-h-[38px] px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold transition">Student Entry</button>
+            <button type="button" onclick="triggerStoryScenario('faculty')" class="story-ctrl-btn min-h-[38px] px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold transition">Faculty Class</button>
+            <button type="button" onclick="triggerStoryScenario('early_exit')" class="story-ctrl-btn min-h-[38px] px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold transition">Early Exit</button>
+            <button type="button" onclick="triggerStoryScenario('exit')" class="story-ctrl-btn min-h-[38px] px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[11px] font-bold transition">Check-Out</button>
+            <button
+              type="button"
+              id="btnStoryReduceMotion"
+              aria-pressed="false"
+              onclick="toggleStoryReducedMotion()"
+              class="story-ctrl-btn min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[11px] font-bold transition"
+            >
+              Reduce Motion: Off
+            </button>
+          </div>
+        </div>
+
+        <!-- Anchored Top Story Progress Bar -->
+        <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
+          <div id="storyProgressFill" class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: 20%;"></div>
+        </div>
+
+        <!-- Anchored Spatial Classroom Stage (Keyboard focusable + Touch swipeable) -->
+        <div
+          id="classroomStoryStage"
+          tabindex="0"
+          role="region"
+          aria-roledescription="interactive story stage"
+          aria-label="Animated FIFO classroom arrival and seating story. Use left and right arrow keys or swipe to switch scenes, Space to play or pause."
+          class="story-stage-viewport p-4 sm:p-5 min-h-[310px] sm:min-h-[290px] flex flex-col justify-between gap-4"
+        >
+          <!-- Anchored Classroom Architecture Row: Chalkboard + Teacher Spot + Parent Alert Banner -->
+          <div class="flex flex-wrap items-center justify-between gap-3 z-10">
+            <div class="flex items-center gap-2.5 bg-slate-900 text-white px-3.5 py-2 rounded-xl border border-slate-700 shadow-sm">
+              <span id="storyBoardDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <div>
+                <p id="storyBoardTitle" class="text-[11px] font-bold tracking-wide text-slate-100">Front Whiteboard • Period 01</p>
+                <p id="storyBoardSub" class="text-[10px] text-slate-300 font-mono">Waiting for punch or scene selection</p>
+              </div>
+            </div>
+
+            <!-- Parent Notification Toast (Appears in Scene 04 / Live Sync) -->
+            <div id="storyParentToast" class="opacity-0 translate-y-1 transition-all duration-300 flex items-center gap-2 bg-white border border-indigo-200 px-3 py-1.5 rounded-xl shadow-sm">
+              <span class="w-2 h-2 rounded-full bg-indigo-600"></span>
+              <span id="storyParentToastText" class="text-[11px] font-bold text-slate-800">Parent Mobile Alert Sent</span>
+            </div>
+          </div>
+
+          <!-- Anchored Coordinates Canvas: Biometric Gate (Left) + Walk Path + 6 Desk Map (Right, 1782833425 Pattern) -->
+          <div id="storyRoomGrid" class="story-room-grid relative grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+            <!-- Biometric Scanner Gate (Left Anchor) -->
+            <div class="md:col-span-3 flex items-center gap-3">
+              <div id="storyGateUnit" class="relative w-16 h-24 rounded-2xl bg-white border-2 border-slate-300 flex flex-col items-center justify-center shadow-sm transition-colors duration-300 shrink-0" style="width:64px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+                <div id="storyGateRing" class="hidden absolute -top-2 -right-2 w-7 h-7 rounded-full border-2 border-emerald-400 story-gate-ring pointer-events-none" style="width:28px;height:28px;"></div>
+                <span id="storyGateLed" class="w-3 h-3 rounded-full bg-slate-300 mb-1.5 transition-colors"></span>
+                <svg width="24" height="24" class="w-6 h-6 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 0 0 8 11a4 4 0 1 1 8 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0 0 15.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 0 0 8 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4"/>
+                </svg>
+                <span class="text-[9px] font-black uppercase tracking-wider text-slate-500 mt-1">RS9N Gate</span>
+              </div>
+              <div class="hidden sm:flex items-center gap-1.5" aria-hidden="true">
+                <span id="storyStepDot1" class="story-footstep w-2 h-2 rounded-full bg-indigo-400 opacity-30"></span>
+                <span id="storyStepDot2" class="story-footstep w-2 h-2 rounded-full bg-indigo-400 opacity-30"></span>
+                <span id="storyStepDot3" class="story-footstep w-2 h-2 rounded-full bg-indigo-400 opacity-30"></span>
+              </div>
+            </div>
+
+            <!-- Automated FIFO 6-Desk Spatial Classroom Map (No Manual Selection) -->
+            <div class="md:col-span-9 story-desk-grid grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3" role="group" aria-label="Automated FIFO classroom desks 1 to 6">
+              <div data-desk="1" class="story-desk-btn rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-left">
+                <span class="story-seat-pill px-2 py-0.5 rounded-full bg-slate-900 text-white text-[9px] font-black tracking-wide shadow">Seated</span>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] font-mono font-bold text-slate-400">DESK 01 • FIFO #1</span>
+                  <span class="story-desk-dot w-2 h-2 rounded-full bg-slate-200"></span>
+                </div>
+                <p class="story-desk-name text-xs font-bold text-slate-800 truncate mt-1">Open FIFO Slot</p>
+                <p class="story-desk-meta text-[10px] text-slate-400 truncate">First-In Seat #1</p>
+              </div>
+              <div data-desk="2" class="story-desk-btn rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-left">
+                <span class="story-seat-pill px-2 py-0.5 rounded-full bg-slate-900 text-white text-[9px] font-black tracking-wide shadow">Seated</span>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] font-mono font-bold text-slate-400">DESK 02 • FIFO #2</span>
+                  <span class="story-desk-dot w-2 h-2 rounded-full bg-slate-200"></span>
+                </div>
+                <p class="story-desk-name text-xs font-bold text-slate-800 truncate mt-1">Open FIFO Slot</p>
+                <p class="story-desk-meta text-[10px] text-slate-400 truncate">First-In Seat #2</p>
+              </div>
+              <div data-desk="3" class="story-desk-btn rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-left">
+                <span class="story-seat-pill px-2 py-0.5 rounded-full bg-slate-900 text-white text-[9px] font-black tracking-wide shadow">Seated</span>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] font-mono font-bold text-slate-400">DESK 03 • FIFO #3</span>
+                  <span class="story-desk-dot w-2 h-2 rounded-full bg-slate-200"></span>
+                </div>
+                <p class="story-desk-name text-xs font-bold text-slate-800 truncate mt-1">Open FIFO Slot</p>
+                <p class="story-desk-meta text-[10px] text-slate-400 truncate">First-In Seat #3</p>
+              </div>
+              <div data-desk="4" class="story-desk-btn rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-left">
+                <span class="story-seat-pill px-2 py-0.5 rounded-full bg-slate-900 text-white text-[9px] font-black tracking-wide shadow">Seated</span>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] font-mono font-bold text-slate-400">DESK 04 • FIFO #4</span>
+                  <span class="story-desk-dot w-2 h-2 rounded-full bg-slate-200"></span>
+                </div>
+                <p class="story-desk-name text-xs font-bold text-slate-800 truncate mt-1">Open FIFO Slot</p>
+                <p class="story-desk-meta text-[10px] text-slate-400 truncate">First-In Seat #4</p>
+              </div>
+              <div data-desk="5" class="story-desk-btn rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-left">
+                <span class="story-seat-pill px-2 py-0.5 rounded-full bg-slate-900 text-white text-[9px] font-black tracking-wide shadow">Seated</span>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] font-mono font-bold text-slate-400">DESK 05 • FIFO #5</span>
+                  <span class="story-desk-dot w-2 h-2 rounded-full bg-slate-200"></span>
+                </div>
+                <p class="story-desk-name text-xs font-bold text-slate-800 truncate mt-1">Open FIFO Slot</p>
+                <p class="story-desk-meta text-[10px] text-slate-400 truncate">First-In Seat #5</p>
+              </div>
+              <div data-desk="6" class="story-desk-btn rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-left">
+                <span class="story-seat-pill px-2 py-0.5 rounded-full bg-slate-900 text-white text-[9px] font-black tracking-wide shadow">Seated</span>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] font-mono font-bold text-slate-400">DESK 06 • FIFO #6</span>
+                  <span class="story-desk-dot w-2 h-2 rounded-full bg-slate-200"></span>
+                </div>
+                <p class="story-desk-name text-xs font-bold text-slate-800 truncate mt-1">Open FIFO Slot</p>
+                <p class="story-desk-meta text-[10px] text-slate-400 truncate">First-In Seat #6</p>
+              </div>
+            </div>
+
+            <!-- Animated Student / Faculty Actor (1934970719 Speech Bubble + Character Travel) -->
+            <div id="storyActor" class="story-actor" aria-hidden="true">
+              <div id="storySpeechBubble" class="story-speech px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-300 text-slate-900 text-[10px] font-extrabold shadow-md">
+                Scanning ID...
+              </div>
+              <svg width="56" height="64" class="story-actor-svg w-14 h-16 mx-auto drop-shadow" viewBox="0 0 64 76" fill="none">
+                <!-- Backpack -->
+                <rect x="11" y="30" width="12" height="20" rx="5" fill="#312E81"/>
+                <!-- Head -->
+                <circle cx="32" cy="18" r="11" fill="#FDE68A" stroke="#0F172A" stroke-width="2"/>
+                <!-- Eyes / Smile -->
+                <circle cx="28.5" cy="17" r="1.6" fill="#0F172A"/>
+                <circle cx="35.5" cy="17" r="1.6" fill="#0F172A"/>
+                <path id="storyActorSmile" d="M28.5 22c2 2 5 2 7 0" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+                <!-- Torso (Indigo uniform / Teacher blazer) -->
+                <rect id="storyActorTorso" x="20" y="29" width="24" height="23" rx="8" fill="#4F46E5" stroke="#0F172A" stroke-width="2"/>
+                <!-- Open Notebook (shown when seated) -->
+                <g id="storyActorBook" opacity="0">
+                  <rect x="21" y="37" width="22" height="12" rx="2" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.6"/>
+                  <line x1="32" y1="37" x2="32" y2="49" stroke="#64748B" stroke-width="1.5"/>
+                </g>
+                <!-- Legs -->
+                <g class="story-actor-legs">
+                  <rect x="23" y="51" width="7" height="16" rx="3.5" fill="#1E293B"/>
+                  <rect x="34" y="51" width="7" height="16" rx="3.5" fill="#1E293B"/>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Settled Story Narrative Bar (Fixed min-height prevents CLS) -->
+          <div class="bg-white/90 border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 z-10 min-h-[54px]">
+            <div class="min-w-0 flex-1">
+              <p id="storyNarrativeTitle" class="text-xs font-extrabold text-slate-900">Gate Arrival &amp; Biometric Verification</p>
+              <p id="storyNarrativeDesc" class="text-[11px] text-slate-600">Student steps up to the RS9N gate; fingerprint or card match verifies enrollment.</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="btnStoryPrev" onclick="stepStoryChapter(-1)" class="story-ctrl-btn min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition">Prev</button>
+              <button type="button" id="btnStoryPlay" aria-pressed="false" onclick="toggleStoryAutoPlay()" class="story-ctrl-btn min-h-[40px] px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition">Play Story</button>
+              <button type="button" id="btnStoryNext" onclick="stepStoryChapter(1)" class="story-ctrl-btn min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition">Next</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chapter Tab Strip (Roving tabindex for Keyboard Arrow navigation) -->
+        <div id="storyChapterTabs" role="tablist" aria-label="Classroom Story Chapters" class="flex flex-wrap gap-2">
+          <button type="button" role="tab" data-chapter="0" aria-selected="true" tabindex="0" onclick="goToStoryChapter(0)" class="story-tab-btn min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border bg-indigo-600 text-white border-indigo-600 transition">01 · Gate Scan</button>
+          <button type="button" role="tab" data-chapter="1" aria-selected="false" tabindex="-1" onclick="goToStoryChapter(1)" class="story-tab-btn min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 transition">02 · Enter Class</button>
+          <button type="button" role="tab" data-chapter="2" aria-selected="false" tabindex="-1" onclick="goToStoryChapter(2)" class="story-tab-btn min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 transition">03 · Sit at Desk</button>
+          <button type="button" role="tab" data-chapter="3" aria-selected="false" tabindex="-1" onclick="goToStoryChapter(3)" class="story-tab-btn min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 transition">04 · Board &amp; Parent Alert</button>
+          <button type="button" role="tab" data-chapter="4" aria-selected="false" tabindex="-1" onclick="goToStoryChapter(4)" class="story-tab-btn min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300 transition">05 · Early Exit / Dismissal</button>
+        </div>
+
+        <p id="storyLiveRegion" class="sr-only" aria-live="polite"></p>
+      </section>
+
       <!-- Live Biometric Stream & Quick Actions -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
         
         <!-- Live Punch Stream (8 cols) -->
         <div class="lg:col-span-8 bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-          <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-slate-100 pb-3">
             <div class="flex items-center gap-2">
               <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
               <h3 class="text-base font-bold text-slate-800">Live Biometric Attendance Feed</h3>
+              <span id="livePunchesRangeLabel" class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg"></span>
             </div>
-            <span class="text-xs text-slate-400"><i class="fa-solid fa-clock"></i> Updates every 5s</span>
+            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+              <input type="date" id="livePunchSince" onchange="resetLivePunchWindowAndFetch()" title="From date" class="px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-700" />
+              <span class="text-slate-400">–</span>
+              <input type="date" id="livePunchUntil" onchange="resetLivePunchWindowAndFetch()" title="To date" class="px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-700" />
+              <button type="button" id="btnClearPunchDates" onclick="clearLivePunchDates()" class="hidden px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">Clear</button>
+              <span class="text-xs text-slate-400 ml-1"><i class="fa-solid fa-clock"></i> Updates every 5s</span>
+            </div>
           </div>
 
           <div id="livePunchesList" class="space-y-3 max-h-[460px] overflow-y-auto custom-scrollbar pr-1">
             <p class="text-xs text-slate-400 text-center py-8">Waiting for biometric punch scans...</p>
+          </div>
+          <div id="livePunchesFooter" class="hidden pt-3 mt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span id="livePunchesFooterInfo" class="text-slate-500 font-semibold"></span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="btnPunchLiveP1" onclick="goToLivePunchPage(1)" class="hidden px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold transition">
+                Live (P1)
+              </button>
+              <button type="button" id="btnPunchPrev" onclick="goToLivePunchPage(livePunchPage - 1)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 font-bold transition">
+                ‹ Newer
+              </button>
+              <button type="button" id="btnPunchNext" onclick="goToLivePunchPage(livePunchPage + 1)" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-40 text-indigo-700 font-bold transition">
+                Older ›
+              </button>
+            </div>
           </div>
         </div>
 
@@ -192,8 +599,18 @@
     </div>
 
     <!-- ================= TAB 2: STUDENTS DIRECTORY ================= -->
+    <!-- ================= TAB 2: UNIFIED STUDENTS & BATCHES ================= -->
     <div id="section_students" class="hidden space-y-6">
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+      <div class="inline-flex bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm gap-1">
+        <button type="button" id="subBtn_st_dir" onclick="switchStudentSubTab('directory')" class="px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition">
+          <i class="fa-solid fa-user-graduate mr-1"></i> Students Directory
+        </button>
+        <button type="button" id="subBtn_st_classes" onclick="switchStudentSubTab('classes')" class="px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition">
+          <i class="fa-solid fa-layer-group mr-1"></i> Classes / Batches
+        </button>
+      </div>
+
+      <div id="section_students_inner" class="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <!-- Enroll Student Form (4 cols) -->
         <div class="lg:col-span-4">
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sticky top-28">
@@ -290,7 +707,7 @@
               <input
                 type="text"
                 id="searchBox"
-                onkeyup="filterStudents()"
+                oninput="debouncedFilterStudents()"
                 placeholder="Search by name, ID or mobile..."
                 class="px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 w-64"
               />
@@ -319,9 +736,8 @@
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- ================= TAB: CLASS / BATCH MANAGEMENT ================= -->
+    <!-- ================= SUB-VIEW: CLASS / BATCH MANAGEMENT ================= -->
     <div id="section_classes" class="hidden space-y-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div class="lg:col-span-4">
@@ -364,10 +780,20 @@
         </div>
       </div>
     </div>
+    </div>
 
-    <!-- ================= TAB 3: FACULTY MEMBERS ================= -->
+    <!-- ================= TAB 3: UNIFIED FACULTY & PAYSLIPS ================= -->
     <div id="section_teachers" class="hidden space-y-6">
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+      <div class="inline-flex bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm gap-1">
+        <button type="button" id="subBtn_fac_dir" onclick="switchFacultySubTab('directory')" class="px-4 py-2 rounded-xl text-xs font-extrabold bg-purple-600 text-white shadow-sm transition">
+          <i class="fa-solid fa-chalkboard-user mr-1"></i> Faculty Directory
+        </button>
+        <button type="button" id="subBtn_fac_pay" onclick="switchFacultySubTab('payslips')" class="px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition">
+          <i class="fa-solid fa-money-check-dollar mr-1"></i> Faculty Payslips &amp; Salary
+        </button>
+      </div>
+
+      <div id="section_teachers_inner" class="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <!-- Add Teacher Form (4 cols — Payroll Admin Only) -->
         <div class="lg:col-span-4">
           <div id="teachersAdminNotice" class="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3 mb-4">
@@ -542,6 +968,136 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= SUB-VIEW: FACULTY PAYSLIPS (SUPER ADMIN PAYROLL LOCKED) ================= -->
+      <div id="section_payroll" class="hidden space-y-6">
+        <div id="payrollAuthNotice" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
+          <i class="fa-solid fa-user-shield text-3xl text-amber-600"></i>
+          <h3 class="text-base font-bold text-slate-900">Teacher Verification Required</h3>
+          <p class="text-xs text-slate-600 max-w-md mx-auto">Verify your teacher account (Super Admin-assigned teacher uses OTP/Authenticator to unlock Payslip generation).</p>
+          <button onclick="openFinanceAuthModal()" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs shadow transition">
+            Verify / Enter OTP
+          </button>
+        </div>
+
+        <div id="payrollContent" class="hidden space-y-6">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div id="payrollRoleBadge" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">--</div>
+              <div class="text-xs text-slate-600">
+                Total Payroll: <strong id="payStatTotal" class="text-slate-900">₹0</strong> • Paid: <strong id="payStatPaid" class="text-emerald-600">₹0</strong> • Pending: <strong id="payStatPending" class="text-rose-600">₹0</strong>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="payrollMonthFilter" type="month" onchange="fetchFacultyPayslips()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs" />
+              <button onclick="openFinanceAuthModal()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Switch User</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div id="payrollGenerateBox" class="lg:col-span-5 hidden">
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                <h3 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+                  <i class="fa-solid fa-money-check-dollar text-emerald-600"></i> Generate Faculty Payslip
+                </h3>
+                <p class="text-xs text-slate-500 mb-4">Authorized exclusively for Super Admin-assigned teacher.</p>
+                <form onsubmit="handleGeneratePayslip(event)" class="space-y-3">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Faculty Member *</label>
+                    <select id="pay_teacher_id" required onchange="onPayrollTeacherChange()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"></select>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Pay Month *</label>
+                      <input id="pay_month" type="month" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Payment Date</label>
+                      <input id="pay_date" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Basic Salary (₹) *</label>
+                      <input id="pay_base" type="number" min="0" step="0.01" required placeholder="25000" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">HRA (₹)</label>
+                      <input id="pay_hra" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Allowances (₹)</label>
+                      <input id="pay_allowances" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Bonus (₹)</label>
+                      <input id="pay_bonus" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">TDS (₹)</label>
+                      <input id="pay_tds" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Other Ded. (₹)</label>
+                      <input id="pay_other_ded" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Status</label>
+                      <select id="pay_status" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-bold">
+                        <option value="PAID">PAID</option>
+                        <option value="PENDING">PENDING</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Method</label>
+                      <select id="pay_method" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white">
+                        <option value="Bank Transfer">Bank Transfer</option>
+                        <option value="UPI">UPI</option>
+                        <option value="Cash">Cash</option>
+                        <option value="Cheque">Cheque</option>
+                      </select>
+                    </div>
+                  </div>
+                  <input id="pay_notes" type="text" placeholder="Remarks / Notes (optional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">
+                    <i class="fa-solid fa-file-invoice mr-1"></i> Issue Faculty Payslip
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <div id="payrollListColumn" class="lg:col-span-7 space-y-6">
+              <div id="payrollFacultyRosterCard" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                  <div>
+                    <h3 class="text-sm font-bold text-slate-800">All Faculties &amp; Predefined Salary</h3>
+                    <p class="text-[11px] text-slate-500">One-click Mark Paid &amp; Generate Payslip (appears immediately in that teacher's account)</p>
+                  </div>
+                </div>
+                <div id="payrollFacultyRosterList" class="p-4 space-y-2.5 max-h-[340px] overflow-y-auto custom-scrollbar"></div>
+              </div>
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                  <div>
+                    <h3 class="text-sm font-bold text-slate-800">Faculty Payslips History</h3>
+                    <p id="payrollListHint" class="text-[11px] text-slate-500">Track issued salary slips</p>
+                  </div>
+                  <button onclick="fetchFacultyPayslips()" class="text-xs text-emerald-600 font-bold hover:underline">
+                    <i class="fa-solid fa-rotate-right"></i> Refresh
+                  </button>
+                </div>
+                <div id="facultyPayslipsList" class="p-4 space-y-3 max-h-[620px] overflow-y-auto custom-scrollbar">
+                  <p class="text-xs text-slate-400 text-center py-6">Loading payslips...</p>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -942,7 +1498,33 @@
         </div>
 
         <!-- Tests List & Grading Action (8 cols) -->
-        <div class="lg:col-span-8">
+        <div class="lg:col-span-8 space-y-6">
+          <!-- Batch-Wise Cumulative Test Score & Excel Export -->
+          <div class="bg-white rounded-2xl shadow-sm border border-indigo-200 overflow-hidden">
+            <div class="p-5 border-b border-indigo-100 bg-gradient-to-r from-indigo-50/80 to-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <i class="fa-solid fa-file-excel text-emerald-600"></i> Cumulative Test Score (Batch-Wise)
+                </h3>
+                <p class="text-xs text-slate-600">Compile every test taken by all students in a class/batch and export a formatted Excel workbook.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <select id="batchCumSelect" onchange="fetchBatchCumulativeWeb()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-bold">
+                  <option value="All">All Classes</option>
+                </select>
+                <button type="button" onclick="fetchBatchCumulativeWeb()" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition">
+                  Compile
+                </button>
+                <button type="button" onclick="exportBatchCumulativeExcelWeb()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+                  <i class="fa-solid fa-download"></i> Export Excel (.xlsx)
+                </button>
+              </div>
+            </div>
+            <div id="batchCumPreviewBox" class="p-4">
+              <p class="text-xs text-slate-400 text-center py-4">Select a class/batch or click Compile to view student cumulative rankings and download Excel.</p>
+            </div>
+          </div>
+
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div class="p-5 border-b border-slate-100 flex justify-between items-center">
               <div>
@@ -1048,6 +1630,7 @@
                     <select id="bill_mode" onchange="toggleBillingModeFields()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-bold">
                       <option value="FULL">Full Payment at Admission</option>
                       <option value="INSTALLMENT">Installments</option>
+                      <option value="MONTHLY">Monthly Payment System</option>
                     </select>
                   </div>
                   <div>
@@ -1061,43 +1644,66 @@
                   </div>
                 </div>
 
-                <div id="billInstallmentBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
-                  <div class="grid grid-cols-2 gap-2">
-                    <div>
-                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Installment Split (% Division)</label>
-                      <select id="bill_split_preset" onchange="onBillingSplitPresetChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 text-xs bg-white font-bold text-indigo-800">
-                        <option value="AUTO">Smart Preset (50-50 / 50-25-25 / 25×4)</option>
-                        <option value="50_50">2 Installments: 50% + 50%</option>
-                        <option value="50_25_25">3 Installments: 50% + 25% + 25%</option>
-                        <option value="25_25_25_25">4 Installments: 25% + 25% + 25% + 25%</option>
-                        <option value="60_40">2 Installments: 60% + 40%</option>
-                        <option value="40_30_30">3 Installments: 40% + 30% + 30%</option>
-                        <option value="EQUAL">Equal % Split</option>
-                        <option value="CUSTOM">Custom % Per Installment</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Installment Frequency</label>
-                      <select id="bill_frequency" onchange="onBillingFrequencyChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold">
-                        <option value="MONTHLY">Monthly (Every 1 Month)</option>
-                        <option value="QUARTERLY">Quarterly (Every 3 Months)</option>
-                        <option value="TRI_ANNUALLY">Tri-Annually (Every 4 Months)</option>
-                        <option value="BI_ANNUALLY">Bi-Annually (Every 6 Months)</option>
-                      </select>
-                    </div>
+                <div id="billMonthlyBar" class="hidden bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-extrabold text-indigo-800 uppercase">Monthly Payment System</span>
+                    <span id="billMonthlyRateBadge" class="text-[11px] font-black text-indigo-700">₹0 / mo</span>
                   </div>
                   <div class="grid grid-cols-3 gap-2">
                     <div>
-                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">No. Installments</label>
-                      <input id="bill_split_count" type="number" min="1" max="24" value="3" onchange="onBillingSplitCountChange()" oninput="onBillingSplitCountChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-bold" />
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">No. of Months</label>
+                      <input id="bill_monthly_months" type="number" min="1" max="36" value="6" oninput="onMonthlyConfigChange('months')" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 text-xs bg-white font-bold" />
                     </div>
                     <div>
-                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">2nd Installment Date</label>
-                      <input id="bill_first_due" type="date" onchange="refreshBillSplitPreview()" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Monthly Fee (₹)</label>
+                      <input id="bill_monthly_fee" type="number" min="0" step="0.01" placeholder="5000" oninput="onMonthlyConfigChange('fee')" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 text-xs bg-white font-bold text-indigo-700" />
                     </div>
                     <div>
-                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Extra Upfront (₹)</label>
-                      <input id="bill_down_payment" type="number" min="0" step="0.01" value="0" oninput="refreshBillSplitPreview()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                      <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Cycle Start Date</label>
+                      <input id="bill_monthly_start" type="date" onchange="refreshBillSplitPreview()" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                    </div>
+                  </div>
+                </div>
+
+                <div id="billInstallmentBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                  <div id="billInstallmentControls" class="space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Installment Split (% Division)</label>
+                        <select id="bill_split_preset" onchange="onBillingSplitPresetChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 text-xs bg-white font-bold text-indigo-800">
+                          <option value="AUTO">Smart Preset (50-50 / 50-25-25 / 25×4)</option>
+                          <option value="50_50">2 Installments: 50% + 50%</option>
+                          <option value="50_25_25">3 Installments: 50% + 25% + 25%</option>
+                          <option value="25_25_25_25">4 Installments: 25% + 25% + 25% + 25%</option>
+                          <option value="60_40">2 Installments: 60% + 40%</option>
+                          <option value="40_30_30">3 Installments: 40% + 30% + 30%</option>
+                          <option value="EQUAL">Equal % Split</option>
+                          <option value="CUSTOM">Custom % Per Installment</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Installment Frequency</label>
+                        <select id="bill_frequency" onchange="onBillingFrequencyChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-semibold">
+                          <option value="MONTHLY">Monthly (Every 1 Month)</option>
+                          <option value="QUARTERLY">Quarterly (Every 3 Months)</option>
+                          <option value="TRI_ANNUALLY">Tri-Annually (Every 4 Months)</option>
+                          <option value="BI_ANNUALLY">Bi-Annually (Every 6 Months)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">No. Installments</label>
+                        <input id="bill_split_count" type="number" min="1" max="24" value="3" onchange="onBillingSplitCountChange()" oninput="onBillingSplitCountChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-bold" />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">2nd Installment Date</label>
+                        <input id="bill_first_due" type="date" onchange="refreshBillSplitPreview()" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Extra Upfront (₹)</label>
+                        <input id="bill_down_payment" type="number" min="0" step="0.01" value="0" oninput="refreshBillSplitPreview()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" />
+                      </div>
                     </div>
                   </div>
                   <label class="flex items-center gap-2 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 cursor-pointer">
@@ -1133,136 +1739,6 @@
               </div>
               <div id="billingPlansList" class="p-4 space-y-4 max-h-[680px] overflow-y-auto custom-scrollbar">
                 <p class="text-xs text-slate-400 text-center py-6">Loading billing plans...</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ================= TAB 8: FACULTY PAYSLIPS (SUPER ADMIN PAYROLL LOCKED) ================= -->
-    <div id="section_payroll" class="hidden space-y-6">
-      <div id="payrollAuthNotice" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
-        <i class="fa-solid fa-user-shield text-3xl text-amber-600"></i>
-        <h3 class="text-base font-bold text-slate-900">Teacher Verification Required</h3>
-        <p class="text-xs text-slate-600 max-w-md mx-auto">Verify your teacher account (Super Admin-assigned teacher uses OTP/Authenticator to unlock Payslip generation).</p>
-        <button onclick="openFinanceAuthModal()" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs shadow transition">
-          Verify / Enter OTP
-        </button>
-      </div>
-
-      <div id="payrollContent" class="hidden space-y-6">
-        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
-            <div id="payrollRoleBadge" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">--</div>
-            <div class="text-xs text-slate-600">
-              Total Payroll: <strong id="payStatTotal" class="text-slate-900">₹0</strong> • Paid: <strong id="payStatPaid" class="text-emerald-600">₹0</strong> • Pending: <strong id="payStatPending" class="text-rose-600">₹0</strong>
-            </div>
-          </div>
-          <div class="flex items-center gap-2">
-            <input id="payrollMonthFilter" type="month" onchange="fetchFacultyPayslips()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs" />
-            <button onclick="openFinanceAuthModal()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Switch User</button>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div id="payrollGenerateBox" class="lg:col-span-5 hidden">
-            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-              <h3 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
-                <i class="fa-solid fa-money-check-dollar text-emerald-600"></i> Generate Faculty Payslip
-              </h3>
-              <p class="text-xs text-slate-500 mb-4">Authorized exclusively for Super Admin-assigned teacher.</p>
-              <form onsubmit="handleGeneratePayslip(event)" class="space-y-3">
-                <div>
-                  <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Faculty Member *</label>
-                  <select id="pay_teacher_id" required onchange="onPayrollTeacherChange()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"></select>
-                </div>
-                <div class="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Pay Month *</label>
-                    <input id="pay_month" type="month" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Payment Date</label>
-                    <input id="pay_date" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-                  </div>
-                </div>
-                <div class="grid grid-cols-3 gap-2">
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Basic Salary (₹) *</label>
-                    <input id="pay_base" type="number" min="0" step="0.01" required placeholder="25000" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">HRA (₹)</label>
-                    <input id="pay_hra" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Allowances (₹)</label>
-                    <input id="pay_allowances" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
-                  </div>
-                </div>
-                <div class="grid grid-cols-3 gap-2">
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Bonus (₹)</label>
-                    <input id="pay_bonus" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">TDS (₹)</label>
-                    <input id="pay_tds" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Other Ded. (₹)</label>
-                    <input id="pay_other_ded" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs" />
-                  </div>
-                </div>
-                <div class="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Status</label>
-                    <select id="pay_status" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-bold">
-                      <option value="PAID">PAID</option>
-                      <option value="PENDING">PENDING</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Method</label>
-                    <select id="pay_method" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white">
-                      <option value="Bank Transfer">Bank Transfer</option>
-                      <option value="UPI">UPI</option>
-                      <option value="Cash">Cash</option>
-                      <option value="Cheque">Cheque</option>
-                    </select>
-                  </div>
-                </div>
-                <input id="pay_notes" type="text" placeholder="Remarks / Notes (optional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-                <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">
-                  <i class="fa-solid fa-file-invoice mr-1"></i> Issue Faculty Payslip
-                </button>
-              </form>
-            </div>
-          </div>
-
-          <div id="payrollListColumn" class="lg:col-span-7 space-y-6">
-            <div id="payrollFacultyRosterCard" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-              <div class="p-4 border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <h3 class="text-sm font-bold text-slate-800">All Faculties &amp; Predefined Salary</h3>
-                  <p class="text-[11px] text-slate-500">One-click Mark Paid &amp; Generate Payslip (appears immediately in that teacher's account)</p>
-                </div>
-              </div>
-              <div id="payrollFacultyRosterList" class="p-4 space-y-2.5 max-h-[340px] overflow-y-auto custom-scrollbar"></div>
-            </div>
-            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-              <div class="p-4 border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <h3 class="text-sm font-bold text-slate-800">Faculty Payslips History</h3>
-                  <p id="payrollListHint" class="text-[11px] text-slate-500">Track issued salary slips</p>
-                </div>
-                <button onclick="fetchFacultyPayslips()" class="text-xs text-emerald-600 font-bold hover:underline">
-                  <i class="fa-solid fa-rotate-right"></i> Refresh
-                </button>
-              </div>
-              <div id="facultyPayslipsList" class="p-4 space-y-3 max-h-[620px] overflow-y-auto custom-scrollbar">
-                <p class="text-xs text-slate-400 text-center py-6">Loading payslips...</p>
               </div>
             </div>
           </div>
@@ -1371,6 +1847,16 @@
       </div>
 
       <div id="enquiriesContent" class="hidden space-y-6">
+        <div class="inline-flex bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm gap-1">
+          <button type="button" id="subBtn_enq_leads" onclick="switchEnqSubTab('leads')" class="px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition">
+            <i class="fa-solid fa-headset mr-1"></i> Leads &amp; Response Tracking
+          </button>
+          <button type="button" id="subBtn_enq_bulk" onclick="switchEnqSubTab('bulk')" class="px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition">
+            <i class="fa-solid fa-box-archive mr-1"></i> Bulk Entry Vault (Excel / PDF / Photo)
+          </button>
+        </div>
+
+        <div id="enqLeadsPanel" class="space-y-6">
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
             <p class="text-[11px] font-bold text-slate-500 uppercase">Total Leads</p>
@@ -1458,7 +1944,7 @@
             <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
               <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2 flex-1">
-                  <input id="enqSearchInput" type="text" placeholder="Search name, mobile, class..." oninput="renderEnquiriesTable()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs w-48" />
+                  <input id="enqSearchInput" type="text" placeholder="Search name, mobile, class..." oninput="debouncedRenderEnquiries()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs w-48" />
                   <select id="enqFilterStatus" onchange="fetchEnquiries()" class="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white">
                     <option value="ALL">All Statuses</option>
                     <option value="New">New</option>
@@ -1497,6 +1983,87 @@
                     <tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">Loading enquiries...</td></tr>
                   </tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        </div><!-- end enqLeadsPanel -->
+
+        <!-- BULK ENTRY VAULT PANEL -->
+        <div id="enqBulkPanel" class="hidden space-y-6">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <p class="text-[11px] font-bold text-slate-500 uppercase">Vault Files</p>
+              <h3 id="bulkStatCount" class="text-xl font-black text-slate-900 mt-1">0</h3>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <p class="text-[11px] font-bold text-slate-500 uppercase">Original Size</p>
+              <h3 id="bulkStatOrig" class="text-xl font-black text-slate-700 mt-1">0 KB</h3>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <p class="text-[11px] font-bold text-slate-500 uppercase">Compressed Stored</p>
+              <h3 id="bulkStatStored" class="text-xl font-black text-indigo-600 mt-1">0 KB</h3>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <p class="text-[11px] font-bold text-slate-500 uppercase">Storage &amp; Bandwidth Saved</p>
+              <h3 id="bulkStatSaved" class="text-xl font-black text-emerald-600 mt-1">0%</h3>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div class="lg:col-span-4">
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sticky top-28">
+                <h3 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+                  <i class="fa-solid fa-file-zipper text-indigo-600"></i> Upload Bulk Data
+                </h3>
+                <p class="text-xs text-slate-500 mb-4">
+                  Upload coaching or school bulk Excel sheets (.xlsx/.xls/.csv), PDFs, or scanned photos. Automatically compressed for minimal backend storage &amp; downloadable anytime.
+                </p>
+                <form onsubmit="handleUploadBulkFileWeb(event)" class="space-y-3">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Dataset Title</label>
+                    <input id="bulk_title" type="text" placeholder="e.g. Class 11 Admission Bulk Sheet" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Category</label>
+                    <select id="bulk_category" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold">
+                      <option value="Admission Bulk">Admission Bulk</option>
+                      <option value="Test Results">Test Results</option>
+                      <option value="Attendance Export">Attendance Export</option>
+                      <option value="Fee Ledger">Fee Ledger</option>
+                      <option value="Scanned Forms">Scanned Forms</option>
+                      <option value="General Archive">General Archive</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">File (Excel / CSV / PDF / Photo) *</label>
+                    <input id="bulk_file" type="file" required accept=".xlsx,.xls,.csv,.pdf,image/*" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Notes (Optional)</label>
+                    <textarea id="bulk_notes" rows="2" placeholder="Remarks or batch reference..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"></textarea>
+                  </div>
+                  <button type="submit" id="bulkSubmitBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">
+                    <i class="fa-solid fa-compress mr-1"></i> Compress &amp; Save to Vault
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <div class="lg:col-span-8">
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                  <div>
+                    <h3 class="text-base font-bold text-slate-800">Compressed Bulk Archive</h3>
+                    <p class="text-xs text-slate-500">Excel sheets, PDFs &amp; photos stored compressed — click Download to retrieve original format</p>
+                  </div>
+                  <button type="button" onclick="fetchBulkFilesWeb()" class="text-xs text-indigo-600 font-bold hover:underline">
+                    <i class="fa-solid fa-rotate-right"></i> Refresh
+                  </button>
+                </div>
+                <div id="bulkFilesListBody" class="p-4 space-y-3">
+                  <p class="text-xs text-slate-400 text-center py-6">Loading compressed vault...</p>
+                </div>
               </div>
             </div>
           </div>
@@ -1860,6 +2427,7 @@
 
     async function init() {
       document.getElementById('instituteCodeBadge').innerText = instituteCode.toUpperCase();
+      initClassroomStory();
 
       await Promise.all([
         fetchInstituteMeta(),
@@ -1874,33 +2442,118 @@
 
       setInterval(() => {
         if (document.visibilityState === 'visible') {
-          fetchLivePunches();
+          const hasDates = !!(document.getElementById('livePunchSince')?.value || document.getElementById('livePunchUntil')?.value);
+          if (livePunchPage === 1 && !hasDates) {
+            fetchLivePunches();
+          }
         }
       }, 10000);
     }
 
     // --- TAB SWITCHER ---
+    function switchStudentSubTab(sub) {
+      const isClasses = sub === 'classes';
+      const dirEl = document.getElementById('section_students_inner');
+      const clsEl = document.getElementById('section_classes');
+      const btnDir = document.getElementById('subBtn_st_dir');
+      const btnCls = document.getElementById('subBtn_st_classes');
+      if (dirEl) dirEl.classList.toggle('hidden', isClasses);
+      if (clsEl) clsEl.classList.toggle('hidden', !isClasses);
+      if (btnDir) {
+        btnDir.className = isClasses
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition';
+      }
+      if (btnCls) {
+        btnCls.className = isClasses
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition';
+      }
+      if (isClasses) fetchClasses();
+    }
+
+    function switchFacultySubTab(sub) {
+      const isPayslips = sub === 'payslips';
+      const dirEl = document.getElementById('section_teachers_inner');
+      const payEl = document.getElementById('section_payroll');
+      const btnDir = document.getElementById('subBtn_fac_dir');
+      const btnPay = document.getElementById('subBtn_fac_pay');
+      if (dirEl) dirEl.classList.toggle('hidden', isPayslips);
+      if (payEl) payEl.classList.toggle('hidden', !isPayslips);
+      if (btnDir) {
+        btnDir.className = isPayslips
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold bg-purple-600 text-white shadow-sm transition';
+      }
+      if (btnPay) {
+        btnPay.className = isPayslips
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 text-white shadow-sm transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition';
+      }
+      if (isPayslips) refreshFinanceTab('payroll');
+      else syncPayrollAdminAccess();
+    }
+
+    function switchEnqSubTab(sub) {
+      const isBulk = sub === 'bulk';
+      const leadsEl = document.getElementById('enqLeadsPanel');
+      const bulkEl = document.getElementById('enqBulkPanel');
+      const btnLeads = document.getElementById('subBtn_enq_leads');
+      const btnBulk = document.getElementById('subBtn_enq_bulk');
+      if (leadsEl) leadsEl.classList.toggle('hidden', isBulk);
+      if (bulkEl) bulkEl.classList.toggle('hidden', !isBulk);
+      if (btnLeads) {
+        btnLeads.className = isBulk
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition';
+      }
+      if (btnBulk) {
+        btnBulk.className = isBulk
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white shadow-sm transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition';
+      }
+      if (isBulk) fetchBulkFilesWeb();
+    }
+
     function switchTab(tabId) {
-      const tabs = ['overview', 'students', 'classes', 'teachers', 'announcements', 'timetable', 'tests', 'billing', 'payroll', 'expenses', 'enquiries'];
+      let resolvedTab = tabId;
+      let studentSub = null;
+      let facultySub = null;
+      if (tabId === 'classes') {
+        resolvedTab = 'students';
+        studentSub = 'classes';
+      } else if (tabId === 'payroll') {
+        resolvedTab = 'teachers';
+        facultySub = 'payslips';
+      }
+      const tabs = ['overview', 'students', 'teachers', 'announcements', 'timetable', 'tests', 'billing', 'expenses', 'enquiries'];
       tabs.forEach(t => {
         const sec = document.getElementById(`section_${t}`);
         const btn = document.getElementById(`tabBtn_${t}`);
         if (sec && btn) {
-          if (t === tabId) {
-            sec.classList.remove('hidden');
+          if (t === resolvedTab) {
+            sec.classList.remove('hidden', 'tab-panel-anim');
+            void sec.offsetWidth;
+            sec.classList.add('tab-panel-anim');
             btn.classList.add('border-white', 'text-white');
             btn.classList.remove('border-transparent', 'text-indigo-200');
           } else {
             sec.classList.add('hidden');
+            sec.classList.remove('tab-panel-anim');
             btn.classList.remove('border-white', 'text-white');
             btn.classList.add('border-transparent', 'text-indigo-200');
           }
         }
       });
-      if (['billing', 'payroll', 'expenses', 'enquiries'].includes(tabId)) {
-        refreshFinanceTab(tabId);
-      } else if (tabId === 'teachers') {
-        syncPayrollAdminAccess();
+      if (resolvedTab === 'students') {
+        switchStudentSubTab(studentSub || 'directory');
+      } else if (resolvedTab === 'teachers') {
+        switchFacultySubTab(facultySub || 'directory');
+      } else if (['billing', 'expenses', 'enquiries'].includes(resolvedTab)) {
+        refreshFinanceTab(resolvedTab);
+        if (resolvedTab === 'enquiries' && getTeacherSessionToken()) fetchBulkFilesWeb();
+      } else if (resolvedTab === 'tests') {
+        fetchBatchCumulativeWeb();
       }
     }
 
@@ -1981,7 +2634,7 @@
     function renderSlipBrandingHeaderHtml() {
       const m = instituteMeta || {};
       const logoHtml = (m.has_logo && m.logo_url)
-        ? `<img src="${API_BASE}${m.logo_url}" alt="Logo" class="w-11 h-11 object-contain rounded-lg bg-white border border-slate-200 p-0.5" />`
+        ? `<img src="${API_BASE}${m.logo_url}" alt="Logo" loading="lazy" decoding="async" class="w-11 h-11 object-contain rounded-lg bg-white border border-slate-200 p-0.5" />`
         : '';
       return `
         <div class="flex items-center gap-3 border-b border-slate-200 pb-2.5">
@@ -1996,13 +2649,24 @@
     }
 
     // --- STUDENTS ---
+    function renderSkeletonRows(cols = 5, rows = 3) {
+      return Array.from({ length: rows }, () =>
+        `<tr><td colspan="${cols}" class="px-5 py-3"><div class="h-9 rounded-xl skeleton-shimmer w-full"></div></td></tr>`
+      ).join('');
+    }
+
     async function fetchStudents() {
+      const tbody = document.getElementById('studentsTableBody');
+      if (tbody && studentsList.length === 0) {
+        tbody.innerHTML = renderSkeletonRows(5, 4);
+      }
       try {
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/students`);
         studentsList = await res.json();
         renderStudentsTable(studentsList);
         updateCounters();
         populateModalStudentsDropdown();
+        syncDesksFromStudents();
       } catch (err) {
         console.error('Error fetching students', err);
       }
@@ -2056,6 +2720,12 @@
       }).join('');
     }
 
+    let _portalStudentSearchTimer = null;
+    function debouncedFilterStudents() {
+      clearTimeout(_portalStudentSearchTimer);
+      _portalStudentSearchTimer = setTimeout(filterStudents, 220);
+    }
+
     function filterStudents() {
       const q = document.getElementById('searchBox').value.toLowerCase().trim();
       const filtered = studentsList.filter(s =>
@@ -2103,11 +2773,20 @@
 
     async function deleteStudent(studentId) {
       if (!confirm(`Permanently delete student #${studentId}?`)) return;
+      const snapshot = studentsList.slice();
+      // Optimistic removal so directory feels instant, with clean rollback on failure
+      studentsList = studentsList.filter(s => String(s.student_id) !== String(studentId));
+      renderStudentsTable(studentsList);
+      updateCounters();
       try {
-        await fetch(`${API_BASE}/api/institutes/${instituteCode}/students/${studentId}`, { method: 'DELETE' });
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/students/${studentId}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Delete rejected');
         await Promise.all([fetchStudents(), fetchClasses()]);
       } catch (err) {
-        alert('Error deleting student');
+        studentsList = snapshot;
+        renderStudentsTable(studentsList);
+        updateCounters();
+        alert('Error deleting student — restored directory view.');
       }
     }
 
@@ -2151,7 +2830,10 @@
 
     async function fetchTeachers() {
       try {
-        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/teachers`);
+        const tok = getTeacherSessionToken();
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/teachers`, {
+          headers: tok ? { 'X-Teacher-Token': tok } : {},
+        });
         teachersList = await res.json();
         await syncPayrollAdminAccess();
         populatePayrollTeachersDropdown();
@@ -2168,8 +2850,11 @@
         return;
       }
 
+      const tok = getTeacherSessionToken();
       tbody.innerHTML = list.map(t => {
-        const docUrl = t.address_doc_url ? `${API_BASE}${t.address_doc_url}` : '';
+        const docUrl = (currentTeacherIsPayrollAdmin && t.has_address_doc && t.address_doc_url)
+          ? `${API_BASE}${t.address_doc_url}?token=${encodeURIComponent(tok)}`
+          : '';
         return `
         <tr class="hover:bg-slate-50 transition">
           <td class="px-5 py-3.5">
@@ -2179,16 +2864,18 @@
               ${t.biometric_id ? `<span class="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-100 text-indigo-700">Bio #${escapeHtml(t.biometric_id)}</span>` : ''}
             </div>
             <div class="text-[11px] text-slate-500 mt-0.5">${t.address ? escapeHtml(t.address) : '<span class="text-slate-400 italic">No address added</span>'}</div>
-            ${docUrl ? `<a href="${docUrl}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 hover:underline mt-0.5"><i class="fa-solid fa-file-shield"></i> View Address Proof</a>` : ''}
+            ${docUrl ? `<a href="${docUrl}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-[10px] font-bold text-purple-700 hover:underline mt-0.5"><i class="fa-solid fa-file-shield"></i> View ID / Address Proof (Admin)</a>` : ''}
           </td>
           <td class="px-5 py-3.5">
             <div class="font-mono text-xs text-indigo-600 font-semibold">${escapeHtml(t.phone)}</div>
             <div class="text-[11px] text-slate-500">${escapeHtml(t.subject || 'All Subjects')}</div>
           </td>
           <td class="px-5 py-3.5 text-xs">
-            <div class="font-black text-emerald-700">Net: ₹${Number(t.net_salary || 0).toLocaleString()}</div>
-            <div class="text-[10px] text-slate-500">Basic ₹${Number(t.basic_salary || 0).toLocaleString()} • HRA ₹${Number(t.hra || 0).toLocaleString()}</div>
-            <div class="text-[10px] text-rose-600">TDS ₹${Number(t.tds_deduction || 0).toLocaleString()} • Ded ₹${Number(t.other_deductions || 0).toLocaleString()}</div>
+            ${currentTeacherIsPayrollAdmin && t.salary_visible !== false && t.net_salary !== null && t.net_salary !== undefined
+              ? `<div class="font-black text-emerald-700">Net: ₹${Number(t.net_salary || 0).toLocaleString()}</div>
+                 <div class="text-[10px] text-slate-500">Basic ₹${Number(t.basic_salary || 0).toLocaleString()} • HRA ₹${Number(t.hra || 0).toLocaleString()}</div>
+                 <div class="text-[10px] text-rose-600">TDS ₹${Number(t.tds_deduction || 0).toLocaleString()} • Ded ₹${Number(t.other_deductions || 0).toLocaleString()}</div>`
+              : `<span class="text-[11px] text-slate-400 italic">Admin Only</span>`}
           </td>
           <td class="px-5 py-3.5 text-right whitespace-nowrap">
             ${currentTeacherIsPayrollAdmin
@@ -2429,7 +3116,7 @@
             </div>
           </div>
           <a href="${API_BASE}${img.image_url}" target="_blank" class="block">
-            <img src="${API_BASE}${img.image_url}" alt="${escapeHtml(img.title)}" class="w-full max-h-72 object-contain rounded-xl bg-white border border-slate-200" />
+            <img src="${API_BASE}${img.image_url}" alt="${escapeHtml(img.title)}" loading="lazy" decoding="async" class="w-full max-h-72 object-contain rounded-xl bg-white border border-slate-200" />
           </a>
         </div>
       `).join('');
@@ -3071,11 +3758,59 @@
       }
     }
 
-    // --- LIVE PUNCHES FEED ---
+    // --- LIVE PUNCHES FEED (PAGINATED FOR LOW TRAFFIC) ---
+    const LIVE_PUNCH_PAGE_SIZE = 25;
+    let livePunchPage = 1;
+    let livePunchTotalPages = 1;
+
+    function resetLivePunchWindowAndFetch() {
+      livePunchPage = 1;
+      const sEl = document.getElementById('livePunchSince')?.value || '';
+      const uEl = document.getElementById('livePunchUntil')?.value || '';
+      const clr = document.getElementById('btnClearPunchDates');
+      if (clr) clr.classList.toggle('hidden', !sEl && !uEl);
+      fetchLivePunches();
+    }
+
+    function clearLivePunchDates() {
+      const s = document.getElementById('livePunchSince');
+      const u = document.getElementById('livePunchUntil');
+      if (s) s.value = '';
+      if (u) u.value = '';
+      livePunchPage = 1;
+      const clr = document.getElementById('btnClearPunchDates');
+      if (clr) clr.classList.add('hidden');
+      fetchLivePunches();
+    }
+
+    function goToLivePunchPage(targetPage) {
+      const next = Math.max(1, Math.min(targetPage, livePunchTotalPages || targetPage));
+      if (next === livePunchPage) return;
+      livePunchPage = next;
+      fetchLivePunches();
+    }
+
     async function fetchLivePunches() {
       try {
-        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/recent-punches`);
-        const rawLogs = await res.json();
+        const sinceVal = document.getElementById('livePunchSince')?.value || '';
+        const untilVal = document.getElementById('livePunchUntil')?.value || '';
+        const qs = new URLSearchParams({
+          page: String(livePunchPage),
+          limit: String(LIVE_PUNCH_PAGE_SIZE),
+          paginated: 'true',
+        });
+        if (sinceVal) qs.set('since', sinceVal);
+        if (untilVal) qs.set('until', untilVal);
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/recent-punches?${qs.toString()}`);
+        const payload = await res.json();
+        const rawLogs = Array.isArray(payload) ? payload : (payload.items || []);
+        const pg = (!Array.isArray(payload) && payload.pagination) ? payload.pagination : null;
+        if (pg) {
+          livePunchPage = pg.page || livePunchPage;
+          livePunchTotalPages = pg.total_pages || 1;
+        } else {
+          livePunchTotalPages = rawLogs.length >= LIVE_PUNCH_PAGE_SIZE ? livePunchPage + 1 : livePunchPage;
+        }
         const logs = [];
         const seenKeys = new Set();
         if (Array.isArray(rawLogs)) {
@@ -3105,7 +3840,8 @@
         }
 
         let lastDateKey = null;
-        container.innerHTML = logs.map(l => {
+        window.__latestLivePunches = logs;
+        container.innerHTML = logs.map((l, idx) => {
           const isEntry = l.punch_type === 'ENTRY';
           const isEarly = !!l.is_early_exit;
           const isRegistered = l.is_registered !== false && !(l.student_name || '').startsWith('Student #');
@@ -3132,7 +3868,14 @@
           const shortDate = dateKey === todayStr ? 'Today' : (dateKey === yestStr ? 'Yesterday' : (!isNaN(d.getTime()) ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''));
 
           return `${dateHeaderHtml}
-            <div class="flex items-center justify-between p-3.5 rounded-2xl border ${borderClass} text-xs transition">
+            <div
+              role="button"
+              tabindex="0"
+              onclick="replayPunchStory(${idx})"
+              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();replayPunchStory(${idx});}"
+              title="Click to animate this punch on the Classroom Story Stage"
+              class="punch-story-row cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/40 flex items-center justify-between p-3.5 rounded-2xl border ${borderClass} text-xs transition"
+            >
               <div class="flex items-center gap-3">
                 <div class="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm ${isEntry ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
                   ${isEntry ? '➔' : '←'}
@@ -3160,6 +3903,32 @@
             </div>
           `;
         }).join('');
+
+        handleLivePunchesForStory(logs);
+
+        const rangeEl = document.getElementById('livePunchesRangeLabel');
+        const footEl = document.getElementById('livePunchesFooter');
+        const footInfo = document.getElementById('livePunchesFooterInfo');
+        const prevBtn = document.getElementById('btnPunchPrev');
+        const nextBtn = document.getElementById('btnPunchNext');
+        const liveP1Btn = document.getElementById('btnPunchLiveP1');
+        const newestFmt = logs[0]?.punch_time ? new Date(logs[0].punch_time).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
+        const oldestFmt = logs[logs.length - 1]?.punch_time ? new Date(logs[logs.length - 1].punch_time).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
+        const hasPrev = pg ? !!pg.has_prev : livePunchPage > 1;
+        const hasNext = pg ? !!pg.has_next : rawLogs.length >= LIVE_PUNCH_PAGE_SIZE;
+        const totalTxt = pg && pg.total ? ` • ${pg.total} total` : '';
+        if (rangeEl) {
+          rangeEl.innerText = logs.length ? `P${livePunchPage}/${livePunchTotalPages} • ${oldestFmt} → ${newestFmt}` : '';
+        }
+        if (footEl) {
+          footEl.classList.toggle('hidden', logs.length === 0 && livePunchPage === 1);
+          if (footInfo) {
+            footInfo.innerText = `Page ${livePunchPage} of ${livePunchTotalPages}${totalTxt} (${oldestFmt} – ${newestFmt})`;
+          }
+          if (prevBtn) prevBtn.disabled = !hasPrev;
+          if (nextBtn) nextBtn.disabled = !hasNext;
+          if (liveP1Btn) liveP1Btn.classList.toggle('hidden', livePunchPage <= 1);
+        }
       } catch (err) {
         console.error('Error fetching live punches', err);
       }
@@ -3291,7 +4060,7 @@
       setTeacherSessionToken(data.session_token);
       closeFinanceAuthModal();
       const activeTab = getActiveTabId();
-      if (activeTab === 'teachers') syncPayrollAdminAccess();
+      if (activeTab === 'teachers') fetchTeachers();
       else refreshFinanceTab(activeTab);
     }
 
@@ -3313,7 +4082,7 @@
       setTeacherSessionToken(data.session_token);
       closeFinanceAuthModal();
       const activeTab = getActiveTabId();
-      if (activeTab === 'teachers') syncPayrollAdminAccess();
+      if (activeTab === 'teachers') fetchTeachers();
       else refreshFinanceTab(activeTab);
     }
 
@@ -3354,8 +4123,43 @@
 
     function toggleBillingModeFields() {
       const mode = document.getElementById('bill_mode').value;
-      document.getElementById('billInstallmentBox').classList.toggle('hidden', mode !== 'INSTALLMENT');
-      if (mode === 'INSTALLMENT') refreshBillSplitPreview();
+      const isSchedule = mode === 'INSTALLMENT' || mode === 'MONTHLY';
+      document.getElementById('billInstallmentBox').classList.toggle('hidden', !isSchedule);
+      document.getElementById('billMonthlyBar').classList.toggle('hidden', mode !== 'MONTHLY');
+      document.getElementById('billInstallmentControls').classList.toggle('hidden', mode === 'MONTHLY');
+      if (mode === 'MONTHLY') {
+        const startEl = document.getElementById('bill_monthly_start');
+        if (startEl && !startEl.value) {
+          startEl.value = document.getElementById('bill_admission_date').value || new Date().toISOString().slice(0, 10);
+        }
+        onMonthlyConfigChange('months');
+      } else if (isSchedule) {
+        refreshBillSplitPreview();
+      }
+    }
+
+    function onMonthlyConfigChange(source) {
+      const monthsEl = document.getElementById('bill_monthly_months');
+      const feeEl = document.getElementById('bill_monthly_fee');
+      const totalEl = document.getElementById('bill_total_fee');
+      const discEl = document.getElementById('bill_discount');
+      const discPctEl = document.getElementById('bill_discount_pct');
+      const months = Math.max(1, Math.min(36, parseInt(monthsEl?.value || '6', 10) || 6));
+      if (source === 'fee' && feeEl && totalEl) {
+        const mFee = Math.max(0, parseFloat(feeEl.value) || 0);
+        const disc = parseFloat(discEl?.value) || 0;
+        const calcTotal = Math.round((mFee * months + disc) * 100) / 100;
+        if (calcTotal > 0) totalEl.value = String(calcTotal);
+        if (discPctEl && calcTotal > 0 && disc > 0) {
+          discPctEl.value = String(Math.round((disc / calcTotal) * 10000) / 100);
+        }
+      } else if (feeEl) {
+        const total = parseFloat(totalEl?.value) || 0;
+        const disc = parseFloat(discEl?.value) || 0;
+        const net = Math.max(0, total - disc);
+        feeEl.value = net > 0 ? String(Math.round((net / months) * 100) / 100) : '';
+      }
+      refreshBillSplitPreview();
     }
 
     const BILL_FREQUENCIES = {
@@ -3455,17 +4259,53 @@
       const netBanner = document.getElementById('billNetFeeVal');
       if (netBanner) netBanner.innerText = `₹${net.toLocaleString()}`;
 
+      const mode = document.getElementById('bill_mode')?.value || 'FULL';
       const freqKey = document.getElementById('bill_frequency')?.value || 'MONTHLY';
       const cfg = BILL_FREQUENCIES[freqKey] || BILL_FREQUENCIES.MONTHLY;
       const preset = document.getElementById('bill_split_preset')?.value || 'AUTO';
-      const count = Math.max(1, Math.min(24, parseInt(document.getElementById('bill_split_count').value || '1', 10)));
+      const count = mode === 'MONTHLY'
+        ? Math.max(1, Math.min(36, parseInt(document.getElementById('bill_monthly_months')?.value || '6', 10) || 6))
+        : Math.max(1, Math.min(24, parseInt(document.getElementById('bill_split_count').value || '1', 10)));
       const admStr = document.getElementById('bill_admission_date').value || new Date().toISOString().slice(0, 10);
       const secondDueStr = document.getElementById('bill_first_due').value || addMonthsYmdPortal(admStr, cfg.stepMonths);
+      const monthlyStartStr = document.getElementById('bill_monthly_start')?.value || admStr;
       const markFirstPaid = !!document.getElementById('bill_mark_first_paid')?.checked;
-      const rem = Math.max(0, net - down);
+      const rem = mode === 'MONTHLY' ? net : Math.max(0, net - down);
+      const rateBadge = document.getElementById('billMonthlyRateBadge');
+      if (rateBadge) {
+        const monthlyAvg = count > 0 ? Math.round((rem / count) * 100) / 100 : 0;
+        rateBadge.innerText = `₹${monthlyAvg.toLocaleString()} / mo × ${count}`;
+      }
       const container = document.getElementById('billInstallmentRows');
       if (rem <= 0) {
-        container.innerHTML = `<p class="text-[11px] text-emerald-700 font-semibold">Full net fee covered — no remaining installments.</p>`;
+        container.innerHTML = `<p class="text-[11px] text-emerald-700 font-semibold">Full net fee covered — no remaining schedule.</p>`;
+        return;
+      }
+
+      if (mode === 'MONTHLY') {
+        const perMo = Math.round((rem / count) * 100) / 100;
+        const pctEach = Math.round((100 / count) * 100) / 100;
+        let runMo = 0;
+        const mRows = Array.from({ length: count }, (_, i) => {
+          const amt = i === count - 1 ? Math.round((rem - runMo) * 100) / 100 : perMo;
+          runMo += amt;
+          const iso = addMonthsYmdPortal(monthlyStartStr, i);
+          const dayTag = i === 0 ? (markFirstPaid ? ' (Month 1 Paid)' : ' (Month 1)') : '';
+          return `
+            <div class="grid grid-cols-12 gap-1 items-center text-[11px]">
+              <input type="text" class="bill-inst-title col-span-4 px-2 py-1 rounded border border-slate-300 bg-white" value="Month ${i + 1}${dayTag}" />
+              <input type="text" readonly class="bill-inst-pct col-span-2 px-1.5 py-1 rounded border border-indigo-200 bg-indigo-50 font-bold text-indigo-700 text-center" value="${pctEach}%" />
+              <input type="number" step="0.01" class="bill-inst-amt col-span-3 px-2 py-1 rounded border border-slate-300 bg-white font-bold" value="${amt}" />
+              <input type="date" class="bill-inst-due col-span-3 px-1.5 py-1 rounded border border-slate-300 bg-white" value="${iso}" />
+            </div>
+          `;
+        });
+        container.innerHTML = mRows.join('');
+        const sumEl = document.getElementById('billPctSumBadge');
+        if (sumEl) {
+          sumEl.innerText = `${count} Monthly Charges • ₹${perMo.toLocaleString()}/mo`;
+          sumEl.className = 'text-indigo-700 font-black';
+        }
         return;
       }
 
@@ -3556,7 +4396,7 @@
           <div class="border border-slate-200 rounded-2xl p-4 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(p.student_name)} <span class="text-xs text-slate-400 font-mono">#${escapeHtml(p.student_id)}</span></h4>
+                <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(p.student_name)} <span class="text-xs text-slate-400 font-mono">#${escapeHtml(p.student_id)}</span>${p.payment_mode === 'MONTHLY' ? ' <span class="ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">Monthly Payment System</span>' : ''}</h4>
                 <p class="text-xs text-indigo-600 font-semibold">${escapeHtml(p.course_name)} • Net ₹${Number(p.net_fee).toLocaleString()} (Paid ₹${Number(p.total_paid).toLocaleString()})</p>
               </div>
               <div class="flex items-center gap-2">
@@ -3576,7 +4416,8 @@
       e.preventDefault();
       const mode = document.getElementById('bill_mode').value;
       const installments = [];
-      if (mode === 'INSTALLMENT') {
+      const isSched = mode === 'INSTALLMENT' || mode === 'MONTHLY';
+      if (isSched) {
         const titles = document.querySelectorAll('.bill-inst-title');
         const amts = document.querySelectorAll('.bill-inst-amt');
         const dues = document.querySelectorAll('.bill-inst-due');
@@ -3602,10 +4443,12 @@
         discount_pct: parseFloat(document.getElementById('bill_discount_pct')?.value || '0'),
         payment_mode: mode,
         down_payment: mode === 'INSTALLMENT' ? parseFloat(document.getElementById('bill_down_payment').value || '0') : 0,
-        mark_first_paid: mode === 'INSTALLMENT' ? !!document.getElementById('bill_mark_first_paid')?.checked : false,
+        mark_first_paid: isSched ? !!document.getElementById('bill_mark_first_paid')?.checked : false,
+        monthly_months: mode === 'MONTHLY' ? parseInt(document.getElementById('bill_monthly_months')?.value || '6', 10) : null,
+        first_charge_date: mode === 'MONTHLY' ? (document.getElementById('bill_monthly_start')?.value || null) : null,
         payment_method: document.getElementById('bill_method').value,
         transaction_ref: document.getElementById('bill_ref').value.trim() || null,
-        installments: mode === 'INSTALLMENT' ? installments : null,
+        installments: isSched ? installments : null,
       };
       const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/billing/plans`, {
         method: 'POST',
@@ -4124,6 +4967,192 @@
       if (enqDl) {
         enqDl.innerHTML = classesList.map(c => `<option value="${escapeHtml(c.name)}"></option>`).join('');
       }
+
+      const batchCumSel = document.getElementById('batchCumSelect');
+      if (batchCumSel) {
+        const prev = batchCumSel.value || 'All';
+        batchCumSel.innerHTML = `<option value="All">All Classes</option>${classOptions}`;
+        batchCumSel.value = prev;
+      }
+    }
+
+    function fmtWebBytes(b) {
+      const num = Number(b) || 0;
+      if (num < 1024) return `${num} B`;
+      if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+      return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    // --- BULK ENTRY VAULT (EXCEL / PDF / PHOTO) ---
+    async function fetchBulkFilesWeb() {
+      const listEl = document.getElementById('bulkFilesListBody');
+      if (!listEl || !getTeacherSessionToken()) return;
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/bulk-files`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const s = data.summary || {};
+      const cEl = document.getElementById('bulkStatCount');
+      const oEl = document.getElementById('bulkStatOrig');
+      const stEl = document.getElementById('bulkStatStored');
+      const svEl = document.getElementById('bulkStatSaved');
+      if (cEl) cEl.innerText = s.count || 0;
+      if (oEl) oEl.innerText = fmtWebBytes(s.original_bytes);
+      if (stEl) stEl.innerText = fmtWebBytes(s.stored_bytes);
+      if (svEl) svEl.innerText = `${s.saved_pct || 0}%`;
+      const files = data.files || [];
+      if (!files.length) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">No compressed bulk files uploaded yet.</p>`;
+        return;
+      }
+      listEl.innerHTML = files.map(f => {
+        const badgeCls = f.file_kind === 'EXCEL'
+          ? 'bg-emerald-100 text-emerald-700'
+          : f.file_kind === 'PDF'
+          ? 'bg-rose-100 text-rose-700'
+          : 'bg-purple-100 text-purple-700';
+        return `
+          <div class="border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${badgeCls}">${escapeHtml(f.file_kind || 'FILE')}</span>
+                <span class="font-bold text-slate-900 text-sm">${escapeHtml(f.title || f.filename)}</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(f.category)} • ${escapeHtml(f.filename)}</p>
+              <p class="text-[11px] font-bold text-emerald-700 mt-1">${fmtWebBytes(f.original_bytes)} → ${fmtWebBytes(f.stored_bytes)} (${f.saved_pct || 0}% saved)${f.uploaded_by ? ' • By ' + escapeHtml(f.uploaded_by) : ''}</p>
+              ${f.notes ? `<p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(f.notes)}</p>` : ''}
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="downloadBulkFileWeb(${f.id}, '${escapeHtml(f.filename || 'bulk_file')}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm">
+                <i class="fa-solid fa-download mr-1"></i> Download
+              </button>
+              <button type="button" onclick="deleteBulkFileWeb(${f.id})" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function handleUploadBulkFileWeb(e) {
+      e.preventDefault();
+      const fileInput = document.getElementById('bulk_file');
+      const f = fileInput?.files?.[0];
+      if (!f) { alert('Please select an Excel, PDF, or photo file.'); return; }
+      const btn = document.getElementById('bulkSubmitBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const fd = new FormData();
+        fd.append('title', (document.getElementById('bulk_title')?.value || '').trim() || f.name);
+        fd.append('category', document.getElementById('bulk_category')?.value || 'General Archive');
+        fd.append('notes', (document.getElementById('bulk_notes')?.value || '').trim());
+        fd.append('file', f);
+        const tok = getTeacherSessionToken();
+        const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/bulk-files`, {
+          method: 'POST',
+          headers: tok ? { 'X-Teacher-Token': tok } : {},
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) { alert(data.detail || 'Upload failed'); return; }
+        if (fileInput) fileInput.value = '';
+        if (document.getElementById('bulk_title')) document.getElementById('bulk_title').value = '';
+        if (document.getElementById('bulk_notes')) document.getElementById('bulk_notes').value = '';
+        await fetchBulkFilesWeb();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function downloadBulkFileWeb(fileId, fileName) {
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/bulk-files/${fileId}/download`);
+      if (!res.ok) { alert('Unable to download file'); return; }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName || 'bulk_data';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
+    }
+
+    async function deleteBulkFileWeb(fileId) {
+      if (!confirm('Delete this compressed bulk file from the vault?')) return;
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/bulk-files/${fileId}`, { method: 'DELETE' });
+      if (res.ok) await fetchBulkFilesWeb();
+    }
+
+    // --- BATCH-WISE CUMULATIVE TEST SCORE & EXCEL EXPORT ---
+    async function fetchBatchCumulativeWeb() {
+      const box = document.getElementById('batchCumPreviewBox');
+      if (!box) return;
+      const g = document.getElementById('batchCumSelect')?.value || 'All';
+      const tok = getTeacherSessionToken();
+      const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/tests/cumulative-batch?grade=${encodeURIComponent(g)}`, {
+        headers: tok ? { 'X-Teacher-Token': tok } : {},
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows = data.students || [];
+      if (!rows.length) {
+        box.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">No tests/scores recorded for batch "${escapeHtml(g)}" yet.</p>`;
+        return;
+      }
+      box.innerHTML = `
+        <div class="flex flex-wrap gap-3 mb-3 text-xs">
+          <span class="px-3 py-1 rounded-xl bg-slate-100 font-bold text-slate-700">Batch: ${escapeHtml(data.batch)}</span>
+          <span class="px-3 py-1 rounded-xl bg-indigo-50 font-bold text-indigo-700">Students: ${data.student_count}</span>
+          <span class="px-3 py-1 rounded-xl bg-purple-50 font-bold text-purple-700">Tests: ${data.test_count}</span>
+          <span class="px-3 py-1 rounded-xl bg-emerald-50 font-bold text-emerald-700">Batch Avg: ${data.batch_average_pct}%</span>
+        </div>
+        <div class="overflow-x-auto custom-scrollbar border border-slate-100 rounded-xl">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 text-[10px] uppercase font-bold text-slate-500">
+              <tr>
+                <th class="px-3 py-2">Rank</th>
+                <th class="px-3 py-2">Student</th>
+                <th class="px-3 py-2">Class</th>
+                <th class="px-3 py-2 text-center">Tests</th>
+                <th class="px-3 py-2 text-center">Total Marks</th>
+                <th class="px-3 py-2 text-right">Overall %</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${rows.map(r => `
+                <tr>
+                  <td class="px-3 py-2 font-black text-indigo-700">#${r.rank}</td>
+                  <td class="px-3 py-2 font-bold text-slate-800">${escapeHtml(r.student_name)} <span class="text-slate-400 font-mono text-[10px]">#${escapeHtml(r.student_id)}</span></td>
+                  <td class="px-3 py-2 text-slate-600">${escapeHtml(r.grade || 'General')}</td>
+                  <td class="px-3 py-2 text-center font-semibold">${r.tests_taken}/${data.test_count}</td>
+                  <td class="px-3 py-2 text-center font-semibold">${r.total_obtained}/${r.total_max}</td>
+                  <td class="px-3 py-2 text-right font-black ${r.overall_pct >= 75 ? 'text-emerald-600' : r.overall_pct >= 50 ? 'text-amber-600' : 'text-rose-600'}">${r.overall_pct}%</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    async function exportBatchCumulativeExcelWeb() {
+      const g = document.getElementById('batchCumSelect')?.value || 'All';
+      const tok = getTeacherSessionToken();
+      const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/tests/cumulative-batch/export?grade=${encodeURIComponent(g)}`, {
+        headers: tok ? { 'X-Teacher-Token': tok } : {},
+      });
+      if (!res.ok) { alert('Unable to export Excel report'); return; }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const safe = g.replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `Cumulative_Test_Scores_${safe}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 8000);
     }
 
     // --- ENQUIRIES & LEAD RESPONSE TRACKING ---
@@ -4143,6 +5172,12 @@
       document.getElementById('enqStatFollowup').innerText = s.followup_count || 0;
       document.getElementById('enqStatConverted').innerText = s.converted_count || 0;
       renderEnquiriesTable();
+    }
+
+    let _portalEnquirySearchTimer = null;
+    function debouncedRenderEnquiries() {
+      clearTimeout(_portalEnquirySearchTimer);
+      _portalEnquirySearchTimer = setTimeout(renderEnquiriesTable, 220);
     }
 
     function renderEnquiriesTable() {
@@ -4245,8 +5280,18 @@
 
     async function deleteEnquiry(id) {
       if (!confirm('Delete this enquiry record?')) return;
-      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/enquiries/${id}`, { method: 'DELETE' });
-      if (res.ok) await fetchEnquiries();
+      const snapshot = enquiriesList.slice();
+      enquiriesList = enquiriesList.filter(e => e.id !== id);
+      renderEnquiriesTable();
+      try {
+        const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/enquiries/${id}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Delete rejected');
+        await fetchEnquiries();
+      } catch (err) {
+        enquiriesList = snapshot;
+        renderEnquiriesTable();
+        alert('Failed to delete enquiry — restored list.');
+      }
     }
 
     function onBillingCourseSelectChange() {
@@ -4367,6 +5412,522 @@
       if (!res.ok) { alert('Failed to group students'); return; }
       document.getElementById('modalAssignClassStudents').classList.add('hidden');
       await Promise.all([fetchClasses(), fetchStudents()]);
+    }
+
+    // --- ANIMATED CLASSROOM STORY ENGINE (FIFO Auto-Seating, No Manual Desk Selection) ---
+    const storyState = {
+      chapter: 0,           // 0..4
+      desk: 1,              // Active animated desk (1..6, assigned FIFO)
+      scenario: 'entry',    // 'entry' | 'faculty' | 'early_exit' | 'exit'
+      actorName: 'Rahul Sharma',
+      actorTime: '09:02 AM',
+      actorReason: '',
+      fifoQueue: [],        // Ordered FIFO occupants: [{ key, name, meta, time }]
+      autoPlaying: false,
+      autoTimer: null,
+      speechTimer: null,
+      walkTimer: null,
+      reducedMotion: false,
+      initialized: false,
+      knownPunchKeys: new Set(),
+      firstFeedLoaded: false,
+    };
+
+    const STORY_CHAPTERS = [
+      {
+        title: 'Gate Arrival & Biometric Scan',
+        desc: 'Student arrives at RS9N gate; pulse scanner matches biometric ID and flashes Emerald.',
+        speech: (s) => `${s.actorName}: Scanning ID...`,
+        boardSub: 'Gate Sensor Active • Awaiting Verification',
+        gateState: 'scan',
+        pose: 'gate',
+      },
+      {
+        title: 'Entering the Classroom (FIFO Queue)',
+        desc: 'Gate unlocks smoothly; student walks automatically toward the next open FIFO desk.',
+        speech: (s) => `Verified! FIFO → Desk 0${s.desk}`,
+        boardSub: 'Threshold Cleared • Auto-Routing FIFO Seat',
+        gateState: 'pass',
+        pose: 'walk',
+      },
+      {
+        title: 'FIFO Desk Check-In & Seating',
+        desc: 'First-In, First-Out queue seats the student automatically and opens their desk status.',
+        speech: (s) => s.scenario === 'faculty' ? 'Session Live at Board' : `Auto-Seated FIFO • Desk 0${s.desk}`,
+        boardSub: 'Attendance Marked • FIFO Seat Occupied',
+        gateState: 'idle',
+        pose: 'seat',
+      },
+      {
+        title: 'Board Lesson & Parent Notification',
+        desc: 'Class session continues at the board while Parent Mobile App receives instant check-in chime.',
+        speech: (s) => `Parent Notified • ${s.actorTime}`,
+        boardSub: 'Active Class Session • Parent App Synced',
+        gateState: 'idle',
+        pose: 'board',
+      },
+      {
+        title: 'Early Exit or End-of-Day Dismissal',
+        desc: 'Guardian-approved early departure or end-of-day check-out updates seat status back to Vacant.',
+        speech: (s) => s.scenario === 'early_exit'
+          ? `Early Exit${s.actorReason ? ': ' + s.actorReason : ''}`
+          : 'Checked Out • Desk Vacant',
+        boardSub: 'Exit Logged • Desk Cleared',
+        gateState: 'exit',
+        pose: 'exit',
+      },
+    ];
+
+    function findStudentMeta(nameOrId) {
+      const q = String(nameOrId || '').toLowerCase();
+      return (studentsList || []).find(s =>
+        String(s.student_id || '').toLowerCase() === q ||
+        String(s.name || '').toLowerCase() === q
+      );
+    }
+
+    function assignFifoDesk(actorKey, actorName, actorTime, isExit) {
+      const norm = String(actorKey || actorName || '').toLowerCase();
+      const idx = storyState.fifoQueue.findIndex(item => item.key === norm || item.name.toLowerCase() === String(actorName || '').toLowerCase());
+      if (isExit) {
+        if (idx >= 0) {
+          storyState.fifoQueue.splice(idx, 1);
+          storyState.desk = Math.min(6, idx + 1);
+        } else if (storyState.fifoQueue.length > 0) {
+          storyState.fifoQueue.shift();
+          storyState.desk = 1;
+        }
+        return storyState.desk;
+      }
+      if (idx >= 0) {
+        storyState.fifoQueue[idx].time = actorTime;
+        storyState.desk = idx + 1;
+        return storyState.desk;
+      }
+      if (storyState.fifoQueue.length >= 6) {
+        // Strict FIFO eviction of earliest occupant when all 6 classroom slots are filled
+        storyState.fifoQueue.shift();
+      }
+      const matched = findStudentMeta(actorKey) || findStudentMeta(actorName);
+      storyState.fifoQueue.push({
+        key: norm,
+        name: actorName || matched?.name || 'Student',
+        meta: matched ? `ID #${matched.student_id} • ${matched.grade || 'Batch'}` : 'FIFO Biometric Check-In',
+        time: actorTime || 'Now',
+      });
+      storyState.desk = storyState.fifoQueue.length;
+      return storyState.desk;
+    }
+
+    function rebuildFifoFromLogs(logs) {
+      if (!Array.isArray(logs)) return;
+      storyState.fifoQueue = [];
+      const sorted = logs.slice().sort((a, b) => new Date(a.punch_time || 0) - new Date(b.punch_time || 0));
+      sorted.forEach(p => {
+        if (p.role === 'faculty') return;
+        const dt = p.punch_time ? new Date(p.punch_time) : new Date();
+        const tStr = !isNaN(dt.getTime()) ? dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Now';
+        const isExit = !!(p.is_early_exit || p.punch_type === 'EXIT');
+        assignFifoDesk(String(p.student_id || p.student_name), p.student_name || `Student #${p.student_id}`, tStr, isExit);
+      });
+    }
+
+    function syncDesksFromStudents() {
+      const deskBoxes = document.querySelectorAll('[data-desk]');
+      deskBoxes.forEach((box, idx) => {
+        const occ = storyState.fifoQueue[idx];
+        const nameEl = box.querySelector('.story-desk-name');
+        const metaEl = box.querySelector('.story-desk-meta');
+        if (occ) {
+          if (nameEl) nameEl.innerText = occ.name;
+          if (metaEl) metaEl.innerText = occ.meta;
+        } else {
+          if (nameEl) nameEl.innerText = 'Open FIFO Slot';
+          if (metaEl) metaEl.innerText = `First-In Seat #${idx + 1}`;
+        }
+      });
+    }
+
+    function updateActorPosition(pose) {
+      const grid = document.getElementById('storyRoomGrid');
+      const actor = document.getElementById('storyActor');
+      const gate = document.getElementById('storyGateUnit');
+      const targetDesk = document.querySelector(`[data-desk="${storyState.desk}"]`);
+      if (!grid || !actor || !gate) return;
+
+      const gridRect = grid.getBoundingClientRect();
+      const gateRect = gate.getBoundingClientRect();
+      let x = 16;
+      let y = 78;
+
+      if (gridRect.width > 0) {
+        const relGateX = Math.max(8, gateRect.left - gridRect.left + 8);
+        const relGateY = Math.max(36, gateRect.top - gridRect.top + 8);
+
+        if (pose === 'gate' || pose === 'exit') {
+          x = Math.min(gridRect.width - 76, relGateX + (pose === 'exit' ? 28 : 2));
+          y = relGateY;
+        } else if (pose === 'walk') {
+          const midDeskX = targetDesk ? (targetDesk.getBoundingClientRect().left - gridRect.left) : gridRect.width * 0.45;
+          x = Math.max(24, Math.min(gridRect.width - 76, Math.round((relGateX + midDeskX) * 0.46)));
+          y = Math.max(36, Math.round(relGateY - 4));
+        } else if (pose === 'board') {
+          if (gridRect.width < 640) {
+            x = Math.max(110, Math.round(gridRect.width - 104));
+            y = Math.max(30, relGateY - 4);
+          } else {
+            x = Math.max(32, Math.min(gridRect.width - 96, Math.round(gridRect.width * 0.32)));
+            y = 36;
+          }
+        } else if (targetDesk) {
+          const deskRect = targetDesk.getBoundingClientRect();
+          x = Math.max(28, Math.min(gridRect.width - 76, Math.round(deskRect.left - gridRect.left + (deskRect.width * 0.5) - 34)));
+          y = Math.max(36, Math.round(deskRect.top - gridRect.top - 4));
+        }
+      }
+      actor.style.setProperty('--actor-x', `${x}px`);
+      actor.style.setProperty('--actor-y', `${y}px`);
+    }
+
+    function renderStoryState(announce) {
+      const chIdx = storyState.chapter;
+      const def = STORY_CHAPTERS[chIdx] || STORY_CHAPTERS[0];
+      const actor = document.getElementById('storyActor');
+      const speech = document.getElementById('storySpeechBubble');
+      const book = document.getElementById('storyActorBook');
+      const torso = document.getElementById('storyActorTorso');
+      const gate = document.getElementById('storyGateUnit');
+      const gateLed = document.getElementById('storyGateLed');
+      const gateRing = document.getElementById('storyGateRing');
+      const toast = document.getElementById('storyParentToast');
+      const toastTxt = document.getElementById('storyParentToastText');
+
+      document.getElementById('storyChapterCounter').innerText = `0${chIdx + 1} / 05`;
+      document.getElementById('storyProgressFill').style.width = `${((chIdx + 1) / 5) * 100}%`;
+      document.getElementById('storyNarrativeTitle').innerText = def.title;
+      document.getElementById('storyNarrativeDesc').innerText = def.desc;
+      document.getElementById('storyBoardSub').innerText = def.boardSub;
+
+      // Update roving tabs
+      document.querySelectorAll('.story-tab-btn').forEach((btn, idx) => {
+        const active = idx === chIdx;
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        btn.setAttribute('tabindex', active ? '0' : '-1');
+        btn.className = `story-tab-btn min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+          active
+            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300'
+        }`;
+      });
+
+      // Actor pose & role color
+      if (torso) {
+        torso.setAttribute(
+          'fill',
+          storyState.scenario === 'faculty' ? '#7C3AED' : (storyState.scenario === 'early_exit' ? '#D97706' : '#4F46E5')
+        );
+      }
+      if (actor) {
+        actor.classList.remove('is-walking', 'is-seated');
+        if (def.pose === 'walk' && !storyState.reducedMotion) {
+          actor.classList.add('is-walking');
+        }
+        if (def.pose === 'seat') {
+          actor.classList.add('is-seated');
+        }
+      }
+      if (book) book.setAttribute('opacity', def.pose === 'seat' ? '1' : '0');
+
+      // Gate LED & scanner pulse ring
+      if (gate && gateLed && gateRing) {
+        gate.classList.remove('border-emerald-400', 'border-amber-400', 'border-rose-400', 'border-slate-300');
+        gateLed.classList.remove('bg-emerald-500', 'bg-amber-500', 'bg-rose-500', 'bg-slate-300');
+        gateRing.classList.add('hidden');
+        if (def.gateState === 'scan') {
+          gate.classList.add('border-emerald-400');
+          gateLed.classList.add('bg-emerald-500');
+          if (!storyState.reducedMotion) gateRing.classList.remove('hidden');
+        } else if (def.gateState === 'pass') {
+          gate.classList.add('border-emerald-400');
+          gateLed.classList.add('bg-emerald-500');
+        } else if (def.gateState === 'exit') {
+          const isEarly = storyState.scenario === 'early_exit';
+          gate.classList.add(isEarly ? 'border-amber-400' : 'border-rose-400');
+          gateLed.classList.add(isEarly ? 'bg-amber-500' : 'bg-rose-500');
+        } else {
+          gate.classList.add('border-slate-300');
+          gateLed.classList.add('bg-slate-300');
+        }
+      }
+
+      // Footstep trail highlights
+      [1, 2, 3].forEach(i => {
+        const dot = document.getElementById(`storyStepDot${i}`);
+        if (!dot) return;
+        const lit = chIdx === 1 || chIdx === 2;
+        dot.style.opacity = lit ? '0.95' : '0.25';
+        dot.style.transform = lit && !storyState.reducedMotion ? 'scale(1.15)' : 'scale(1)';
+      });
+
+      // Speech bubble 1934970719 settle pattern
+      if (speech) {
+        clearTimeout(storyState.speechTimer);
+        speech.classList.remove('is-visible');
+        speech.innerText = def.speech(storyState);
+        if (storyState.reducedMotion) {
+          speech.classList.add('is-visible');
+        } else {
+          storyState.speechTimer = setTimeout(() => {
+            speech.classList.add('is-visible');
+          }, 140);
+        }
+      }
+
+      // Parent toast in chapters 2 & 3
+      if (toast && toastTxt) {
+        const showToast = chIdx === 2 || chIdx === 3;
+        toastTxt.innerText = storyState.scenario === 'early_exit'
+          ? `Early Exit Alert Sent • ${storyState.actorName}`
+          : `Parent Notified • ${storyState.actorName} (${storyState.actorTime})`;
+        toast.style.opacity = showToast ? '1' : '0';
+        toast.style.transform = showToast ? 'translateY(0)' : 'translateY(4px)';
+      }
+
+      // Desks spatial map (Automated FIFO seating occupancy)
+      syncDesksFromStudents();
+      const isSeatedScene = chIdx === 2 || chIdx === 3;
+      const isClearedExit = chIdx === 4;
+      document.querySelectorAll('[data-desk]').forEach((box) => {
+        const dNum = Number(box.getAttribute('data-desk'));
+        const occ = storyState.fifoQueue[dNum - 1];
+        const isTarget = dNum === storyState.desk && storyState.scenario !== 'faculty';
+        const pill = box.querySelector('.story-seat-pill');
+        const dot = box.querySelector('.story-desk-dot');
+
+        box.classList.remove('border-emerald-500', 'bg-emerald-50', 'border-indigo-500', 'bg-indigo-50/70', 'border-amber-400', 'bg-amber-50', 'border-slate-300', 'bg-white');
+        if (dot) dot.classList.remove('bg-emerald-500', 'bg-indigo-500', 'bg-amber-500', 'bg-slate-200');
+        if (pill) pill.classList.remove('is-shown');
+
+        if (isTarget && isSeatedScene) {
+          box.classList.add('border-emerald-500', 'bg-emerald-50');
+          if (dot) dot.classList.add('bg-emerald-500');
+          if (pill) {
+            pill.innerText = `FIFO #${dNum} • ${storyState.actorTime}`;
+            pill.classList.add('is-shown');
+          }
+        } else if (isTarget && !isClearedExit) {
+          box.classList.add('border-indigo-500', 'bg-indigo-50/70');
+          if (dot) dot.classList.add('bg-indigo-500');
+        } else if (isTarget && isClearedExit) {
+          box.classList.add('border-amber-400', 'bg-amber-50');
+          if (dot) dot.classList.add('bg-amber-500');
+          if (pill) {
+            pill.innerText = 'FIFO Freed';
+            pill.classList.add('is-shown');
+          }
+        } else if (occ) {
+          box.classList.add('border-emerald-300', 'bg-emerald-50/50');
+          if (dot) dot.classList.add('bg-emerald-500');
+        } else {
+          box.classList.add('border-slate-300', 'bg-white');
+          if (dot) dot.classList.add('bg-slate-200');
+        }
+      });
+
+      requestAnimationFrame(() => updateActorPosition(def.pose));
+
+      if (announce) {
+        const liveEl = document.getElementById('storyLiveRegion');
+        if (liveEl) liveEl.innerText = `Chapter ${chIdx + 1} of 5: ${def.title}. ${storyState.actorName}, Desk ${storyState.desk}.`;
+      }
+    }
+
+    function goToStoryChapter(idx, announce = true) {
+      storyState.chapter = Math.max(0, Math.min(4, idx));
+      renderStoryState(announce);
+    }
+
+    function stepStoryChapter(delta) {
+      const next = (storyState.chapter + delta + 5) % 5;
+      goToStoryChapter(next, true);
+    }
+
+    function triggerStoryScenario(kind, customName, customTime, customReason, actorKey) {
+      storyState.scenario = kind;
+      if (customTime) storyState.actorTime = customTime;
+      if (customReason !== undefined) storyState.actorReason = customReason || '';
+
+      if (kind === 'faculty') {
+        storyState.actorName = customName || teachersList[0]?.name || 'Dr. Meera Physics';
+      } else {
+        const nextIdx = storyState.fifoQueue.length % Math.max(1, (studentsList || []).length);
+        const fallbackSt = (studentsList || [])[nextIdx];
+        storyState.actorName = customName || fallbackSt?.name || 'Rahul Sharma';
+        const key = actorKey || fallbackSt?.student_id || storyState.actorName;
+        assignFifoDesk(key, storyState.actorName, storyState.actorTime, kind === 'early_exit' || kind === 'exit');
+      }
+
+      const badge = document.getElementById('storyModeBadge');
+      if (badge) {
+        badge.innerText = kind === 'faculty' ? 'Faculty Session' : (kind === 'early_exit' ? 'Early Exit • FIFO Freed' : (kind === 'exit' ? 'Check-Out • FIFO Freed' : 'FIFO Student Arrival'));
+      }
+
+      clearTimeout(storyState.walkTimer);
+      if (kind === 'early_exit' || kind === 'exit') {
+        goToStoryChapter(2, false);
+        storyState.walkTimer = setTimeout(() => goToStoryChapter(4, true), storyState.reducedMotion ? 0 : 650);
+      } else if (kind === 'faculty') {
+        goToStoryChapter(0, false);
+        storyState.walkTimer = setTimeout(() => goToStoryChapter(3, true), storyState.reducedMotion ? 0 : 750);
+      } else {
+        goToStoryChapter(0, false);
+        if (!storyState.reducedMotion) {
+          storyState.walkTimer = setTimeout(() => {
+            goToStoryChapter(1, false);
+            storyState.walkTimer = setTimeout(() => goToStoryChapter(2, true), 700);
+          }, 680);
+        } else {
+          goToStoryChapter(2, true);
+        }
+      }
+    }
+
+    function replayPunchStory(idx) {
+      const punch = (window.__latestLivePunches || [])[idx];
+      if (!punch) return;
+      const dt = punch.punch_time ? new Date(punch.punch_time) : new Date();
+      const tStr = !isNaN(dt.getTime()) ? dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Now';
+      let kind = 'entry';
+      if (punch.is_early_exit) kind = 'early_exit';
+      else if (punch.punch_type === 'EXIT') kind = 'exit';
+      else if (punch.role === 'faculty') kind = 'faculty';
+
+      const sec = document.getElementById('classroomStorySection');
+      if (sec) sec.scrollIntoView({ behavior: storyState.reducedMotion ? 'auto' : 'smooth', block: 'nearest' });
+      triggerStoryScenario(kind, punch.student_name || `Student #${punch.student_id}`, tStr, punch.reason || '', String(punch.student_id || ''));
+    }
+
+    function handleLivePunchesForStory(logs) {
+      if (!Array.isArray(logs) || logs.length === 0) return;
+      const latest = logs[0];
+      const key = `${latest.id || ''}|${latest.student_id}|${latest.punch_time}|${latest.punch_type}`;
+      if (!storyState.firstFeedLoaded) {
+        storyState.firstFeedLoaded = true;
+        logs.forEach(item => storyState.knownPunchKeys.add(`${item.id || ''}|${item.student_id}|${item.punch_time}|${item.punch_type}`));
+        rebuildFifoFromLogs(logs);
+        renderStoryState(false);
+        return;
+      }
+      if (!storyState.knownPunchKeys.has(key)) {
+        logs.forEach(item => storyState.knownPunchKeys.add(`${item.id || ''}|${item.student_id}|${item.punch_time}|${item.punch_type}`));
+        replayPunchStory(0);
+      }
+    }
+
+    function toggleStoryAutoPlay(forceState) {
+      storyState.autoPlaying = typeof forceState === 'boolean' ? forceState : !storyState.autoPlaying;
+      const btn = document.getElementById('btnStoryPlay');
+      if (btn) {
+        btn.setAttribute('aria-pressed', storyState.autoPlaying ? 'true' : 'false');
+        btn.innerText = storyState.autoPlaying ? 'Pause Story' : 'Play Story';
+      }
+      clearInterval(storyState.autoTimer);
+      if (storyState.autoPlaying) {
+        storyState.autoTimer = setInterval(() => stepStoryChapter(1), storyState.reducedMotion ? 1600 : 2400);
+      }
+    }
+
+    function toggleStoryReducedMotion(forceVal) {
+      storyState.reducedMotion = typeof forceVal === 'boolean' ? forceVal : !storyState.reducedMotion;
+      const section = document.getElementById('classroomStorySection');
+      const btn = document.getElementById('btnStoryReduceMotion');
+      if (section) {
+        section.classList.toggle('story-reduced-motion', storyState.reducedMotion);
+        section.setAttribute('data-reduced-motion', storyState.reducedMotion ? 'true' : 'false');
+      }
+      if (btn) {
+        btn.setAttribute('aria-pressed', storyState.reducedMotion ? 'true' : 'false');
+        btn.innerText = `Reduce Motion: ${storyState.reducedMotion ? 'On' : 'Off'}`;
+      }
+      renderStoryState(true);
+    }
+
+    function initClassroomStory() {
+      if (storyState.initialized) return;
+      storyState.initialized = true;
+
+      const mq = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+      if (mq && mq.matches) {
+        toggleStoryReducedMotion(true);
+      }
+
+      // Keyboard navigation on Stage + Tablist
+      const stage = document.getElementById('classroomStoryStage');
+      if (stage) {
+        stage.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight') { e.preventDefault(); stepStoryChapter(1); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); stepStoryChapter(-1); }
+          else if (e.key === ' ') { e.preventDefault(); toggleStoryAutoPlay(); }
+        });
+
+        // Touch / pointer swipe with drag tracking separated from threshold commit (AI.md)
+        let dragStartX = null;
+        let dragStartY = null;
+        let dragDx = 0;
+        const actor = document.getElementById('storyActor');
+
+        stage.addEventListener('pointerdown', (e) => {
+          if (e.target && e.target.closest('button')) return;
+          dragStartX = e.clientX;
+          dragStartY = e.clientY;
+          dragDx = 0;
+        });
+        stage.addEventListener('pointermove', (e) => {
+          if (dragStartX === null) return;
+          const dx = e.clientX - dragStartX;
+          const dy = e.clientY - dragStartY;
+          if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 20) {
+            dragStartX = null;
+            return;
+          }
+          dragDx = dx;
+          if (actor && !storyState.reducedMotion) {
+            actor.style.opacity = String(Math.max(0.65, 1 - Math.abs(dx) / 280));
+          }
+        });
+        const finishDrag = () => {
+          if (actor) actor.style.opacity = '1';
+          if (dragStartX === null) return;
+          if (dragDx <= -42) stepStoryChapter(1);
+          else if (dragDx >= 42) stepStoryChapter(-1);
+          dragStartX = null;
+          dragStartY = null;
+          dragDx = 0;
+        };
+        stage.addEventListener('pointerup', finishDrag);
+        stage.addEventListener('pointercancel', finishDrag);
+      }
+
+      const tabList = document.getElementById('storyChapterTabs');
+      if (tabList) {
+        tabList.addEventListener('keydown', (e) => {
+          const tabs = Array.from(tabList.querySelectorAll('[role="tab"]'));
+          if (!tabs.length) return;
+          let targetIdx = null;
+          if (e.key === 'ArrowRight') targetIdx = (storyState.chapter + 1) % tabs.length;
+          else if (e.key === 'ArrowLeft') targetIdx = (storyState.chapter - 1 + tabs.length) % tabs.length;
+          else if (e.key === 'Home') targetIdx = 0;
+          else if (e.key === 'End') targetIdx = tabs.length - 1;
+          if (targetIdx !== null) {
+            e.preventDefault();
+            goToStoryChapter(targetIdx, true);
+            tabs[targetIdx].focus();
+          }
+        });
+      }
+
+      window.addEventListener('resize', () => renderStoryState(false));
+      renderStoryState(false);
     }
 
     window.onload = init;

@@ -1,0 +1,32 @@
+name: CI Verification & Auto-Rollback Gate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Compile Python modules
+        run: python -m py_compile cache_backend.py storage_backend.py security_middleware.py observability.py auth_security.py database.py main.py portal_finance_routes.py pdf_generator.py notifier.py
+
+      - name: Run Integration Test Suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Trigger Render Deploy Hook on Verified Main Push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.RENDER_DEPLOY_HOOK != ''
+        run: curl -fsSL -X POST "${{ secrets.RENDER_DEPLOY_HOOK }}"

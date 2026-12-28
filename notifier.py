@@ -11,6 +11,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from typing import Any, Dict, List, Optional
 
+from observability import expo_push_breaker
+
 logger = logging.getLogger("NotificationService")
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -84,9 +86,17 @@ def send_expo_push_notification(
     message = build_expo_message(token, title, body, data=data, channel_id=channel_id)
     headers = _expo_headers()
 
+    if not expo_push_breaker.allow_request():
+        logger.warning("Expo push circuit breaker OPEN — failing fast to preserve server capacity")
+        return False
+
     try:
         response = _http_session.post(EXPO_PUSH_URL, json=message, headers=headers, timeout=8)
+        if response.status_code >= 500:
+            expo_push_breaker.record_failure()
+            return False
         res_data = response.json()
+        expo_push_breaker.record_success()
 
         # Parse Expo's response to detect delivery errors
         ticket = res_data.get("data", {})
@@ -112,6 +122,7 @@ def send_expo_push_notification(
         return True
 
     except Exception as e:
+        expo_push_breaker.record_failure()
         logger.error("Failed to send Expo push notification: %s", str(e))
         return False
 
@@ -130,15 +141,21 @@ def send_expo_push_messages(messages: List[Dict[str, Any]]) -> int:
     sent_total = 0
 
     for idx in range(0, len(valid_messages), EXPO_BATCH_LIMIT):
+        if not expo_push_breaker.allow_request():
+            logger.warning("Expo push circuit breaker OPEN during batch send — failing fast")
+            break
         chunk = valid_messages[idx : idx + EXPO_BATCH_LIMIT]
         try:
             response = _http_session.post(EXPO_PUSH_URL, json=chunk, headers=headers, timeout=12)
             if not response.ok:
+                if response.status_code >= 500:
+                    expo_push_breaker.record_failure()
                 logger.error(
                     "Batch push chunk (%d msgs) HTTP %s: %s",
                     len(chunk), response.status_code, response.text[:200],
                 )
                 continue
+            expo_push_breaker.record_success()
             res_data = response.json()
             tickets = res_data.get("data") if isinstance(res_data, dict) else None
             if isinstance(tickets, list):
@@ -147,6 +164,7 @@ def send_expo_push_messages(messages: List[Dict[str, Any]]) -> int:
             else:
                 sent_total += len(chunk)
         except Exception as e:
+            expo_push_breaker.record_failure()
             logger.error("Batch push chunk (%d msgs) failed: %s", len(chunk), str(e))
 
     logger.info("Batch push complete: %d/%d messages accepted", sent_total, len(valid_messages))

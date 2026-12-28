@@ -82,6 +82,7 @@ class Institute(Base):
     address = Column(String, nullable=True)
     logo_data = Column(LargeBinary, nullable=True)
     logo_content_type = Column(String, nullable=True)
+    logo_storage_key = Column(String, nullable=True)
     payslip_tagline = Column(String, nullable=True)
     payslip_reg_no = Column(String, nullable=True)
     payslip_signatory = Column(String, nullable=True)
@@ -130,6 +131,7 @@ class Teacher(Base):
     address_doc_name = Column(String, nullable=True)
     address_doc_mime = Column(String, nullable=True)
     address_doc_data = Column(LargeBinary, nullable=True)
+    address_doc_storage_key = Column(String, nullable=True)
     basic_salary = Column(Float, default=0.0)
     hra = Column(Float, default=0.0)
     other_allowances = Column(Float, default=0.0)
@@ -367,6 +369,7 @@ class TimetableImage(Base):
     grade = Column(String, default="All")
     content_type = Column(String, nullable=False, default="image/jpeg")
     image_data = Column(LargeBinary, nullable=False)
+    image_storage_key = Column(String, nullable=True)
     updated_by = Column(String, nullable=True)
     created_at = Column(DateTime, default=get_ist_now)
 
@@ -393,6 +396,7 @@ class TestDocument(Base):
     filename = Column(String, nullable=False)
     content_type = Column(String, nullable=False, default="application/pdf")
     file_data = Column(LargeBinary, nullable=False)
+    file_storage_key = Column(String, nullable=True)
     uploaded_by = Column(String, nullable=True)
     created_at = Column(DateTime, default=get_ist_now)
 
@@ -409,9 +413,35 @@ class LeadEnquiry(Base):
     status = Column(String, default="New", index=True, nullable=False)  # New, Follow-up, Interested, Visited, Converted, Not Interested
     last_conversation = Column(String, nullable=True)
     next_followup_date = Column(String, nullable=True)  # YYYY-MM-DD
+    academic_year = Column(String, nullable=True)
+    email = Column(String, nullable=True)
+    gender = Column(String, nullable=True)
+    dob = Column(String, nullable=True)
+    parent_name = Column(String, nullable=True)
+    parent_phone = Column(String, nullable=True)
+    parent_email = Column(String, nullable=True)
     handled_by = Column(String, nullable=True)
     created_at = Column(DateTime, default=get_ist_now)
     updated_at = Column(DateTime, default=get_ist_now)
+
+
+class BulkDataArchive(Base):
+    __tablename__ = "bulk_data_archives"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    title = Column(String, nullable=False)
+    category = Column(String, default="General", nullable=False)
+    filename = Column(String, nullable=False)
+    file_kind = Column(String, nullable=False)  # EXCEL | PDF | IMAGE
+    content_type = Column(String, nullable=False)
+    original_bytes = Column(Integer, nullable=False, default=0)
+    stored_bytes = Column(Integer, nullable=False, default=0)
+    file_data = Column(LargeBinary, nullable=False)
+    file_storage_key = Column(String, nullable=True)
+    notes = Column(String, nullable=True)
+    uploaded_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
 
 
 def _run_init_db():
@@ -424,6 +454,7 @@ def _run_init_db():
             ("integration_date", "DATETIME" if is_sqlite else "TIMESTAMP WITHOUT TIME ZONE"),
             ("logo_data", "BLOB" if is_sqlite else "BYTEA"),
             ("logo_content_type", "VARCHAR"),
+            ("logo_storage_key", "VARCHAR"),
             ("payslip_tagline", "VARCHAR"),
             ("payslip_reg_no", "VARCHAR"),
             ("payslip_signatory", "VARCHAR"),
@@ -453,6 +484,7 @@ def _run_init_db():
             ("address_doc_name", "VARCHAR"),
             ("address_doc_mime", "VARCHAR"),
             ("address_doc_data", "BLOB" if is_sqlite else "BYTEA"),
+            ("address_doc_storage_key", "VARCHAR"),
             ("biometric_id", "VARCHAR"),
             ("basic_salary", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
             ("hra", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
@@ -467,6 +499,24 @@ def _run_init_db():
             ("hra", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
             ("tds_deduction", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
             ("other_deductions", "FLOAT DEFAULT 0" if is_sqlite else "DOUBLE PRECISION DEFAULT 0"),
+        ],
+        "lead_enquiries": [
+            ("academic_year", "VARCHAR"),
+            ("email", "VARCHAR"),
+            ("gender", "VARCHAR"),
+            ("dob", "VARCHAR"),
+            ("parent_name", "VARCHAR"),
+            ("parent_phone", "VARCHAR"),
+            ("parent_email", "VARCHAR"),
+        ],
+        "timetable_images": [
+            ("image_storage_key", "VARCHAR"),
+        ],
+        "test_documents": [
+            ("file_storage_key", "VARCHAR"),
+        ],
+        "bulk_data_archives": [
+            ("file_storage_key", "VARCHAR"),
         ],
     }
 
@@ -587,6 +637,12 @@ def _run_init_db():
             "CREATE INDEX IF NOT EXISTS ix_test_docs_inst_test_type ON test_documents (institute_id, test_id, doc_type)",
             "CREATE INDEX IF NOT EXISTS ix_lead_enquiries_inst_status ON lead_enquiries (institute_id, status)",
             "CREATE INDEX IF NOT EXISTS ix_teachers_inst_biometric_id ON teachers (institute_id, biometric_id)",
+            "CREATE INDEX IF NOT EXISTS ix_fee_plans_inst_student ON student_fee_plans (institute_id, student_id)",
+            "CREATE INDEX IF NOT EXISTS ix_fee_installments_inst_status_due ON fee_installments (institute_id, status, due_date)",
+            "CREATE INDEX IF NOT EXISTS ix_faculty_payslips_inst_month ON faculty_payslips (institute_id, pay_month)",
+            "CREATE INDEX IF NOT EXISTS ix_institute_expenses_inst_date ON institute_expenses (institute_id, expense_date)",
+            "CREATE INDEX IF NOT EXISTS ix_classes_inst_name ON institute_classes (institute_id, name)",
+            "CREATE INDEX IF NOT EXISTS ix_bulk_archives_inst ON bulk_data_archives (institute_id, created_at)",
         ]
         for idx_sql in perf_indexes:
             try:

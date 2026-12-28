@@ -18,10 +18,27 @@ import threading
 import time
 from typing import Any, Dict, Optional
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Cookie, Depends, Header, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
+try:
+    from argon2 import PasswordHasher, Type as Argon2Type  # type: ignore
+    from argon2.exceptions import VerifyMismatchError  # type: ignore
+
+    _ARGON2_HASHER = PasswordHasher(type=Argon2Type.ID, time_cost=2, memory_cost=65536, parallelism=2)
+except ImportError:  # pragma: no cover - stdlib scrypt fallback when argon2-cffi unavailable
+    _ARGON2_HASHER = None
+    VerifyMismatchError = Exception  # type: ignore
+
 from database import Institute, PlatformSetting, Teacher, get_db
+
+ROLE_SUPER_ADMIN = "super_admin"
+ROLE_PAYROLL_ADMIN = "payroll_admin"
+ROLE_TEACHER = "teacher"
+ROLE_PARENT = "parent"
+
+TEACHER_COOKIE_NAME = "teacher_session"
+SUPER_ADMIN_COOKIE_NAME = "sa_session"
 
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
 
@@ -59,19 +76,51 @@ def get_signing_secret(db: Session) -> bytes:
 
 
 def hash_pin(pin: str) -> str:
-    salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", pin.strip().encode("utf-8"), salt.encode("utf-8"), 100_000)
-    return f"pbkdf2_sha256${salt}${dk.hex()}"
+    """Hash passwords/PINs using Argon2id (or stdlib scrypt fallback)."""
+    clean = (pin or "").strip()
+    if _ARGON2_HASHER is not None:
+        return _ARGON2_HASHER.hash(clean)
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(clean.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    return f"scrypt$16384$8$1${salt.hex()}${dk.hex()}"
 
 
 def verify_pin(pin: str, stored_hash: Optional[str]) -> bool:
-    if not pin or not stored_hash or "$" not in stored_hash:
+    """Verify PIN/password against Argon2id, scrypt, or legacy PBKDF2-SHA256 hashes."""
+    if not pin or not stored_hash:
+        return False
+    clean = pin.strip()
+    if stored_hash.startswith("$argon2"):
+        if _ARGON2_HASHER is None:
+            return False
+        try:
+            return bool(_ARGON2_HASHER.verify(stored_hash, clean))
+        except Exception:
+            return False
+    if stored_hash.startswith("scrypt$"):
+        parts = stored_hash.split("$")
+        if len(parts) != 6:
+            return False
+        try:
+            _, n_s, r_s, p_s, salt_hex, expected_hex = parts
+            dk = hashlib.scrypt(
+                clean.encode("utf-8"),
+                salt=bytes.fromhex(salt_hex),
+                n=int(n_s),
+                r=int(r_s),
+                p=int(p_s),
+                dklen=32,
+            )
+            return hmac.compare_digest(dk.hex(), expected_hex)
+        except Exception:
+            return False
+    if "$" not in stored_hash:
         return False
     parts = stored_hash.split("$")
     if len(parts) != 3 or parts[0] != "pbkdf2_sha256":
         return False
     _, salt, expected_hex = parts
-    dk = hashlib.pbkdf2_hmac("sha256", pin.strip().encode("utf-8"), salt.encode("utf-8"), 100_000)
+    dk = hashlib.pbkdf2_hmac("sha256", clean.encode("utf-8"), salt.encode("utf-8"), 100_000)
     return hmac.compare_digest(dk.hex(), expected_hex)
 
 
@@ -164,8 +213,10 @@ def verify_session_token(db: Session, token: str) -> Optional[Dict[str, Any]]:
 
 
 def serialize_institute_meta(inst: Institute) -> Dict[str, Any]:
-    has_logo = bool(getattr(inst, "logo_data", None))
-    logo_tag = len(inst.logo_data) if has_logo else 0
+    logo_key = getattr(inst, "logo_storage_key", None)
+    logo_raw = getattr(inst, "logo_data", None)
+    has_logo = bool(logo_key or logo_raw)
+    logo_tag = len(logo_raw) if logo_raw else (abs(hash(logo_key)) % 100000 if logo_key else 0)
     return {
         "id": inst.id,
         "code": inst.code,
@@ -183,7 +234,51 @@ def serialize_institute_meta(inst: Institute) -> Dict[str, Any]:
     }
 
 
-def serialize_teacher_summary(t: Teacher, inst_code: str = "") -> Dict[str, Any]:
+def is_admin_caller(
+    db: Session,
+    institute_id: int,
+    *,
+    x_teacher_token: Optional[str] = None,
+    x_super_admin_token: Optional[str] = None,
+    query_token: Optional[str] = None,
+) -> bool:
+    """Return True iff caller holds a valid Super Admin or institute Payroll Admin session."""
+    for sa_tok in (x_super_admin_token, query_token):
+        if sa_tok:
+            claims = verify_session_token(db, sa_tok)
+            if claims and claims.get("role") == ROLE_SUPER_ADMIN:
+                return True
+
+    for t_tok in (x_teacher_token, query_token):
+        if t_tok:
+            claims = verify_session_token(db, t_tok)
+            if not claims or claims.get("inst_id") != institute_id:
+                continue
+            teacher = (
+                db.query(Teacher)
+                .filter(
+                    Teacher.id == claims.get("teacher_id"),
+                    Teacher.institute_id == institute_id,
+                    Teacher.is_active == True,
+                )
+                .first()
+            )
+            if not teacher or not teacher.is_payroll_admin:
+                continue
+            if teacher.bound_device_id:
+                tok_dev = (claims.get("device_id") or "").strip()
+                if not tok_dev or tok_dev != teacher.bound_device_id:
+                    continue
+            return True
+    return False
+
+
+def serialize_teacher_summary(
+    t: Teacher,
+    inst_code: str = "",
+    *,
+    include_admin_docs: bool = False,
+) -> Dict[str, Any]:
     basic = round(float(getattr(t, "basic_salary", 0.0) or 0.0), 2)
     hra = round(float(getattr(t, "hra", 0.0) or 0.0), 2)
     other_allowances = round(float(getattr(t, "other_allowances", 0.0) or 0.0), 2)
@@ -191,7 +286,10 @@ def serialize_teacher_summary(t: Teacher, inst_code: str = "") -> Dict[str, Any]
     other_ded = round(float(getattr(t, "other_deductions", 0.0) or 0.0), 2)
     gross = round(basic + hra + other_allowances, 2)
     net = round(max(0.0, gross - tds - other_ded), 2)
-    has_doc = bool(getattr(t, "address_doc_data", None))
+    has_doc = bool(
+        include_admin_docs
+        and (getattr(t, "address_doc_storage_key", None) or getattr(t, "address_doc_data", None))
+    )
     return {
         "id": t.id,
         "name": t.name,
@@ -200,15 +298,16 @@ def serialize_teacher_summary(t: Teacher, inst_code: str = "") -> Dict[str, Any]
         "biometric_id": getattr(t, "biometric_id", None) or "",
         "address": getattr(t, "address", None) or "",
         "has_address_doc": has_doc,
-        "address_doc_name": getattr(t, "address_doc_name", None) or "",
+        "address_doc_name": (getattr(t, "address_doc_name", None) or "") if include_admin_docs else "",
         "address_doc_url": f"/api/institutes/{inst_code}/teachers/{t.id}/address-doc" if (has_doc and inst_code) else None,
-        "basic_salary": basic,
-        "hra": hra,
-        "other_allowances": other_allowances,
-        "tds_deduction": tds,
-        "other_deductions": other_ded,
-        "gross_salary": gross,
-        "net_salary": net,
+        "salary_visible": bool(include_admin_docs),
+        "basic_salary": basic if include_admin_docs else None,
+        "hra": hra if include_admin_docs else None,
+        "other_allowances": other_allowances if include_admin_docs else None,
+        "tds_deduction": tds if include_admin_docs else None,
+        "other_deductions": other_ded if include_admin_docs else None,
+        "gross_salary": gross if include_admin_docs else None,
+        "net_salary": net if include_admin_docs else None,
         "is_active": bool(t.is_active),
         "is_payroll_admin": bool(t.is_payroll_admin),
         "has_bound_device": bool(t.bound_device_id),
@@ -216,23 +315,59 @@ def serialize_teacher_summary(t: Teacher, inst_code: str = "") -> Dict[str, Any]
     }
 
 
+def _should_use_secure_cookie(request: Optional[Request] = None) -> bool:
+    env_flag = os.getenv("COOKIE_SECURE", "").strip().lower()
+    if env_flag in ("true", "1", "yes"):
+        return True
+    if env_flag in ("false", "0", "no"):
+        return False
+    if request is not None:
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+        return proto == "https"
+    return False
+
+
+def set_session_cookie(
+    response: Response,
+    cookie_name: str,
+    token: str,
+    max_age: int = SESSION_TTL_SECONDS,
+    request: Optional[Request] = None,
+) -> None:
+    response.set_cookie(
+        key=cookie_name,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        samesite="lax",
+        secure=_should_use_secure_cookie(request),
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response, cookie_name: str) -> None:
+    response.delete_cookie(key=cookie_name, path="/", httponly=True, samesite="lax")
+
+
 def require_teacher_session(
     institute_code: str,
     x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    teacher_session: Optional[str] = Cookie(default=None),
     db: Session = Depends(get_db),
 ) -> Teacher:
-    """Authenticate an active Teacher session for the target institute and enforce Payroll device lock."""
+    """Authenticate an active Teacher session via Header or HttpOnly Cookie and enforce Payroll device lock."""
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
-    if not x_teacher_token:
+    raw_token = x_teacher_token or teacher_session
+    if not raw_token:
         raise HTTPException(
             status_code=401,
             detail="Teacher authorization required. Please verify with a registered faculty account.",
         )
 
-    claims = verify_session_token(db, x_teacher_token)
+    claims = verify_session_token(db, raw_token)
     if not claims or claims.get("inst_id") != inst.id:
         raise HTTPException(status_code=401, detail="Invalid or expired teacher session.")
 
@@ -271,20 +406,65 @@ def require_payroll_admin_session(
     return teacher
 
 
+def require_role(*allowed_roles: str):
+    """Reusable RBAC FastAPI dependency enforcing explicit role membership."""
+    allowed = {r.lower().strip() for r in allowed_roles}
+
+    def _guard(
+        institute_code: Optional[str] = None,
+        x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+        teacher_session: Optional[str] = Cookie(default=None),
+        x_super_admin_token: Optional[str] = Header(default=None, alias="X-Super-Admin-Token"),
+        sa_session: Optional[str] = Cookie(default=None),
+        db: Session = Depends(get_db),
+    ) -> Dict[str, Any]:
+        sa_tok = x_super_admin_token or sa_session
+        if sa_tok:
+            claims = verify_session_token(db, sa_tok)
+            if claims and claims.get("role") == ROLE_SUPER_ADMIN and ROLE_SUPER_ADMIN in allowed:
+                return {"role": ROLE_SUPER_ADMIN, "username": claims.get("username") or SUPER_ADMIN_USERNAME}
+
+        t_tok = x_teacher_token or teacher_session
+        if t_tok and institute_code:
+            inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
+            claims = verify_session_token(db, t_tok)
+            if inst and claims and claims.get("inst_id") == inst.id:
+                teacher = (
+                    db.query(Teacher)
+                    .filter(Teacher.id == claims.get("teacher_id"), Teacher.institute_id == inst.id, Teacher.is_active == True)
+                    .first()
+                )
+                if teacher:
+                    role = ROLE_PAYROLL_ADMIN if teacher.is_payroll_admin else ROLE_TEACHER
+                    if role in allowed or (role == ROLE_PAYROLL_ADMIN and ROLE_TEACHER in allowed):
+                        return {"role": role, "teacher": teacher, "inst": inst}
+                    raise HTTPException(status_code=403, detail=f"Role '{role}' is not permitted for this action.")
+
+        if sa_tok or t_tok:
+            raise HTTPException(status_code=403, detail="Insufficient permissions for this resource.")
+        raise HTTPException(status_code=401, detail="Authentication required for this resource.")
+
+    return _guard
+
+
 SUPER_ADMIN_USERNAME = os.getenv("SUPER_ADMIN_USERNAME", "sysadmin")
 SUPER_ADMIN_PASSWORD = os.getenv("SUPER_ADMIN_PASSWORD", "systemadmin")
+SUPER_ADMIN_PASSWORD_HASH = os.getenv("SUPER_ADMIN_PASSWORD_HASH", "").strip()
 SUPER_ADMIN_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
 
 
 def verify_super_admin_credentials(username: str, password: str) -> bool:
     u_ok = hmac.compare_digest((username or "").strip(), SUPER_ADMIN_USERNAME)
-    p_ok = hmac.compare_digest(password or "", SUPER_ADMIN_PASSWORD)
-    return u_ok and p_ok
+    if not u_ok:
+        return False
+    if SUPER_ADMIN_PASSWORD_HASH:
+        return verify_pin(password or "", SUPER_ADMIN_PASSWORD_HASH)
+    return hmac.compare_digest(password or "", SUPER_ADMIN_PASSWORD)
 
 
 def issue_super_admin_token(db: Session) -> str:
     payload = {
-        "role": "super_admin",
+        "role": ROLE_SUPER_ADMIN,
         "username": SUPER_ADMIN_USERNAME,
         "exp": int(time.time()) + SUPER_ADMIN_TTL_SECONDS,
     }
@@ -296,11 +476,13 @@ def issue_super_admin_token(db: Session) -> str:
 
 def require_super_admin_session(
     x_super_admin_token: Optional[str] = Header(default=None, alias="X-Super-Admin-Token"),
+    sa_session: Optional[str] = Cookie(default=None),
     db: Session = Depends(get_db),
 ) -> str:
-    if not x_super_admin_token:
+    raw_token = x_super_admin_token or sa_session
+    if not raw_token:
         raise HTTPException(status_code=401, detail="Super Admin login required.")
-    claims = verify_session_token(db, x_super_admin_token)
-    if not claims or claims.get("role") != "super_admin":
+    claims = verify_session_token(db, raw_token)
+    if not claims or claims.get("role") != ROLE_SUPER_ADMIN:
         raise HTTPException(status_code=401, detail="Invalid or expired Super Admin session.")
     return str(claims.get("username") or SUPER_ADMIN_USERNAME)

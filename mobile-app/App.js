@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  Animated,
   StyleSheet,
   Text,
   View,
-  TextInput,
   TouchableOpacity,
   FlatList,
   ActivityIndicator,
@@ -65,12 +65,33 @@ import ParentBillingCard from './components/ParentBillingCard';
 import EarlyExitAlarmModal from './components/EarlyExitAlarmModal';
 import ClassManagementScreen from './components/ClassManagementScreen';
 import InstituteBrandingModal from './components/InstituteBrandingModal';
+import TextInput from './components/StyledTextInput';
 import {
   TeacherBillingScreen,
   TeacherPayrollScreen,
   TeacherExpensesScreen,
   TeacherEnquiriesScreen,
 } from './components/TeacherFinanceScreens';
+import {
+  AnimatedEntrance,
+  AnimatedTabStage,
+  AnimatedPressableCard,
+  LivePulseBadge,
+  AnimatedCounter,
+  AnimatedProgressBar,
+  SwipeablePager,
+  MorphingBottomBar,
+  AnimatedSegmentedPill,
+  BiometricRadarBeacon,
+  LiveGateTelemetryStrip,
+  SkeletonCardList,
+  useReducedMotion,
+} from './components/AnimatedPrimitives';
+import PunchDetailBottomSheet from './components/PunchDetailBottomSheet';
+import {
+  downloadAndOpenMaskedDocument,
+  MaskedDocumentPreviewModal,
+} from './components/maskedDownloader';
 
 // Tracks active auth session role so foreground handler blocks student alerts during Teacher login
 let _authSnapshot = { isLoggedIn: false, activeRole: 'parent' };
@@ -135,6 +156,22 @@ function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
 const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 /**
+ * Debounce rapid text inputs to avoid expensive filtering on every keystroke.
+ */
+function useDebouncedValue(value, delayMs = 220) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    if (!value) {
+      setDebounced(value);
+      return;
+    }
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/**
  * 1. Reusable Dropdown Picker Component
  */
 function DropdownPicker({
@@ -149,6 +186,7 @@ function DropdownPicker({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedDropdownQuery = useDebouncedValue(searchQuery, 200);
 
   // Normalize options to [{ value, label, subLabel, icon, badge }]
   const normalizedOptions = options.map((opt) => {
@@ -167,8 +205,8 @@ function DropdownPicker({
   const selectedOpt = normalizedOptions.find((o) => String(o.value) === String(value));
 
   const filteredOptions = normalizedOptions.filter((o) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
+    if (!debouncedDropdownQuery.trim()) return true;
+    const q = debouncedDropdownQuery.toLowerCase();
     return (
       o.label.toLowerCase().includes(q) ||
       (o.subLabel && o.subLabel.toLowerCase().includes(q))
@@ -366,6 +404,24 @@ function SidebarDrawer({
   selectedStudentId,
   onSelectStudent,
 }) {
+  const reduced = useReducedMotion();
+  const drawerSlideX = useRef(new Animated.Value(-320)).current;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (reduced) {
+      drawerSlideX.setValue(0);
+      return;
+    }
+    drawerSlideX.setValue(-320);
+    Animated.spring(drawerSlideX, {
+      toValue: 0,
+      tension: 82,
+      friction: 13,
+      useNativeDriver: true,
+    }).start();
+  }, [isOpen, reduced, drawerSlideX]);
+
   if (!isOpen) return null;
 
   const isParent = role === 'parent';
@@ -381,13 +437,13 @@ function SidebarDrawer({
         />
 
         {/* Drawer Content Panel (Slides from left) */}
-        <View style={styles.drawerContainer}>
+        <Animated.View style={[styles.drawerContainer, { transform: [{ translateX: drawerSlideX }] }]}>
           {/* Drawer Header */}
           <View style={styles.drawerHeader}>
             <View style={styles.drawerHeaderTop}>
               <View style={styles.drawerRoleBadge}>
                 <Text style={styles.drawerRoleBadgeText}>
-                  {isParent ? 'PARENT PORTAL' : 'FACULTY PORTAL'}
+                  {isParent ? 'PARENT PORTAL' : userProfile.isAdmin ? 'ADMIN PORTAL' : 'FACULTY PORTAL'}
                 </Text>
               </View>
               <TouchableOpacity style={styles.drawerCloseBtn} onPress={onClose} activeOpacity={0.7}>
@@ -418,7 +474,11 @@ function SidebarDrawer({
           </View>
 
           {/* Drawer Navigation Items */}
-          <ScrollView style={styles.drawerBody} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            style={styles.drawerBody}
+            contentContainerStyle={{ paddingBottom: 18 }}
+            showsVerticalScrollIndicator={false}
+          >
             {/* Multi-student selector in drawer for parents */}
             {isParent && studentsList.length > 1 && (
               <View style={styles.drawerStudentSelector}>
@@ -573,17 +633,17 @@ function SidebarDrawer({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.drawerNavItem, activeTab === 'students_mgmt' && styles.drawerNavItemActive]}
+                  style={[styles.drawerNavItem, (activeTab === 'students_mgmt' || activeTab === 'classes_mgmt') && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('students_mgmt'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
                     <UsersDirectoryIcon size={18} color="#4F46E5" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.drawerNavText, activeTab === 'students_mgmt' && styles.drawerNavTextActive]}>
-                      Students Directory
+                    <Text style={[styles.drawerNavText, (activeTab === 'students_mgmt' || activeTab === 'classes_mgmt') && styles.drawerNavTextActive]}>
+                      Students & Batches
                     </Text>
-                    <Text style={styles.drawerNavSubText}>Enroll, edit & growth charts</Text>
+                    <Text style={styles.drawerNavSubText}>Students, classes, batches & growth</Text>
                   </View>
                   <View style={styles.drawerBadgeBlue}>
                     <Text style={styles.drawerBadgeBlueText}>{counts.students || 0}</Text>
@@ -592,36 +652,17 @@ function SidebarDrawer({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.drawerNavItem, activeTab === 'classes_mgmt' && styles.drawerNavItemActive]}
-                  onPress={() => { onNavigate('classes_mgmt'); onClose(); }}
-                >
-                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#EEF2FF' }]}>
-                    <ScheduleCalendarIcon size={18} color="#4F46E5" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.drawerNavText, activeTab === 'classes_mgmt' && styles.drawerNavTextActive]}>
-                      Classes & Batches
-                    </Text>
-                    <Text style={styles.drawerNavSubText}>Group students into Class 11, 12</Text>
-                  </View>
-                  <View style={styles.drawerBadgeBlue}>
-                    <Text style={styles.drawerBadgeBlueText}>{counts.classesGroup || 0}</Text>
-                  </View>
-                  <Text style={styles.drawerNavArrow}>›</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.drawerNavItem, activeTab === 'teachers_mgmt' && styles.drawerNavItemActive]}
+                  style={[styles.drawerNavItem, (activeTab === 'teachers_mgmt' || activeTab === 'payroll_mgmt') && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('teachers_mgmt'); onClose(); }}
                 >
                   <View style={[styles.drawerNavIconBox, { backgroundColor: '#F3E8FF' }]}>
                     <FacultyTieIcon size={18} color="#7C3AED" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.drawerNavText, activeTab === 'teachers_mgmt' && styles.drawerNavTextActive]}>
-                      Faculty Members
+                    <Text style={[styles.drawerNavText, (activeTab === 'teachers_mgmt' || activeTab === 'payroll_mgmt') && styles.drawerNavTextActive]}>
+                      Faculty & Payslips
                     </Text>
-                    <Text style={styles.drawerNavSubText}>Manage authorized teachers</Text>
+                    <Text style={styles.drawerNavSubText}>Teachers, salary setup & payslips</Text>
                   </View>
                   <View style={styles.drawerBadgePurple}>
                     <Text style={styles.drawerBadgePurpleText}>{counts.teachers || 0}</Text>
@@ -722,22 +763,6 @@ function SidebarDrawer({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.drawerNavItem, activeTab === 'payroll_mgmt' && styles.drawerNavItemActive]}
-                  onPress={() => { onNavigate('payroll_mgmt'); onClose(); }}
-                >
-                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#DCFCE7' }]}>
-                    <PayslipWalletIcon size={18} color="#059669" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.drawerNavText, activeTab === 'payroll_mgmt' && styles.drawerNavTextActive]}>
-                      Faculty Payslips
-                    </Text>
-                    <Text style={styles.drawerNavSubText}>Super Admin teacher salary slips</Text>
-                  </View>
-                  <Text style={styles.drawerNavArrow}>›</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
                   style={[styles.drawerNavItem, activeTab === 'expenses_mgmt' && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('expenses_mgmt'); onClose(); }}
                 >
@@ -806,17 +831,20 @@ function SidebarDrawer({
               </View>
               <Text style={styles.drawerActionText}>Sync & Refresh Data</Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.drawerActionItem, { marginTop: 6 }]}
-              onPress={() => { onClose(); onLogout && onLogout(); }}
-            >
-              <View style={{ width: 24, alignItems: 'center', marginRight: 10 }}>
-                <ExitDoorIcon size={16} color="#EF4444" />
-              </View>
-              <Text style={[styles.drawerActionText, { color: '#EF4444', fontWeight: '700' }]}>Logout</Text>
-            </TouchableOpacity>
           </ScrollView>
+
+          {/* Pinned Responsive Logout Action Bar (Always visible above system bar) */}
+          <View style={styles.drawerLogoutBar}>
+            <TouchableOpacity
+              style={styles.drawerLogoutBtn}
+              onPress={() => { onClose(); onLogout && onLogout(); }}
+              activeOpacity={0.8}
+              accessibilityLabel="Logout from account"
+            >
+              <ExitDoorIcon size={16} color="#DC2626" />
+              <Text style={styles.drawerLogoutBtnText}>Logout</Text>
+            </TouchableOpacity>
+          </View>
 
           {/* Drawer Footer */}
           <View style={styles.drawerFooter}>
@@ -826,7 +854,7 @@ function SidebarDrawer({
             </View>
             <Text style={styles.drawerVersionText}>v1.0.0 • OTA Enabled</Text>
           </View>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -865,9 +893,11 @@ export default function App() {
 
   // Active navigation tab (Default to icon-based 'home')
   // Parent Tabs: 'home' | 'attendance' | 'announcements' | 'timetable' | 'tests'
-  // Teacher Tabs: 'home' | 'live_feed' | 'students_mgmt' | 'teachers_mgmt' | 'early_out' | 'notices' | 'timetable_mgmt' | 'tests_mgmt' | 'billing_mgmt' | 'payroll_mgmt' | 'expenses_mgmt'
+  // Teacher Tabs: 'home' | 'live_feed' | 'students_mgmt' | 'teachers_mgmt' | 'early_out' | 'notices' | 'timetable_mgmt' | 'tests_mgmt' | 'billing_mgmt' | 'expenses_mgmt' | 'enquiries_mgmt'
   const [parentTab, setParentTab] = useState('home');
   const [teacherTab, setTeacherTab] = useState('home');
+  const [studentsSubTab, setStudentsSubTab] = useState('directory');
+  const [facultySubTab, setFacultySubTab] = useState('directory');
 
   const getPersistentDeviceId = useCallback(async () => {
     try {
@@ -989,8 +1019,12 @@ export default function App() {
   const [ttClassFilter, setTtClassFilter] = useState('All');
   const [teachersList, setTeachersList] = useState([]);
   const [livePunches, setLivePunches] = useState([]);
+  const [livePunchesPage, setLivePunchesPage] = useState(1);
+  const [livePunchesMeta, setLivePunchesMeta] = useState({ page: 1, total_pages: 1, total: 0, has_next: false, has_prev: false });
+  const livePunchesPageRef = useRef(1);
   const [liveFeedFilter, setLiveFeedFilter] = useState('ALL'); // 'ALL' | 'TODAY' | 'ENTRY' | 'EXIT' | 'EARLY_EXIT'
   const [liveFeedSearch, setLiveFeedSearch] = useState('');
+  const debouncedLiveFeedSearch = useDebouncedValue(liveFeedSearch, 220);
   const [earlyOutStudentId, setEarlyOutStudentId] = useState('');
   const [earlyOutReason, setEarlyOutReason] = useState('Medical / Sick');
   const [earlyOutNotes, setEarlyOutNotes] = useState('');
@@ -998,6 +1032,7 @@ export default function App() {
 
   // Teacher Students Directory State
   const [studentSearch, setStudentSearch] = useState('');
+  const debouncedStudentSearch = useDebouncedValue(studentSearch, 220);
   const [showStudentForm, setShowStudentForm] = useState(false);
   const [editingStudentId, setEditingStudentId] = useState(null);
   const [stIdInput, setStIdInput] = useState('');
@@ -1027,6 +1062,33 @@ export default function App() {
   const [teacherTdsInput, setTeacherTdsInput] = useState('0');
   const [teacherOtherDedInput, setTeacherOtherDedInput] = useState('0');
   const [teacherSubmitting, setTeacherSubmitting] = useState(false);
+  const [detailSheetPunch, setDetailSheetPunch] = useState(null);
+  const [docLoading, setDocLoading] = useState(false);
+  const [docPreview, setDocPreview] = useState(null);
+  const [batchCumGrade, setBatchCumGrade] = useState('All');
+  const [batchCumData, setBatchCumData] = useState(null);
+  const [batchCumLoading, setBatchCumLoading] = useState(false);
+  const [batchCumExporting, setBatchCumExporting] = useState(false);
+
+  const openMaskedFile = async (relativeOrFullUrl, fileName, title, extraHeaders = {}) => {
+    const fullUrl = relativeOrFullUrl.startsWith('http')
+      ? relativeOrFullUrl
+      : `${SERVER_URL}${relativeOrFullUrl}`;
+    setDocLoading(true);
+    try {
+      await downloadAndOpenMaskedDocument({
+        url: fullUrl,
+        fileName,
+        title,
+        headers: extraHeaders,
+        onPreviewImage: (img) => setDocPreview(img),
+      });
+    } catch (e) {
+      Alert.alert('Document Error', e?.message || 'Unable to open document.');
+    } finally {
+      setDocLoading(false);
+    }
+  };
 
   // Teacher Announcement Form
   const [annTitle, setAnnTitle] = useState('');
@@ -1053,6 +1115,7 @@ export default function App() {
   const [testRemarksMap, setTestRemarksMap] = useState({});
   const [savedTestScoresMap, setSavedTestScoresMap] = useState({});
   const [gradeStudentSearch, setGradeStudentSearch] = useState('');
+  const debouncedGradeStudentSearch = useDebouncedValue(gradeStudentSearch, 220);
   const [newTestName, setNewTestName] = useState('');
   const [newTestSubject, setNewTestSubject] = useState('');
   const [newTestMaxMarks, setNewTestMaxMarks] = useState('100');
@@ -1220,7 +1283,7 @@ export default function App() {
                 setTeacherData(meData.teacher || null);
                 setTeacherSessionToken(savedToken);
                 setInstituteMeta(metaJson);
-                loadTeacherData(savedCode);
+                loadTeacherData(savedCode, savedToken);
                 if (existingToken) {
                   syncPushTokenToServer(existingToken, savedCode, savedPhone);
                 }
@@ -1274,7 +1337,7 @@ export default function App() {
               setStudents(data.students || []);
 
               if (roleToSet === 'teacher') {
-                loadTeacherData(savedCode);
+                loadTeacherData(savedCode, data.session_token || null);
                 if (existingToken) {
                   unregisteredTokenRef.current = existingToken;
                 }
@@ -1643,7 +1706,9 @@ export default function App() {
     }
 
     const pollInterval = setInterval(() => {
-      fetchLivePunches(instituteCode);
+      if (livePunchesPageRef.current === 1) {
+        fetchLivePunches(instituteCode, 1);
+      }
     }, 15000);
 
     return () => clearInterval(pollInterval);
@@ -1781,7 +1846,7 @@ export default function App() {
 
     let firstStudent = null;
     if (chosenRole === 'teacher') {
-      loadTeacherData(cleanCode);
+      loadTeacherData(cleanCode, data.session_token || null);
       if (existingToken) {
         unregisteredTokenRef.current = existingToken;
       }
@@ -2053,13 +2118,13 @@ export default function App() {
   };
 
   // Load all teacher dashboard data
-  const loadTeacherData = async (code) => {
+  const loadTeacherData = async (code, tokenOverride = null) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     if (!c) return;
 
     fetchInstituteStudents(c);
     fetchInstituteClasses(c);
-    fetchTeachersList(c);
+    fetchTeachersList(c, tokenOverride);
     fetchLivePunches(c);
     fetchAnnouncements(c);
     fetchTimetable(c);
@@ -2339,10 +2404,62 @@ export default function App() {
     }
   };
 
-  const fetchTeachersList = async (code) => {
-    const c = (code || instituteCode || '').trim().toLowerCase();
+  const fetchBatchCumulative = useCallback(async (gradeOverride = null, codeOverride = null, tokOverride = null) => {
+    const c = (codeOverride || instituteCode || '').trim().toLowerCase();
+    const g = (gradeOverride !== null ? gradeOverride : batchCumGrade) || 'All';
+    const tok = tokOverride || teacherSessionToken || '';
+    if (!c || !tok) return;
+    setBatchCumLoading(true);
     try {
-      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/teachers`, {}, 8000);
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/tests/cumulative-batch?grade=${encodeURIComponent(g)}`,
+        { headers: { 'X-Teacher-Token': tok } },
+        10000
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setBatchCumData(data);
+      }
+    } catch (e) {
+      console.log('Error fetching batch cumulative scores:', e);
+    } finally {
+      setBatchCumLoading(false);
+    }
+  }, [instituteCode, batchCumGrade, teacherSessionToken]);
+
+  useEffect(() => {
+    if (activeRole === 'teacher' && teacherTab === 'tests_mgmt' && instituteCode && teacherSessionToken) {
+      fetchBatchCumulative(batchCumGrade, instituteCode, teacherSessionToken);
+    }
+  }, [activeRole, teacherTab, batchCumGrade, instituteCode, teacherSessionToken, fetchBatchCumulative]);
+
+  const handleExportBatchCumulativeExcel = async () => {
+    const c = (instituteCode || '').trim().toLowerCase();
+    const g = batchCumGrade || 'All';
+    if (!c || !teacherSessionToken) return;
+    const safeBatch = g.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    setBatchCumExporting(true);
+    try {
+      await openMaskedFile(
+        `${SERVER_URL}/api/institutes/${c}/tests/cumulative-batch/export?grade=${encodeURIComponent(g)}`,
+        `Cumulative_Test_Scores_${safeBatch}.xlsx`,
+        `${g} • Cumulative Test Scores`,
+        { 'X-Teacher-Token': teacherSessionToken }
+      );
+    } finally {
+      setBatchCumExporting(false);
+    }
+  };
+
+  const fetchTeachersList = async (code, tokenOverride = null) => {
+    const c = (code || instituteCode || '').trim().toLowerCase();
+    const tok = tokenOverride || teacherSessionToken || '';
+    try {
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/teachers`,
+        tok ? { headers: { 'X-Teacher-Token': tok } } : {},
+        8000
+      );
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) setTeachersList(data);
@@ -2352,16 +2469,24 @@ export default function App() {
     }
   };
 
-  const fetchLivePunches = async (code) => {
+  const fetchLivePunches = async (code, pageOverride = null) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     if (!c) return;
+    const pg = Math.max(1, pageOverride !== null ? pageOverride : livePunchesPageRef.current);
     try {
-      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/recent-punches?limit=60`, {}, 6000);
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/recent-punches?page=${pg}&limit=25&paginated=true`,
+        {},
+        8000
+      );
       if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setLivePunches(deduplicatePunchesByBuffer(data));
-        }
+        const payload = await res.json();
+        const items = Array.isArray(payload) ? payload : (payload?.items || []);
+        const meta = (!Array.isArray(payload) && payload?.pagination)
+          ? payload.pagination
+          : { page: pg, total_pages: items.length >= 25 ? pg + 1 : pg, total: items.length, has_next: items.length >= 25, has_prev: pg > 1 };
+        setLivePunches(deduplicatePunchesByBuffer(items));
+        setLivePunchesMeta(meta);
       }
     } catch (e) {
       // silent polling error
@@ -2493,6 +2618,8 @@ export default function App() {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
+            const snapshot = allStudents;
+            setAllStudents((prev) => prev.filter((s) => String(s.student_id) !== String(studentId)));
             try {
               const c = instituteCode.trim().toLowerCase();
               const res = await fetchWithTimeout(
@@ -2503,7 +2630,8 @@ export default function App() {
               if (!res.ok) throw new Error('Failed to delete student.');
               fetchInstituteStudents(c);
             } catch (e) {
-              Alert.alert('Error', e.message || 'Failed to delete student.');
+              setAllStudents(snapshot);
+              Alert.alert('Error', e.message || 'Failed to delete student — restored.');
             }
           },
         },
@@ -2534,7 +2662,41 @@ export default function App() {
     }
   };
 
-  const pickMediaFileBase64 = async (purposeLabel = 'file') => {
+  const readUriAsBase64 = async (uri) => {
+    if (!uri) return '';
+    if (uri.startsWith('data:') && uri.includes(';base64,')) {
+      return uri.split(';base64,', 2)[1] || '';
+    }
+    try {
+      const FileSystem = require('expo-file-system');
+      if (FileSystem?.readAsStringAsync) {
+        return await FileSystem.readAsStringAsync(uri, {
+          encoding: (FileSystem.EncodingType && FileSystem.EncodingType.Base64) || 'base64',
+        });
+      }
+      if (FileSystem?.File) {
+        const f = new FileSystem.File(uri);
+        if (typeof f.base64 === 'function') return await f.base64();
+      }
+    } catch (e) {}
+    try {
+      const legacyFs = require('expo-file-system/legacy');
+      if (legacyFs?.readAsStringAsync) {
+        return await legacyFs.readAsStringAsync(uri, { encoding: 'base64' });
+      }
+    } catch (e) {}
+    const res = await fetch(uri);
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return typeof btoa === 'function' ? btoa(bin) : Buffer.from(bin, 'binary').toString('base64');
+  };
+
+  const pickGalleryImageBase64 = async (purposeLabel = 'file') => {
     const c = instituteCode.trim().toLowerCase();
     let ImagePicker;
     try {
@@ -2545,7 +2707,7 @@ export default function App() {
     if (!ImagePicker || !ImagePicker.launchImageLibraryAsync) {
       Alert.alert(
         'Use Web Portal Upload',
-        `Gallery upload for ${purposeLabel} needs expo-image-picker or use the Institute Web Portal (supports PDF & images).`,
+        `Upload for ${purposeLabel} can be done from the Institute Web Portal (supports PDF & images).`,
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Open Web Portal', onPress: () => Linking.openURL(`${SERVER_URL}/portal/${c}`) },
@@ -2561,20 +2723,126 @@ export default function App() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions ? ImagePicker.MediaTypeOptions.Images : ['images'],
       allowsEditing: false,
-      quality: 0.85,
+      quality: 0.6,
       base64: true,
     });
     if (result.canceled || !result.assets || !result.assets[0]) return null;
     const asset = result.assets[0];
-    if (!asset.base64) {
-      Alert.alert('Error', 'Could not read selected file data.');
+    const b64 = asset.base64 || (await readUriAsBase64(asset.uri));
+    if (!b64) {
+      Alert.alert('Error', 'Could not read selected image data.');
+      return null;
+    }
+    const approxBytes = Math.floor((b64.length * 3) / 4);
+    if (approxBytes > 8 * 1024 * 1024) {
+      Alert.alert('File Too Large', 'Please pick a file under 8 MB.');
       return null;
     }
     return {
-      base64: asset.base64,
+      base64: b64,
+      rawBytes: approxBytes,
       mimeType: asset.mimeType || 'image/jpeg',
       fileName: asset.fileName || `${purposeLabel.replace(/\s+/g, '_').toLowerCase()}.jpg`,
     };
+  };
+
+  const pickPdfOrDocumentBase64 = async (purposeLabel = 'file') => {
+    let DocumentPicker;
+    try {
+      DocumentPicker = require('expo-document-picker');
+    } catch (e) {
+      DocumentPicker = null;
+    }
+    if (!DocumentPicker || !DocumentPicker.getDocumentAsync) {
+      return await pickGalleryImageBase64(purposeLabel);
+    }
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/*'],
+        copyToCacheDirectory: true,
+        multiple: false,
+        base64: true,
+      });
+      if (res?.canceled) return null;
+      const asset = Array.isArray(res?.assets) && res.assets[0] ? res.assets[0] : (res?.uri ? res : null);
+      if (!asset) return null;
+      if (asset.size && asset.size > 8 * 1024 * 1024) {
+        Alert.alert('File Too Large', 'PDF or image must be under 8 MB before server compression.');
+        return null;
+      }
+      const b64 = asset.base64 || (await readUriAsBase64(asset.uri));
+      if (!b64) {
+        Alert.alert('Error', 'Could not read selected file bytes.');
+        return null;
+      }
+      const approxBytes = asset.size || Math.floor((b64.length * 3) / 4);
+      const name = asset.name || `${purposeLabel.replace(/\s+/g, '_').toLowerCase()}.pdf`;
+      const mime = asset.mimeType || (name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      return {
+        base64: b64,
+        rawBytes: approxBytes,
+        mimeType: mime,
+        fileName: name,
+      };
+    } catch (err) {
+      Alert.alert(
+        'PDF Picker Unavailable',
+        'Could not open document picker on this binary. You can pick an image from Gallery or open the Web Portal.',
+        [
+          { text: 'Gallery Photo', onPress: () => {} },
+          { text: 'Open Web Portal', onPress: () => Linking.openURL(`${SERVER_URL}/portal/${instituteCode.trim().toLowerCase()}`) },
+        ]
+      );
+      return null;
+    }
+  };
+
+  const pickMediaFileBase64 = async (purposeLabel = 'file', allowPdf = true) => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      return await new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = allowPdf ? '.pdf,application/pdf,image/*' : 'image/*';
+        input.onchange = () => {
+          const f = input.files && input.files[0];
+          if (!f) return resolve(null);
+          if (f.size > 8 * 1024 * 1024) {
+            Alert.alert('File Too Large', 'File must be under 8 MB.');
+            return resolve(null);
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            const dataUrl = String(reader.result || '');
+            const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+            resolve({
+              base64: b64,
+              rawBytes: f.size,
+              mimeType: f.type || (f.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
+              fileName: f.name,
+            });
+          };
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(f);
+        };
+        input.click();
+      });
+    }
+
+    if (!allowPdf) {
+      return await pickGalleryImageBase64(purposeLabel);
+    }
+
+    return await new Promise((resolve) => {
+      Alert.alert(
+        `Upload ${purposeLabel}`,
+        'PDF files and photos are automatically compressed on upload to save storage & mobile data.',
+        [
+          { text: 'PDF / Document', onPress: async () => resolve(await pickPdfOrDocumentBase64(purposeLabel)) },
+          { text: 'Gallery Image', onPress: async () => resolve(await pickGalleryImageBase64(purposeLabel)) },
+          { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        ]
+      );
+    });
   };
 
   const resetTeacherForm = () => {
@@ -2862,6 +3130,10 @@ export default function App() {
 
   const uploadTestDocBase64 = async (testId, docType, docObj) => {
     const c = instituteCode.trim().toLowerCase();
+    const safeAsciiName = String(docObj.fileName || `${docType}.pdf`)
+      .replace(/[^\x20-\x7E]+/g, '_')
+      .replace(/["\\]+/g, '_')
+      .trim() || `${docType}.pdf`;
     const res = await fetchWithTimeout(
       `${SERVER_URL}/api/institutes/${c}/tests/${testId}/documents/${docType}`,
       {
@@ -2870,7 +3142,7 @@ export default function App() {
         body: JSON.stringify({
           file_base64: docObj.base64,
           content_type: docObj.mimeType,
-          filename: docObj.fileName,
+          filename: safeAsciiName,
           uploaded_by: teacherData?.name || 'Faculty',
         }),
       },
@@ -2880,17 +3152,26 @@ export default function App() {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Failed to upload ${docType.replace('_', ' ')}`);
     }
+    return await res.json().catch(() => ({}));
   };
 
   const handleUploadDocForExistingTest = async (testId, docType) => {
-    const picked = await pickMediaFileBase64(docType === 'question_paper' ? 'Question Paper' : 'Answer Sheet');
+    const picked = await pickMediaFileBase64(docType === 'question_paper' ? 'Question Paper' : 'Answer Sheet', true);
     if (!picked) return;
     const key = `${testId}:${docType}`;
     setUploadingTestDocKey(key);
     try {
-      await uploadTestDocBase64(testId, docType, picked);
+      const resp = await uploadTestDocBase64(testId, docType, picked);
       await fetchTeacherTests(instituteCode.trim().toLowerCase());
-      Alert.alert('Uploaded', `${docType === 'question_paper' ? 'Question Paper' : 'Answer Sheet'} uploaded.`);
+      const origKb = picked.rawBytes ? Math.max(1, Math.round(picked.rawBytes / 1024)) : null;
+      const storedKb = resp?.stored_bytes ? Math.max(1, Math.round(resp.stored_bytes / 1024)) : null;
+      const pctSaved = origKb && storedKb && origKb > storedKb ? Math.round(((origKb - storedKb) / origKb) * 100) : 0;
+      const sizeMsg = storedKb
+        ? pctSaved > 0
+          ? ` (Compressed ${pctSaved}% → ${storedKb} KB)`
+          : ` (Stored compactly: ${storedKb} KB)`
+        : '';
+      Alert.alert('Uploaded', `${docType === 'question_paper' ? 'Question Paper' : 'Answer Sheet'} saved${sizeMsg}.`);
     } catch (e) {
       Alert.alert('Upload Failed', e.message || 'Failed to upload document.');
     } finally {
@@ -3213,7 +3494,11 @@ export default function App() {
     return (
       <View>
         {getDateHeader(item, index)}
-        <View style={[styles.logCard, item.is_early_exit && styles.earlyExitCard]}>
+        <TouchableOpacity
+          activeOpacity={0.82}
+          onPress={() => setDetailSheetPunch(item)}
+          style={[styles.logCard, item.is_early_exit && styles.earlyExitCard]}
+        >
           <PunchDirectionIcon isEntry={isEntry} size={22} />
           <View style={styles.logInfo}>
             <View style={styles.logRow}>
@@ -3242,10 +3527,10 @@ export default function App() {
 
             <View style={styles.logSubRow}>
               <ScannerTargetIcon size={12} color="#64748B" />
-              <Text style={styles.deviceLabel}>{item.device_name || 'Biometric Gate'}</Text>
+              <Text style={styles.deviceLabel}>{item.device_name || 'Biometric Gate'} • Tap for details ›</Text>
             </View>
           </View>
-        </View>
+        </TouchableOpacity>
       </View>
     );
   };
@@ -3277,19 +3562,24 @@ export default function App() {
             keyboardShouldPersistTaps="handled"
           >
           <View style={styles.loginWrapper}>
-            <View style={styles.heroSection}>
-              <View style={styles.logoCircle}>
-                <AcademyEmblem size={44} color="#FFFFFF" />
+            <AnimatedEntrance delay={30} distance={16}>
+              <View style={styles.heroSection}>
+                <BiometricRadarBeacon size={84}>
+                  <View style={[styles.logoCircle, { marginBottom: 0 }]}>
+                    <AcademyEmblem size={44} color="#FFFFFF" />
+                  </View>
+                </BiometricRadarBeacon>
+                <Text style={styles.heroTitle}>Student Attendance Tracker</Text>
+                <TouchableOpacity onPress={() => Linking.openURL('https://www.tiastech.in')} activeOpacity={0.8}>
+                  <Text style={styles.heroSubtitle}>
+                    Designed and Developed by <Text style={{ fontWeight: '800', textDecorationLine: 'underline', color: '#FFFFFF' }}>TIAS</Text>
+                  </Text>
+                </TouchableOpacity>
               </View>
-              <Text style={styles.heroTitle}>Student Attendance Tracker</Text>
-              <TouchableOpacity onPress={() => Linking.openURL('https://www.tiastech.in')} activeOpacity={0.8}>
-                <Text style={styles.heroSubtitle}>
-                  Designed and Developed by <Text style={{ fontWeight: '800', textDecorationLine: 'underline', color: '#FFFFFF' }}>TIAS</Text>
-                </Text>
-              </TouchableOpacity>
-            </View>
+            </AnimatedEntrance>
 
-            <View style={styles.loginCard}>
+            <AnimatedEntrance delay={140} distance={18}>
+              <View style={styles.loginCard}>
               <Text style={styles.cardHeader}>Institute Portal Login</Text>
               <Text style={styles.cardSubHeader}>Sign in as Teacher or Parent</Text>
 
@@ -3446,6 +3736,7 @@ export default function App() {
                 <Text style={styles.privacyLinkText}>Privacy Policy</Text>
               </TouchableOpacity>
             </View>
+            </AnimatedEntrance>
           </View>
         </ScrollView>
         </KeyboardAvoidingView>
@@ -3562,49 +3853,93 @@ export default function App() {
                 </View>
               )}
 
+              {/* ================= PARENT TAB: HORIZONTAL SWIPE + SLIDE PAGER ================= */}
+              <SwipeablePager
+                tabs={['home', 'attendance', 'announcements', 'timetable', 'tests']}
+                activeTab={parentTab}
+                onTabChange={setParentTab}
+                style={{ flex: 1 }}
+              >
               {/* ================= PARENT TAB: HOME (ICON-BASED DASHBOARD) ================= */}
               {parentTab === 'home' && (
                 <ScrollView
                   contentContainerStyle={styles.homeScrollContent}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                 >
-                  {/* Today's Status Banner Card */}
-                  <View style={styles.todayCard}>
-                    <View style={styles.todayCardContent}>
-                      <Text style={styles.todayCardLabel}>TODAY'S BIOMETRIC STATUS</Text>
-                      <View style={styles.todayStatusRow}>
-                        <View
-                          style={[
-                            styles.statusDot,
-                            todayLatest
+                  {/* Today's Status Banner Card (Tap to open Floating Detail Sheet) */}
+                  <AnimatedEntrance delay={40}>
+                    <AnimatedPressableCard
+                      style={styles.todayCard}
+                      onPress={() => todayLatest && setDetailSheetPunch(todayLatest)}
+                      disabled={!todayLatest}
+                    >
+                      <View style={styles.todayCardContent}>
+                        <Text style={styles.todayCardLabel}>TODAY'S BIOMETRIC STATUS</Text>
+                        <View style={styles.todayStatusRow}>
+                          {todayLatest ? (
+                            <LivePulseBadge
+                              color={
+                                todayLatest.is_early_exit
+                                  ? '#D97706'
+                                  : todayLatest.punch_type === 'ENTRY'
+                                  ? '#10B981'
+                                  : '#EF4444'
+                              }
+                              size={9}
+                              style={{ marginRight: 6 }}
+                            />
+                          ) : (
+                            <View style={[styles.statusDot, styles.dotGray]} />
+                          )}
+                          <Text style={styles.todayStatusText}>
+                            {todayLatest
                               ? todayLatest.is_early_exit
-                                ? styles.dotAmber
+                                ? 'Left Early'
                                 : todayLatest.punch_type === 'ENTRY'
-                                ? styles.dotGreen
-                                : styles.dotRed
-                              : styles.dotGray,
-                          ]}
-                        />
-                        <Text style={styles.todayStatusText}>
+                                ? 'Currently IN Center'
+                                : 'Checked OUT'
+                              : 'No Punches Today'}
+                          </Text>
+                        </View>
+                        <Text style={styles.todaySubText}>
                           {todayLatest
-                            ? todayLatest.is_early_exit
-                              ? 'Left Early'
-                              : todayLatest.punch_type === 'ENTRY'
-                              ? 'Currently IN Center'
-                              : 'Checked OUT'
-                            : 'No Punches Today'}
+                            ? `Last punch at ${new Date(todayLatest.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Tap for details ›`
+                            : 'Swipe left or tap below to browse logs'}
                         </Text>
                       </View>
-                      <Text style={styles.todaySubText}>
-                        {todayLatest
-                          ? `Last punch at ${new Date(todayLatest.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • ${todayLatest.device_name || 'Biometric Scanner'}`
-                          : 'Awaiting biometric gate check-in'}
-                      </Text>
-                    </View>
-                    <View style={styles.todayBadge}>
-                      <StatusCrest status={todayLatest ? todayLatest.punch_type : 'NONE'} size={40} />
-                    </View>
-                  </View>
+                      <View style={styles.todayBadge}>
+                        <StatusCrest status={todayLatest ? todayLatest.punch_type : 'NONE'} size={40} />
+                      </View>
+                    </AnimatedPressableCard>
+                  </AnimatedEntrance>
+
+                  {/* Live Gate Telemetry Sweep on Parent Landing */}
+                  <AnimatedEntrance delay={85}>
+                    <LiveGateTelemetryStrip
+                      label="BIOMETRIC GATE • LIVE TRACKING"
+                      accent={
+                        todayLatest
+                          ? todayLatest.is_early_exit
+                            ? '#D97706'
+                            : todayLatest.punch_type === 'ENTRY'
+                            ? '#10B981'
+                            : '#EF4444'
+                          : '#4F46E5'
+                      }
+                      badgeText={todayLatest ? todayLatest.punch_type : 'LIVE'}
+                      statusText={
+                        todayLatest
+                          ? `${selectedStudent?.name || 'Student'} • ${todayLatest.is_early_exit ? 'Early Exit' : todayLatest.punch_type === 'ENTRY' ? 'Checked IN' : 'Checked OUT'}`
+                          : `${selectedStudent?.name || 'Student'} • Gate Ready`
+                      }
+                      detailText={
+                        todayLatest
+                          ? `${new Date(todayLatest.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • ${todayLatest.device_name || 'Biometric Gate'} • Tap for details ›`
+                          : 'Live notifications armed — swipe left to view punches & routine'
+                      }
+                      onPress={todayLatest ? () => setDetailSheetPunch(todayLatest) : () => setParentTab('attendance')}
+                    />
+                  </AnimatedEntrance>
 
                   {/* Course Billing Countdown / Receipts (hidden completely if unused by institute) */}
                   <ParentBillingCard
@@ -3661,25 +3996,28 @@ export default function App() {
                   {/* 2x2 ICON GRID */}
                   <View style={styles.iconGridContainer}>
                     {/* Tile 1: Attendance History */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setParentTab('attendance')}
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#EEF2FF' }]}>
                         <AttendancePunchesIcon size={26} color="#4F46E5" />
                       </View>
-                      <View style={styles.tilePillRow}>
+                      <View style={[styles.tilePillRow, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                        <LivePulseBadge color="#10B981" size={6} />
                         <Text style={styles.tileBadgeGreen}>LIVE SYNC</Text>
                       </View>
                       <Text style={styles.tileTitle}>Attendance</Text>
                       <Text style={styles.tileSubtitle}>Punch history & early exits</Text>
                       <Text style={[styles.tileActionLink, { color: '#4F46E5' }]}>View Logs ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 2: Notices & Holidays */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setParentTab('announcements')}
                       activeOpacity={0.8}
                     >
@@ -3699,11 +4037,12 @@ export default function App() {
                       <Text style={styles.tileTitle}>Notice Board</Text>
                       <Text style={styles.tileSubtitle}>Holidays & rescheduled classes</Text>
                       <Text style={[styles.tileActionLink, { color: '#D97706' }]}>Open Board ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 3: Weekly Timetable */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setParentTab('timetable')}
                       activeOpacity={0.8}
                     >
@@ -3716,11 +4055,12 @@ export default function App() {
                       <Text style={styles.tileTitle}>Timetable</Text>
                       <Text style={styles.tileSubtitle}>Weekly class routine & faculty</Text>
                       <Text style={[styles.tileActionLink, { color: '#0284C7' }]}>Check Routine ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 4: Test Results & Cumulative Tracking */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setParentTab('tests')}
                       activeOpacity={0.8}
                     >
@@ -3737,7 +4077,7 @@ export default function App() {
                       <Text style={styles.tileTitle}>Test Results</Text>
                       <Text style={styles.tileSubtitle}>Scores & cumulative progress</Text>
                       <Text style={[styles.tileActionLink, { color: '#059669' }]}>View Scores ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
                   </View>
                 </ScrollView>
               )}
@@ -3747,7 +4087,7 @@ export default function App() {
                 <View style={{ flex: 1 }}>
                   <View style={styles.liveStatusBar}>
                     <View style={styles.liveIndicatorRow}>
-                      <View style={styles.livePulseDot} />
+                      <LivePulseBadge color="#10B981" size={8} style={{ marginRight: 6 }} />
                       <Text style={styles.liveIndicatorText}>LIVE BIOMETRIC SYNC</Text>
                     </View>
                     <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh} disabled={refreshing}>
@@ -4013,9 +4353,18 @@ export default function App() {
                             <Text style={styles.statLabel}>Best Score</Text>
                           </View>
                           <View style={styles.statBox}>
-                            <Text style={styles.statValue}>{cumulativeTests.total_tests}</Text>
+                            <AnimatedCounter value={cumulativeTests.total_tests || 0} style={styles.statValue} />
                             <Text style={styles.statLabel}>Tests Taken</Text>
                           </View>
+                        </View>
+
+                        <View style={{ marginTop: 10 }}>
+                          <AnimatedProgressBar
+                            percent={cumulativeTests.average_percentage || 0}
+                            color="#4F46E5"
+                            trackColor="#E2E8F0"
+                            height={6}
+                          />
                         </View>
 
                         {/* Progression Stepper */}
@@ -4081,7 +4430,13 @@ export default function App() {
                               {test.has_question_paper && test.question_paper_url && (
                                 <TouchableOpacity
                                   style={[styles.cardActionBtn, styles.cardActionBtnBlue, { flex: 0 }]}
-                                  onPress={() => Linking.openURL(`${SERVER_URL}${test.question_paper_url}`)}
+                                  onPress={() =>
+                                    openMaskedFile(
+                                      test.question_paper_url,
+                                      test.question_paper_name || `Question_Paper_${test.name}.pdf`,
+                                      `${test.name} • Question Paper`
+                                    )
+                                  }
                                 >
                                   <Text style={[styles.cardActionBtnText, { color: '#0284C7' }]}>View Question Paper</Text>
                                 </TouchableOpacity>
@@ -4089,7 +4444,13 @@ export default function App() {
                               {test.has_answer_sheet && test.answer_sheet_url && (
                                 <TouchableOpacity
                                   style={[styles.cardActionBtn, { flex: 0, backgroundColor: '#DCFCE7', borderColor: '#86EFAC' }]}
-                                  onPress={() => Linking.openURL(`${SERVER_URL}${test.answer_sheet_url}`)}
+                                  onPress={() =>
+                                    openMaskedFile(
+                                      test.answer_sheet_url,
+                                      test.answer_sheet_name || `Answer_Sheet_${test.name}.pdf`,
+                                      `${test.name} • Answer Sheet`
+                                    )
+                                  }
                                 >
                                   <Text style={[styles.cardActionBtnText, { color: '#166534' }]}>View Answer Sheet</Text>
                                 </TouchableOpacity>
@@ -4110,6 +4471,7 @@ export default function App() {
                   )}
                 </ScrollView>
               )}
+              </SwipeablePager>
 
               {/* PARENT FLOATING KEYBOARD DISMISS TOOLBAR */}
               {keyboardVisible && (
@@ -4125,54 +4487,19 @@ export default function App() {
                 </View>
               )}
 
-              {/* PARENT BOTTOM NAVIGATION BAR */}
+              {/* PARENT MORPHING BOTTOM NAVIGATION BAR */}
               {!keyboardVisible && (
-                <View style={styles.bottomNav}>
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setParentTab('home')}
-                    activeOpacity={0.7}
-                  >
-                    <HomeTabIcon size={20} color={parentTab === 'home' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, parentTab === 'home' && styles.navTextActive]}>Home</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setParentTab('attendance')}
-                    activeOpacity={0.7}
-                  >
-                    <AttendancePunchesIcon size={20} color={parentTab === 'attendance' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, parentTab === 'attendance' && styles.navTextActive]}>Punches</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setParentTab('announcements')}
-                    activeOpacity={0.7}
-                  >
-                    <MegaphoneNoticeIcon size={20} color={parentTab === 'announcements' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, parentTab === 'announcements' && styles.navTextActive]}>Notices</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setParentTab('timetable')}
-                    activeOpacity={0.7}
-                  >
-                    <ScheduleCalendarIcon size={20} color={parentTab === 'timetable' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, parentTab === 'timetable' && styles.navTextActive]}>Routine</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setParentTab('tests')}
-                    activeOpacity={0.7}
-                  >
-                    <AnalyticsTrendIcon size={20} color={parentTab === 'tests' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, parentTab === 'tests' && styles.navTextActive]}>Tests</Text>
-                  </TouchableOpacity>
-                </View>
+                <MorphingBottomBar
+                  activeKey={parentTab}
+                  onSelect={(k) => setParentTab(k)}
+                  items={[
+                    { key: 'home', label: 'Home', renderIcon: (c, s) => <HomeTabIcon size={s} color={c} /> },
+                    { key: 'attendance', label: 'Punches', renderIcon: (c, s) => <AttendancePunchesIcon size={s} color={c} /> },
+                    { key: 'announcements', label: 'Notices', renderIcon: (c, s) => <MegaphoneNoticeIcon size={s} color={c} /> },
+                    { key: 'timetable', label: 'Routine', renderIcon: (c, s) => <ScheduleCalendarIcon size={s} color={c} /> },
+                    { key: 'tests', label: 'Tests', renderIcon: (c, s) => <AnalyticsTrendIcon size={s} color={c} /> },
+                  ]}
+                />
               )}
 
               {/* Left Sidebar Drawer for Parent */}
@@ -4235,17 +4562,36 @@ export default function App() {
                         {teacherData?.name ? teacherData.name.charAt(0).toUpperCase() : 'T'}
                       </Text>
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.headerStudentName} numberOfLines={1}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.headerStudentName} numberOfLines={1} ellipsizeMode="tail">
                         {teacherData?.name || 'Faculty Member'}
                       </Text>
-                      <Text style={styles.headerGradeText}>
-                        {instituteMeta?.name || instituteCode.toUpperCase()} • {teacherData?.subject || 'Teacher'}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3, gap: 6 }}>
+                        <View
+                          style={{
+                            backgroundColor: teacherData?.is_payroll_admin ? '#F59E0B' : 'rgba(255,255,255,0.2)',
+                            paddingHorizontal: 6,
+                            paddingVertical: 1.5,
+                            borderRadius: 99,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <LivePulseBadge color={teacherData?.is_payroll_admin ? '#0F172A' : '#34D399'} size={4.5} />
+                          <Text style={{ fontSize: 9, fontWeight: '900', color: teacherData?.is_payroll_admin ? '#0F172A' : '#FFFFFF' }}>
+                            {teacherData?.is_payroll_admin ? 'ADMIN' : 'FACULTY'}
+                          </Text>
+                        </View>
+                        <Text style={[styles.headerGradeText, { marginTop: 0, flexShrink: 1 }]} numberOfLines={1} ellipsizeMode="tail">
+                          {instituteMeta?.name || instituteCode.toUpperCase()} • {teacherData?.subject || 'Teacher'}
+                        </Text>
+                      </View>
                     </View>
                   </View>
 
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                     <TouchableOpacity onPress={handleTestSound} style={styles.soundBtn} activeOpacity={0.75}>
                       <ChimeIcon size={16} color="#FFFFFF" />
                     </TouchableOpacity>
@@ -4273,9 +4619,8 @@ export default function App() {
                   <View style={styles.subPageTitleBox}>
                     <Text style={styles.subPageNavTitle} numberOfLines={1}>
                       {teacherTab === 'live_feed' && 'Live Biometric Feed'}
-                      {teacherTab === 'classes_mgmt' && 'Classes & Batches'}
-                      {teacherTab === 'students_mgmt' && 'Students Directory'}
-                      {teacherTab === 'teachers_mgmt' && 'Faculty Members'}
+                      {(teacherTab === 'students_mgmt' || teacherTab === 'classes_mgmt') && 'Students & Batches'}
+                      {(teacherTab === 'teachers_mgmt' || teacherTab === 'payroll_mgmt') && 'Faculty & Payslips'}
                       {teacherTab === 'early_out' && 'Early Departure'}
                       {teacherTab === 'notices' && 'Broadcast Notice'}
                       {teacherTab === 'timetable_mgmt' && 'Routine Manager'}
@@ -4300,6 +4645,13 @@ export default function App() {
                 </View>
               )}
 
+              {/* ================= TEACHER & ADMIN SWIPE PAGER ================= */}
+              <SwipeablePager
+                tabs={['home', 'early_out', 'notices', 'timetable_mgmt', 'tests_mgmt']}
+                activeTab={teacherTab}
+                onTabChange={setTeacherTab}
+                style={{ flex: 1 }}
+              >
               {/* ================= TEACHER TAB: HOME (ICON-BASED DASHBOARD) ================= */}
               {teacherTab === 'home' && (() => {
                 const uniqueParentsCount = new Set(allStudents.map((s) => s.parent_phone).filter(Boolean)).size;
@@ -4314,81 +4666,113 @@ export default function App() {
                   contentContainerStyle={styles.homeScrollContent}
                   refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4F46E5']} />}
                 >
-                  {/* Faculty Overview Card with All 6 Webpage Stats */}
-                  <View style={styles.teacherOverviewCard}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
-                      <AcademyEmblem size={22} color="#4F46E5" />
-                      <Text style={[styles.teacherOverviewTitle, { marginLeft: 8, marginBottom: 0 }]}>
-                        Faculty Control Center
+                  {/* Faculty / Admin Overview Card with Animated Counters */}
+                  <AnimatedEntrance delay={40}>
+                    <View style={styles.teacherOverviewCard}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                        <AcademyEmblem size={22} color="#4F46E5" />
+                        <Text style={[styles.teacherOverviewTitle, { marginLeft: 8, marginBottom: 0 }]}>
+                          {teacherData?.is_payroll_admin ? 'Admin Control Center' : 'Faculty Control Center'}
+                        </Text>
+                      </View>
+                      <Text style={styles.teacherOverviewSub}>
+                        Manage students, faculty, live biometric feeds, notices, routine, and test grades.
                       </Text>
+
+                      {/* Live Optical Biometric Gate Sweep & Latest Scan Ticker */}
+                      {(() => {
+                        const latest = livePunches && livePunches.length > 0 ? livePunches[0] : null;
+                        const accentColor = latest
+                          ? latest.is_early_exit
+                            ? '#D97706'
+                            : latest.punch_type === 'ENTRY'
+                            ? '#10B981'
+                            : '#EF4444'
+                          : '#4F46E5';
+                        return (
+                          <LiveGateTelemetryStrip
+                            label="BIOMETRIC GATE • LIVE STREAM"
+                            accent={accentColor}
+                            badgeText={latest ? latest.punch_type : 'ARMED'}
+                            statusText={
+                              latest
+                                ? `${latest.student_name || `ID #${latest.student_id}`} • ${latest.is_early_exit ? 'Early Exit' : latest.punch_type}`
+                                : 'Terminal Ready • Real-Time Sync'
+                            }
+                            detailText={
+                              latest
+                                ? `${latest.punch_time ? new Date(latest.punch_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now'} • ${latest.device_name || 'Biometric Gate'} • Tap for details ›`
+                                : 'Polling every 5s — tap to open Live Biometric Feed ›'
+                            }
+                            onPress={() => (latest ? setDetailSheetPunch(latest) : setTeacherTab('live_feed'))}
+                          />
+                        );
+                      })()}
+
+                      {/* 6-Stat Grid (3x2) with Animated Counters */}
+                      <View style={styles.teacherStatsGridWrap}>
+                        <TouchableOpacity
+                          style={styles.teacherStatBox3Col}
+                          onPress={() => setTeacherTab('students_mgmt')}
+                          activeOpacity={0.7}
+                        >
+                          <AnimatedCounter value={allStudents.length} style={styles.teacherStatVal} />
+                          <Text style={styles.teacherStatLbl}>Students</Text>
+                          <Text style={styles.statHintText}>Directory ›</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.teacherStatBox3Col}
+                          onPress={() => setTeacherTab('teachers_mgmt')}
+                          activeOpacity={0.7}
+                        >
+                          <AnimatedCounter value={teachersList.length} style={[styles.teacherStatVal, { color: '#7C3AED' }]} />
+                          <Text style={styles.teacherStatLbl}>Faculty</Text>
+                          <Text style={[styles.statHintText, { color: '#7C3AED' }]}>Manage ›</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.teacherStatBox3Col}
+                          onPress={() => setTeacherTab('students_mgmt')}
+                          activeOpacity={0.7}
+                        >
+                          <AnimatedCounter value={uniqueParentsCount} style={[styles.teacherStatVal, { color: '#4338CA' }]} />
+                          <Text style={styles.teacherStatLbl}>Parents</Text>
+                          <Text style={styles.statHintText}>Contacts ›</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.teacherStatBox3Col}
+                          onPress={() => setTeacherTab('students_mgmt')}
+                          activeOpacity={0.7}
+                        >
+                          <AnimatedCounter value={appConnectedCount} style={[styles.teacherStatVal, { color: '#059669' }]} />
+                          <Text style={styles.teacherStatLbl}>Connected</Text>
+                          <Text style={[styles.statHintText, { color: '#059669' }]}>App Sync ›</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.teacherStatBox3Col}
+                          onPress={() => setTeacherTab('live_feed')}
+                          activeOpacity={0.7}
+                        >
+                          <AnimatedCounter value={todayPunchesCount} style={[styles.teacherStatVal, { color: '#D97706' }]} />
+                          <Text style={styles.teacherStatLbl}>Today Punches</Text>
+                          <Text style={[styles.statHintText, { color: '#D97706' }]}>Live Feed ›</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.teacherStatBox3Col}
+                          onPress={() => setTeacherTab('notices')}
+                          activeOpacity={0.7}
+                        >
+                          <AnimatedCounter value={announcements.length} style={[styles.teacherStatVal, { color: '#0284C7' }]} />
+                          <Text style={styles.teacherStatLbl}>Notices</Text>
+                          <Text style={[styles.statHintText, { color: '#0284C7' }]}>Broadcast ›</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
-                    <Text style={styles.teacherOverviewSub}>
-                      Manage students, faculty, live biometric feeds, notices, routine, and test grades.
-                    </Text>
-
-                    {/* 6-Stat Grid (3x2) matching Institute Web Portal */}
-                    <View style={styles.teacherStatsGridWrap}>
-                      <TouchableOpacity
-                        style={styles.teacherStatBox3Col}
-                        onPress={() => setTeacherTab('students_mgmt')}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.teacherStatVal}>{allStudents.length}</Text>
-                        <Text style={styles.teacherStatLbl}>Students</Text>
-                        <Text style={styles.statHintText}>Directory ›</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.teacherStatBox3Col}
-                        onPress={() => setTeacherTab('teachers_mgmt')}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={[styles.teacherStatVal, { color: '#7C3AED' }]}>{teachersList.length}</Text>
-                        <Text style={styles.teacherStatLbl}>Faculty</Text>
-                        <Text style={[styles.statHintText, { color: '#7C3AED' }]}>Manage ›</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.teacherStatBox3Col}
-                        onPress={() => setTeacherTab('students_mgmt')}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={[styles.teacherStatVal, { color: '#4338CA' }]}>{uniqueParentsCount}</Text>
-                        <Text style={styles.teacherStatLbl}>Parents</Text>
-                        <Text style={styles.statHintText}>Contacts ›</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.teacherStatBox3Col}
-                        onPress={() => setTeacherTab('students_mgmt')}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={[styles.teacherStatVal, { color: '#059669' }]}>{appConnectedCount}</Text>
-                        <Text style={styles.teacherStatLbl}>Connected</Text>
-                        <Text style={[styles.statHintText, { color: '#059669' }]}>App Sync ›</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.teacherStatBox3Col}
-                        onPress={() => setTeacherTab('live_feed')}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={[styles.teacherStatVal, { color: '#D97706' }]}>{todayPunchesCount}</Text>
-                        <Text style={styles.teacherStatLbl}>Today Punches</Text>
-                        <Text style={[styles.statHintText, { color: '#D97706' }]}>Live Feed ›</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.teacherStatBox3Col}
-                        onPress={() => setTeacherTab('notices')}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={[styles.teacherStatVal, { color: '#0284C7' }]}>{announcements.length}</Text>
-                        <Text style={styles.teacherStatLbl}>Notices</Text>
-                        <Text style={[styles.statHintText, { color: '#0284C7' }]}>Broadcast ›</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
+                  </AnimatedEntrance>
 
                   {/* Section Title */}
                   <View style={styles.sectionHeaderRow}>
@@ -4399,8 +4783,9 @@ export default function App() {
                   {/* TEACHER SERVICES GRID */}
                   <View style={styles.iconGridContainer}>
                     {/* Tile 1: Early Exit */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('early_out')}
                       activeOpacity={0.8}
                     >
@@ -4413,11 +4798,12 @@ export default function App() {
                       <Text style={styles.tileTitle}>Early Exit Log</Text>
                       <Text style={styles.tileSubtitle}>Mark student out & alert parent</Text>
                       <Text style={[styles.tileActionLink, { color: '#DC2626' }]}>Record Exit ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 2: Declare Notice */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('notices')}
                       activeOpacity={0.8}
                     >
@@ -4430,11 +4816,12 @@ export default function App() {
                       <Text style={styles.tileTitle}>Declare Notice</Text>
                       <Text style={styles.tileSubtitle}>Broadcast holiday & reschedule</Text>
                       <Text style={[styles.tileActionLink, { color: '#D97706' }]}>Post Notice ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 3: Timetable Manager */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('timetable_mgmt')}
                       activeOpacity={0.8}
                     >
@@ -4447,11 +4834,12 @@ export default function App() {
                       <Text style={styles.tileTitle}>Timetable</Text>
                       <Text style={styles.tileSubtitle}>Set weekly routine Mon–Sun</Text>
                       <Text style={[styles.tileActionLink, { color: '#0284C7' }]}>Manage Routine ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 4: Tests & Grading */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('tests_mgmt')}
                       activeOpacity={0.8}
                     >
@@ -4464,62 +4852,56 @@ export default function App() {
                       <Text style={styles.tileTitle}>Grade Tests</Text>
                       <Text style={styles.tileSubtitle}>Create, edit, delete & grade tests</Text>
                       <Text style={[styles.tileActionLink, { color: '#7C3AED' }]}>Grade Now ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
-                    {/* Tile 5A: Classes & Batches */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
-                      onPress={() => setTeacherTab('classes_mgmt')}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.tileIconContainer, { backgroundColor: '#EEF2FF' }]}>
-                        <ScheduleCalendarIcon size={26} color="#4338CA" />
-                      </View>
-                      <View style={styles.tilePillRow}>
-                        <Text style={styles.tileBadgeBlue}>{instituteClasses.length} Classes</Text>
-                      </View>
-                      <Text style={styles.tileTitle}>Classes / Batches</Text>
-                      <Text style={styles.tileSubtitle}>Create classes & group students</Text>
-                      <Text style={[styles.tileActionLink, { color: '#4338CA' }]}>Manage Batches ›</Text>
-                    </TouchableOpacity>
-
-                    {/* Tile 5: Students Directory */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
-                      onPress={() => setTeacherTab('students_mgmt')}
+                    {/* Tile 5: Unified Students & Batches */}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
+                      onPress={() => {
+                        setStudentsSubTab('directory');
+                        setTeacherTab('students_mgmt');
+                      }}
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#EEF2FF' }]}>
                         <UsersDirectoryIcon size={26} color="#4F46E5" />
                       </View>
                       <View style={styles.tilePillRow}>
-                        <Text style={styles.tileBadgeBlue}>{allStudents.length} Enrolled</Text>
+                        <Text style={styles.tileBadgeBlue}>{allStudents.length} Students • {instituteClasses.length} Batches</Text>
                       </View>
-                      <Text style={styles.tileTitle}>Students</Text>
-                      <Text style={styles.tileSubtitle}>Enroll, edit & view test growth</Text>
+                      <Text style={styles.tileTitle}>Students & Batches</Text>
+                      <Text style={styles.tileSubtitle}>Enroll students, classes & test growth</Text>
                       <Text style={[styles.tileActionLink, { color: '#4F46E5' }]}>Open Directory ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
-                    {/* Tile 6: Faculty Members */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
-                      onPress={() => setTeacherTab('teachers_mgmt')}
+                    {/* Tile 6: Unified Faculty & Payslips */}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
+                      onPress={() => {
+                        setFacultySubTab('directory');
+                        setTeacherTab('teachers_mgmt');
+                      }}
                       activeOpacity={0.8}
                     >
                       <View style={[styles.tileIconContainer, { backgroundColor: '#F3E8FF' }]}>
                         <FacultyTieIcon size={26} color="#7C3AED" />
                       </View>
                       <View style={styles.tilePillRow}>
-                        <Text style={styles.tileBadgePurple}>{teachersList.length} Active</Text>
+                        <Text style={styles.tileBadgePurple}>
+                          {teachersList.length} Active{teacherData?.is_payroll_admin ? ' • Payroll' : ''}
+                        </Text>
                       </View>
-                      <Text style={styles.tileTitle}>Faculty</Text>
-                      <Text style={styles.tileSubtitle}>Add & view authorized teachers</Text>
+                      <Text style={styles.tileTitle}>Faculty & Payslips</Text>
+                      <Text style={styles.tileSubtitle}>Teachers, salary setup & payslips</Text>
                       <Text style={[styles.tileActionLink, { color: '#7C3AED' }]}>Manage Faculty ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 7: Course Billing */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('billing_mgmt')}
                       activeOpacity={0.8}
                     >
@@ -4527,35 +4909,17 @@ export default function App() {
                         <BillingReceiptIcon size={24} color="#4F46E5" />
                       </View>
                       <View style={styles.tilePillRow}>
-                        <Text style={styles.tileBadgeBlue}>Fees & 15/3/0d</Text>
+                        <Text style={styles.tileBadgeBlue}>Monthly & Inst.</Text>
                       </View>
                       <Text style={styles.tileTitle}>Course Billing</Text>
-                      <Text style={styles.tileSubtitle}>Admission slips & installments</Text>
+                      <Text style={styles.tileSubtitle}>Monthly & installment billing</Text>
                       <Text style={[styles.tileActionLink, { color: '#4F46E5' }]}>Manage Billing ›</Text>
-                    </TouchableOpacity>
-
-                    {/* Tile 8: Faculty Payslips */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
-                      onPress={() => setTeacherTab('payroll_mgmt')}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.tileIconContainer, { backgroundColor: '#DCFCE7' }]}>
-                        <PayslipWalletIcon size={24} color="#059669" />
-                      </View>
-                      <View style={styles.tilePillRow}>
-                        <Text style={styles.tileBadgeGreen}>
-                          {teacherData?.is_payroll_admin ? 'Payroll Admin' : 'Salary Slips'}
-                        </Text>
-                      </View>
-                      <Text style={styles.tileTitle}>Faculty Payslip</Text>
-                      <Text style={styles.tileSubtitle}>Issue & track faculty salaries</Text>
-                      <Text style={[styles.tileActionLink, { color: '#059669' }]}>Open Payroll ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 9: Company & Marketing Expenses */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('expenses_mgmt')}
                       activeOpacity={0.8}
                     >
@@ -4568,11 +4932,12 @@ export default function App() {
                       <Text style={styles.tileTitle}>Expenses</Text>
                       <Text style={styles.tileSubtitle}>Company & marketing monthly split</Text>
                       <Text style={[styles.tileActionLink, { color: '#DB2777' }]}>Track Spend ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
                     {/* Tile 10: Enquiries & Leads */}
-                    <TouchableOpacity
-                      style={styles.gridTile}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('enquiries_mgmt')}
                       activeOpacity={0.8}
                     >
@@ -4585,10 +4950,11 @@ export default function App() {
                       <Text style={styles.tileTitle}>Enquiries</Text>
                       <Text style={styles.tileSubtitle}>Calls, walk-ins & follow-ups</Text>
                       <Text style={[styles.tileActionLink, { color: '#0284C7' }]}>Track Leads ›</Text>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
 
-                    {/* Tile 10: Live Biometric Feed */}
-                    <TouchableOpacity
+                    {/* Tile 11: Live Biometric Feed */}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '100%' }}
                       style={[styles.gridTile, { width: '100%' }]}
                       onPress={() => setTeacherTab('live_feed')}
                       activeOpacity={0.8}
@@ -4601,6 +4967,7 @@ export default function App() {
                           <View style={{ flex: 1 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
                               <Text style={styles.tileTitle}>Live Biometric Feed</Text>
+                              <LivePulseBadge color="#10B981" size={6} />
                               <Text style={styles.tileBadgeGreen}>LIVE 5s</Text>
                             </View>
                             <Text style={[styles.tileSubtitle, { minHeight: 0 }]}>
@@ -4610,7 +4977,7 @@ export default function App() {
                         </View>
                         <Text style={[styles.tileActionLink, { color: '#059669', marginTop: 0 }]}>View ›</Text>
                       </View>
-                    </TouchableOpacity>
+                    </AnimatedPressableCard>
                   </View>
 
                   {/* Recent Punches Preview */}
@@ -4641,7 +5008,12 @@ export default function App() {
                           }
                         }
                         return (
-                          <View key={p.id} style={[styles.logCard, p.is_early_exit && styles.earlyExitCard]}>
+                          <TouchableOpacity
+                            key={p.id}
+                            activeOpacity={0.82}
+                            onPress={() => setDetailSheetPunch(p)}
+                            style={[styles.logCard, p.is_early_exit && styles.earlyExitCard]}
+                          >
                             <PunchDirectionIcon isEntry={isEntry} size={20} />
                             <View style={styles.logInfo}>
                               <View style={styles.logRow}>
@@ -4651,11 +5023,11 @@ export default function App() {
                                 <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B' }}>{timeText}</Text>
                               </View>
                               <Text style={styles.deviceLabel}>
-                                ID #{p.student_id} • {p.device_name || 'Biometric Gate'}
+                                ID #{p.student_id} • {p.device_name || 'Biometric Gate'} • Tap ›
                                 {p.is_early_exit && p.reason ? ` • Early Exit: ${p.reason}` : ''}
                               </Text>
                             </View>
-                          </View>
+                          </TouchableOpacity>
                         );
                       })}
                     </View>
@@ -4671,7 +5043,7 @@ export default function App() {
                 yestDate.setDate(yestDate.getDate() - 1);
                 const yestDateStr = yestDate.toDateString();
 
-                const q = liveFeedSearch.trim().toLowerCase();
+                const q = debouncedLiveFeedSearch.trim().toLowerCase();
                 const filteredPunches = livePunches.filter((l) => {
                   if (liveFeedFilter === 'TODAY') {
                     if (!l.punch_time || new Date(l.punch_time).toDateString() !== todayDateStr) return false;
@@ -4698,7 +5070,7 @@ export default function App() {
                 >
                   <View style={[styles.liveStatusBar, { paddingHorizontal: 0, marginTop: 6, marginBottom: 8 }]}>
                     <View style={styles.liveIndicatorRow}>
-                      <View style={styles.livePulseDot} />
+                      <LivePulseBadge color="#10B981" size={8} style={{ marginRight: 6 }} />
                       <Text style={styles.liveIndicatorText}>LIVE BIOMETRIC STREAM (5s SYNC)</Text>
                     </View>
                     <TouchableOpacity
@@ -4727,31 +5099,17 @@ export default function App() {
                     ) : null}
                   </View>
 
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={{ marginBottom: 10 }}
-                    contentContainerStyle={{ gap: 6 }}
-                  >
-                    {[
+                  <AnimatedSegmentedPill
+                    value={liveFeedFilter}
+                    onChange={setLiveFeedFilter}
+                    options={[
                       { key: 'ALL', label: `All (${livePunches.length})` },
                       { key: 'TODAY', label: 'Today' },
-                      { key: 'ENTRY', label: 'IN (Entry)' },
-                      { key: 'EXIT', label: 'OUT (Exit)' },
-                      { key: 'EARLY_EXIT', label: 'Early Exit' },
-                    ].map((f) => {
-                      const active = liveFeedFilter === f.key;
-                      return (
-                        <TouchableOpacity
-                          key={f.key}
-                          style={[styles.dayPill, active && styles.dayPillActive]}
-                          onPress={() => setLiveFeedFilter(f.key)}
-                        >
-                          <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>{f.label}</Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
+                      { key: 'ENTRY', label: 'IN' },
+                      { key: 'EXIT', label: 'OUT' },
+                      { key: 'EARLY_EXIT', label: 'Early' },
+                    ]}
+                  />
 
                   {filteredPunches.length === 0 ? (
                     <View style={styles.emptyState}>
@@ -4804,7 +5162,11 @@ export default function App() {
                               <Text style={styles.dateHeaderText}>{dateHeaderTitle}</Text>
                             </View>
                           )}
-                          <View style={[styles.logCard, isEarly && styles.earlyExitCard]}>
+                          <TouchableOpacity
+                            activeOpacity={0.82}
+                            onPress={() => setDetailSheetPunch(l)}
+                            style={[styles.logCard, isEarly && styles.earlyExitCard]}
+                          >
                             <PunchDirectionIcon isEntry={isEntry} size={22} />
                             <View style={styles.logInfo}>
                               <View style={styles.logRow}>
@@ -4864,18 +5226,63 @@ export default function App() {
                                 </Text>
                               </View>
                             </View>
-                          </View>
+                          </TouchableOpacity>
                         </View>
                       );
                     })
+                  )}
+                  {(livePunches.length > 0 || livePunchesPage > 1) && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderColor: '#E2E8F0', gap: 6 }}>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569', flex: 1 }}>
+                        Page {livePunchesMeta.page || livePunchesPage} / {livePunchesMeta.total_pages || 1}
+                        {livePunchesMeta.total ? ` (${livePunchesMeta.total})` : ''}
+                      </Text>
+                      {livePunchesPage > 1 && (
+                        <TouchableOpacity
+                          style={[styles.cardActionBtn, { flex: 0, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
+                          onPress={() => {
+                            livePunchesPageRef.current = 1;
+                            setLivePunchesPage(1);
+                            fetchLivePunches(instituteCode, 1);
+                          }}
+                        >
+                          <Text style={[styles.cardActionBtnText, { color: '#047857' }]}>Live P1</Text>
+                        </TouchableOpacity>
+                      )}
+                      <TouchableOpacity
+                        style={[styles.cardActionBtn, styles.cardActionBtnBlue, { flex: 0, paddingHorizontal: 11, paddingVertical: 7, opacity: (livePunchesMeta.has_prev || livePunchesPage > 1) ? 1 : 0.4 }]}
+                        disabled={!(livePunchesMeta.has_prev || livePunchesPage > 1)}
+                        onPress={() => {
+                          const prev = Math.max(1, livePunchesPage - 1);
+                          livePunchesPageRef.current = prev;
+                          setLivePunchesPage(prev);
+                          fetchLivePunches(instituteCode, prev);
+                        }}
+                      >
+                        <Text style={[styles.cardActionBtnText, { color: '#0284C7' }]}>‹ Newer</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.cardActionBtn, styles.cardActionBtnIndigo, { flex: 0, paddingHorizontal: 11, paddingVertical: 7, opacity: livePunchesMeta.has_next ? 1 : 0.4 }]}
+                        disabled={!livePunchesMeta.has_next}
+                        onPress={() => {
+                          const next = livePunchesPage + 1;
+                          livePunchesPageRef.current = next;
+                          setLivePunchesPage(next);
+                          fetchLivePunches(instituteCode, next);
+                        }}
+                      >
+                        <Text style={[styles.cardActionBtnText, { color: '#4338CA' }]}>Older ›</Text>
+                      </TouchableOpacity>
+                    </View>
                   )}
                 </ScrollView>
                 );
               })()}
 
-              {/* ================= TEACHER TAB: STUDENTS DIRECTORY ================= */}
-              {teacherTab === 'students_mgmt' && (() => {
-                const q = studentSearch.trim().toLowerCase();
+              {/* ================= TEACHER TAB: UNIFIED STUDENTS & BATCHES ================= */}
+              {(teacherTab === 'students_mgmt' || teacherTab === 'classes_mgmt') && (() => {
+                const activeStSub = teacherTab === 'classes_mgmt' ? 'classes' : studentsSubTab;
+                const q = debouncedStudentSearch.trim().toLowerCase();
                 const classFilterClean = (studentClassFilter || 'All').trim().toLowerCase();
                 const filteredStudents = allStudents.filter((s) => {
                   const classOk =
@@ -4892,6 +5299,39 @@ export default function App() {
                 });
 
                 return (
+                <View style={{ flex: 1 }}>
+                  <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}>
+                    <AnimatedSegmentedPill
+                      options={[
+                        { key: 'directory', label: `Students (${allStudents.length})` },
+                        { key: 'classes', label: `Classes / Batches (${instituteClasses.length})` },
+                      ]}
+                      value={activeStSub}
+                      onChange={(val) => {
+                        if (teacherTab === 'classes_mgmt') setTeacherTab('students_mgmt');
+                        setStudentsSubTab(val);
+                      }}
+                    />
+                  </View>
+
+                  {activeStSub === 'classes' ? (
+                    <ClassManagementScreen
+                      serverUrl={SERVER_URL}
+                      instituteCode={instituteCode}
+                      classesList={instituteClasses}
+                      allStudents={allStudents}
+                      onClassesChanged={async () => {
+                        const c = instituteCode.trim().toLowerCase();
+                        await Promise.all([
+                          fetchInstituteClasses(c),
+                          fetchInstituteStudents(c),
+                          fetchAnnouncements(c),
+                          fetchTimetable(c),
+                          fetchTeacherTests(c),
+                        ]);
+                      }}
+                    />
+                  ) : (
                 <ScrollView
                   ref={studentsScrollRef}
                   contentContainerStyle={[
@@ -5125,11 +5565,45 @@ export default function App() {
                     })
                   )}
                 </ScrollView>
+                  )}
+                </View>
                 );
               })()}
 
-              {/* ================= TEACHER TAB: FACULTY MEMBERS ================= */}
-              {teacherTab === 'teachers_mgmt' && (
+              {/* ================= TEACHER TAB: UNIFIED FACULTY & PAYSLIPS ================= */}
+              {(teacherTab === 'teachers_mgmt' || teacherTab === 'payroll_mgmt') && (() => {
+                const activeFacSub = teacherTab === 'payroll_mgmt' ? 'payslips' : facultySubTab;
+                return (
+                <View style={{ flex: 1 }}>
+                  <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}>
+                    <AnimatedSegmentedPill
+                      options={[
+                        { key: 'directory', label: `Faculty (${teachersList.length})` },
+                        { key: 'payslips', label: 'Payslips & Salary' },
+                      ]}
+                      value={activeFacSub}
+                      onChange={(val) => {
+                        if (teacherTab === 'payroll_mgmt') setTeacherTab('teachers_mgmt');
+                        setFacultySubTab(val);
+                      }}
+                    />
+                  </View>
+
+                  {activeFacSub === 'payslips' ? (
+                    <TeacherPayrollScreen
+                      serverUrl={SERVER_URL}
+                      instituteCode={instituteCode}
+                      instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
+                      instituteMeta={instituteMeta}
+                      teacherToken={teacherSessionToken}
+                      teachersList={teachersList}
+                      onEditBranding={() => {
+                        setBrandingFirstTimePrompt(false);
+                        setBrandingModalVisible(true);
+                      }}
+                      onAuthInvalid={handleLogout}
+                    />
+                  ) : (
                 <ScrollView
                   ref={teachersScrollRef}
                   contentContainerStyle={[
@@ -5297,15 +5771,24 @@ export default function App() {
                                 Address: {t.address}
                               </Text>
                             )}
-                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#059669', marginTop: 3 }}>
-                              Net Salary: ₹{Number(t.net_salary || 0).toLocaleString()} (Basic ₹{Number(t.basic_salary || 0).toLocaleString()} • HRA ₹{Number(t.hra || 0).toLocaleString()} • TDS ₹{Number(t.tds_deduction || 0).toLocaleString()})
-                            </Text>
-                            {t.has_address_doc && t.address_doc_url && (
+                            {teacherData?.is_payroll_admin && t.salary_visible !== false && (
+                              <Text style={{ fontSize: 11, fontWeight: '800', color: '#059669', marginTop: 3 }}>
+                                Net Salary: ₹{Number(t.net_salary || 0).toLocaleString()} (Basic ₹{Number(t.basic_salary || 0).toLocaleString()} • HRA ₹{Number(t.hra || 0).toLocaleString()} • TDS ₹{Number(t.tds_deduction || 0).toLocaleString()})
+                              </Text>
+                            )}
+                            {teacherData?.is_payroll_admin && t.has_address_doc && t.address_doc_url && (
                               <TouchableOpacity
                                 style={{ marginTop: 4 }}
-                                onPress={() => Linking.openURL(`${SERVER_URL}${t.address_doc_url}`)}
+                                onPress={() =>
+                                  openMaskedFile(
+                                    t.address_doc_url,
+                                    t.address_doc_name || `${t.name}_ID_Proof.pdf`,
+                                    `${t.name} • Identification Proof`,
+                                    { 'X-Teacher-Token': teacherSessionToken || '' }
+                                  )
+                                }
                               >
-                                <Text style={{ fontSize: 11, fontWeight: '800', color: '#6D28D9' }}>View Address Proof ›</Text>
+                                <Text style={{ fontSize: 11, fontWeight: '800', color: '#6D28D9' }}>View Identification Proof (Admin Only) ›</Text>
                               </TouchableOpacity>
                             )}
                           </View>
@@ -5336,7 +5819,10 @@ export default function App() {
                     ))
                   )}
                 </ScrollView>
-              )}
+                  )}
+                </View>
+                );
+              })()}
 
               {/* ================= TEACHER TAB: EARLY EXIT LOGGING ================= */}
               {teacherTab === 'early_out' && (
@@ -5885,7 +6371,7 @@ export default function App() {
                           if (tg && tg !== 'all' && (st.grade || '').trim().toLowerCase() !== tg) {
                             return false;
                           }
-                          const q = gradeStudentSearch.trim().toLowerCase();
+                          const q = debouncedGradeStudentSearch.trim().toLowerCase();
                           if (!q) return true;
                           return (
                             (st.name || '').toLowerCase().includes(q) ||
@@ -6038,19 +6524,19 @@ export default function App() {
                               if (doc) setNewTestQpDoc(doc);
                             }}
                           >
-                            <Text style={[styles.cardActionBtnText, { color: '#0284C7', textAlign: 'center' }]}>
-                              {newTestQpDoc ? 'QP Selected ✓' : 'Upload Question Paper'}
+                            <Text style={[styles.cardActionBtnText, { color: '#0284C7', textAlign: 'center' }]} numberOfLines={1}>
+                              {newTestQpDoc ? `QP: ${newTestQpDoc.fileName || 'Selected'} ✓` : 'Upload Question Paper'}
                             </Text>
                           </TouchableOpacity>
                           <TouchableOpacity
                             style={[styles.cardActionBtn, { backgroundColor: '#DCFCE7', borderColor: '#86EFAC', paddingVertical: 10 }]}
                             onPress={async () => {
-                              const doc = await pickMediaFileBase64('Answer Sheet');
+                              const doc = await pickMediaFileBase64('Answer Sheet', true);
                               if (doc) setNewTestAsDoc(doc);
                             }}
                           >
-                            <Text style={[styles.cardActionBtnText, { color: '#166534', textAlign: 'center' }]}>
-                              {newTestAsDoc ? 'Ans Selected ✓' : 'Upload Answer Sheet'}
+                            <Text style={[styles.cardActionBtnText, { color: '#166534', textAlign: 'center' }]} numberOfLines={1}>
+                              {newTestAsDoc ? `Ans: ${newTestAsDoc.fileName || 'Selected'} ✓` : 'Upload Answer Sheet'}
                             </Text>
                           </TouchableOpacity>
                         </View>
@@ -6064,7 +6550,99 @@ export default function App() {
                         </TouchableOpacity>
                       </View>
 
-                      <Text style={[styles.sectionHeading, { marginTop: 20, marginBottom: 8 }]}>Tests & Cumulative History</Text>
+                      <Text style={[styles.sectionHeading, { marginTop: 20, marginBottom: 8 }]}>Cumulative Test Score (Batch-Wise)</Text>
+                      <View style={[styles.formCard, { marginBottom: 14 }]}>
+                        <Text style={styles.formCardDesc}>
+                          Compile all tests given by every student in a class/batch and export a formatted Excel workbook (.xlsx).
+                        </Text>
+
+                        <DropdownPicker
+                          label="SELECT CLASS / BATCH TO COMPILE"
+                          value={batchCumGrade}
+                          options={getClassDropdownOptions({ includeAll: true, ensureValue: batchCumGrade })}
+                          onSelect={setBatchCumGrade}
+                          placeholder="Choose Class / Batch (or All)..."
+                          searchable={instituteClasses.length > 6}
+                        />
+
+                        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                          <TouchableOpacity
+                            style={[styles.cardActionBtn, styles.cardActionBtnIndigo, { flex: 1, paddingVertical: 10 }]}
+                            onPress={() => fetchBatchCumulative(batchCumGrade)}
+                            disabled={batchCumLoading}
+                          >
+                            <Text style={[styles.cardActionBtnText, { color: '#4338CA' }]}>
+                              {batchCumLoading ? 'Compiling...' : 'Compile Batch Scores'}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.cardActionBtn, { flex: 1.2, paddingVertical: 10, backgroundColor: '#059669', borderColor: '#047857' }]}
+                            onPress={handleExportBatchCumulativeExcel}
+                            disabled={batchCumExporting}
+                          >
+                            <Text style={[styles.cardActionBtnText, { color: '#FFFFFF' }]}>
+                              {batchCumExporting ? 'Exporting...' : 'Export Excel (.xlsx)'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        {batchCumData ? (
+                          <View style={{ marginTop: 12 }}>
+                            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                              <View style={{ flex: 1, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                <Text style={{ fontSize: 9, fontWeight: '800', color: '#64748B' }}>STUDENTS</Text>
+                                <Text style={{ fontSize: 15, fontWeight: '900', color: '#0F172A' }}>{batchCumData.student_count || 0}</Text>
+                              </View>
+                              <View style={{ flex: 1, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                <Text style={{ fontSize: 9, fontWeight: '800', color: '#64748B' }}>TESTS</Text>
+                                <Text style={{ fontSize: 15, fontWeight: '900', color: '#4338CA' }}>{batchCumData.test_count || 0}</Text>
+                              </View>
+                              <View style={{ flex: 1, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                                <Text style={{ fontSize: 9, fontWeight: '800', color: '#64748B' }}>BATCH AVG</Text>
+                                <Text style={{ fontSize: 15, fontWeight: '900', color: '#059669' }}>{batchCumData.batch_average_pct ?? 0}%</Text>
+                              </View>
+                            </View>
+
+                            {Array.isArray(batchCumData.students) && batchCumData.students.length > 0 ? (
+                              <ScrollView horizontal showsHorizontalScrollIndicator={true}>
+                                <View style={{ borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, overflow: 'hidden', minWidth: 420 }}>
+                                  <View style={{ flexDirection: 'row', backgroundColor: '#EEF2FF', paddingVertical: 7, paddingHorizontal: 10 }}>
+                                    <Text style={{ width: 42, fontSize: 10, fontWeight: '900', color: '#3730A3' }}>RANK</Text>
+                                    <Text style={{ width: 150, fontSize: 10, fontWeight: '900', color: '#3730A3' }}>STUDENT</Text>
+                                    <Text style={{ width: 62, fontSize: 10, fontWeight: '900', color: '#3730A3', textAlign: 'center' }}>TESTS</Text>
+                                    <Text style={{ width: 92, fontSize: 10, fontWeight: '900', color: '#3730A3', textAlign: 'center' }}>TOTAL</Text>
+                                    <Text style={{ width: 70, fontSize: 10, fontWeight: '900', color: '#3730A3', textAlign: 'right' }}>OVERALL %</Text>
+                                  </View>
+                                  {batchCumData.students.map((st) => (
+                                    <View key={st.student_id} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 7, paddingHorizontal: 10, borderTopWidth: 1, borderColor: '#F1F5F9', backgroundColor: '#FFFFFF' }}>
+                                      <Text style={{ width: 42, fontSize: 11, fontWeight: '900', color: '#4338CA' }}>#{st.rank}</Text>
+                                      <View style={{ width: 150, paddingRight: 6 }}>
+                                        <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }} numberOfLines={1}>{st.student_name}</Text>
+                                        <Text style={{ fontSize: 10, color: '#64748B' }} numberOfLines={1}>#{st.student_id} • {st.grade || 'General'}</Text>
+                                      </View>
+                                      <Text style={{ width: 62, fontSize: 11, fontWeight: '700', color: '#334155', textAlign: 'center' }}>
+                                        {st.tests_taken}/{batchCumData.test_count || 0}
+                                      </Text>
+                                      <Text style={{ width: 92, fontSize: 11, fontWeight: '700', color: '#334155', textAlign: 'center' }}>
+                                        {st.total_obtained}/{st.total_max}
+                                      </Text>
+                                      <Text style={{ width: 70, fontSize: 12, fontWeight: '900', color: st.overall_pct >= 75 ? '#059669' : st.overall_pct >= 50 ? '#D97706' : '#DC2626', textAlign: 'right' }}>
+                                        {st.overall_pct}%
+                                      </Text>
+                                    </View>
+                                  ))}
+                                </View>
+                              </ScrollView>
+                            ) : (
+                              <Text style={{ fontSize: 12, color: '#64748B', fontStyle: 'italic' }}>
+                                No students/scores compiled for "{batchCumGrade}" yet.
+                              </Text>
+                            )}
+                          </View>
+                        ) : null}
+                      </View>
+
+                      <Text style={[styles.sectionHeading, { marginTop: 10, marginBottom: 8 }]}>Tests & Cumulative History</Text>
                       {teacherTests.length > 0 && (
                         <View style={{ marginBottom: 12 }}>
                           <DropdownPicker
@@ -6122,7 +6700,13 @@ export default function App() {
                             {t.has_question_paper && t.question_paper_url && (
                               <TouchableOpacity
                                 style={[styles.cardActionBtn, { flex: 0, backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' }]}
-                                onPress={() => Linking.openURL(`${SERVER_URL}${t.question_paper_url}`)}
+                                onPress={() =>
+                                  openMaskedFile(
+                                    t.question_paper_url,
+                                    t.question_paper_name || `Question_Paper_${t.name}.pdf`,
+                                    `${t.name} • Question Paper`
+                                  )
+                                }
                               >
                                 <Text style={[styles.cardActionBtnText, { color: '#3730A3' }]}>View QP</Text>
                               </TouchableOpacity>
@@ -6141,7 +6725,13 @@ export default function App() {
                             {t.has_answer_sheet && t.answer_sheet_url && (
                               <TouchableOpacity
                                 style={[styles.cardActionBtn, { flex: 0, backgroundColor: '#DCFCE7', borderColor: '#86EFAC' }]}
-                                onPress={() => Linking.openURL(`${SERVER_URL}${t.answer_sheet_url}`)}
+                                onPress={() =>
+                                  openMaskedFile(
+                                    t.answer_sheet_url,
+                                    t.answer_sheet_name || `Answer_Sheet_${t.name}.pdf`,
+                                    `${t.name} • Answer Sheet`
+                                  )
+                                }
                               >
                                 <Text style={[styles.cardActionBtnText, { color: '#166534' }]}>View Ans</Text>
                               </TouchableOpacity>
@@ -6175,26 +6765,6 @@ export default function App() {
                 </ScrollView>
               )}
 
-              {/* ================= TEACHER TAB: CLASSES & BATCHES ================= */}
-              {teacherTab === 'classes_mgmt' && (
-                <ClassManagementScreen
-                  serverUrl={SERVER_URL}
-                  instituteCode={instituteCode}
-                  classesList={instituteClasses}
-                  allStudents={allStudents}
-                  onClassesChanged={async () => {
-                    const c = instituteCode.trim().toLowerCase();
-                    await Promise.all([
-                      fetchInstituteClasses(c),
-                      fetchInstituteStudents(c),
-                      fetchAnnouncements(c),
-                      fetchTimetable(c),
-                      fetchTeacherTests(c),
-                    ]);
-                  }}
-                />
-              )}
-
               {/* ================= TEACHER TAB: COURSE BILLING ================= */}
               {teacherTab === 'billing_mgmt' && (
                 <TeacherBillingScreen
@@ -6205,23 +6775,6 @@ export default function App() {
                   teacherToken={teacherSessionToken}
                   allStudents={allStudents}
                   instituteClasses={instituteClasses}
-                  onEditBranding={() => {
-                    setBrandingFirstTimePrompt(false);
-                    setBrandingModalVisible(true);
-                  }}
-                  onAuthInvalid={handleLogout}
-                />
-              )}
-
-              {/* ================= TEACHER TAB: FACULTY PAYSLIPS ================= */}
-              {teacherTab === 'payroll_mgmt' && (
-                <TeacherPayrollScreen
-                  serverUrl={SERVER_URL}
-                  instituteCode={instituteCode}
-                  instituteName={instituteMeta?.name || instituteCode.toUpperCase()}
-                  instituteMeta={instituteMeta}
-                  teacherToken={teacherSessionToken}
-                  teachersList={teachersList}
                   onEditBranding={() => {
                     setBrandingFirstTimePrompt(false);
                     setBrandingModalVisible(true);
@@ -6250,6 +6803,7 @@ export default function App() {
                   onAuthInvalid={handleLogout}
                 />
               )}
+              </SwipeablePager>
 
               {/* TEACHER FLOATING ACTION TOOLBAR WHEN KEYBOARD IS ACTIVE */}
               {keyboardVisible && teacherTab !== 'home' && (
@@ -6372,54 +6926,19 @@ export default function App() {
                 </View>
               )}
 
-              {/* TEACHER BOTTOM NAVIGATION BAR */}
+              {/* TEACHER / ADMIN MORPHING BOTTOM NAVIGATION BAR */}
               {!keyboardVisible && (
-                <View style={styles.bottomNav}>
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setTeacherTab('home')}
-                    activeOpacity={0.7}
-                  >
-                    <HomeTabIcon size={20} color={teacherTab === 'home' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, teacherTab === 'home' && styles.navTextActive]}>Home</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setTeacherTab('early_out')}
-                    activeOpacity={0.7}
-                  >
-                    <DepartureShieldIcon size={20} color={teacherTab === 'early_out' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, teacherTab === 'early_out' && styles.navTextActive]}>Early Exit</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setTeacherTab('notices')}
-                    activeOpacity={0.7}
-                  >
-                    <MegaphoneNoticeIcon size={20} color={teacherTab === 'notices' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, teacherTab === 'notices' && styles.navTextActive]}>Notices</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setTeacherTab('timetable_mgmt')}
-                    activeOpacity={0.7}
-                  >
-                    <ScheduleCalendarIcon size={20} color={teacherTab === 'timetable_mgmt' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, teacherTab === 'timetable_mgmt' && styles.navTextActive]}>Routine</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.navItem}
-                    onPress={() => setTeacherTab('tests_mgmt')}
-                    activeOpacity={0.7}
-                  >
-                    <GradeClipboardIcon size={20} color={teacherTab === 'tests_mgmt' ? '#4338CA' : '#94A3B8'} />
-                    <Text style={[styles.navText, teacherTab === 'tests_mgmt' && styles.navTextActive]}>Grade</Text>
-                  </TouchableOpacity>
-                </View>
+                <MorphingBottomBar
+                  activeKey={teacherTab}
+                  onSelect={(k) => setTeacherTab(k)}
+                  items={[
+                    { key: 'home', label: 'Home', renderIcon: (c, s) => <HomeTabIcon size={s} color={c} /> },
+                    { key: 'early_out', label: 'Early Exit', renderIcon: (c, s) => <DepartureShieldIcon size={s} color={c} /> },
+                    { key: 'notices', label: 'Notices', renderIcon: (c, s) => <MegaphoneNoticeIcon size={s} color={c} /> },
+                    { key: 'timetable_mgmt', label: 'Routine', renderIcon: (c, s) => <ScheduleCalendarIcon size={s} color={c} /> },
+                    { key: 'tests_mgmt', label: 'Grade', renderIcon: (c, s) => <GradeClipboardIcon size={s} color={c} /> },
+                  ]}
+                />
               )}
 
               {/* Left Sidebar Drawer for Teacher */}
@@ -6432,6 +6951,7 @@ export default function App() {
                   subject: teacherData?.subject,
                   instituteName: instituteMeta?.name || instituteCode.toUpperCase(),
                   phone: teacherData?.phone || phone,
+                  isAdmin: !!teacherData?.is_payroll_admin,
                 }}
                 activeTab={teacherTab}
                 onNavigate={(t) => setTeacherTab(t)}
@@ -6636,9 +7156,9 @@ export default function App() {
                       showsVerticalScrollIndicator={true}
                     >
                       {cumModalLoading ? (
-                        <View style={{ paddingVertical: 32, alignItems: 'center' }}>
-                          <ActivityIndicator size="large" color="#4F46E5" />
-                          <Text style={{ fontSize: 12, color: '#64748B', marginTop: 10 }}>
+                        <View style={{ paddingVertical: 12 }}>
+                          <SkeletonCardList count={3} />
+                          <Text style={{ fontSize: 12, color: '#64748B', marginTop: 8, textAlign: 'center' }}>
                             Loading cumulative progression...
                           </Text>
                         </View>
@@ -6804,6 +7324,31 @@ export default function App() {
           onAcknowledge={acknowledgeEarlyExitAlarm}
         />
       )}
+
+      {/* Plasma-Inspired Biometric Detail Bottom Sheet (Admin, Faculty & Parent) */}
+      <PunchDetailBottomSheet
+        visible={!!detailSheetPunch}
+        punch={detailSheetPunch}
+        studentName={selectedStudent?.name}
+        role={
+          activeRole === 'teacher'
+            ? teacherData?.is_payroll_admin
+              ? 'admin'
+              : 'faculty'
+            : 'parent'
+        }
+        onClose={() => setDetailSheetPunch(null)}
+        onTriggerEarlyExit={(punch) => {
+          setEarlyOutStudentId(String(punch?.student_id || ''));
+          setTeacherTab('early_out');
+        }}
+      />
+
+      <MaskedDocumentPreviewModal
+        loading={docLoading}
+        preview={docPreview}
+        onClose={() => setDocPreview(null)}
+      />
     </SafeAreaView>
   );
 }
@@ -6968,7 +7513,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-    marginRight: 10,
+    minWidth: 0,
+    overflow: 'hidden',
+    marginRight: 8,
   },
   hamburgerBtn: {
     width: 38,
@@ -8270,7 +8817,7 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   dropdownPlaceholderText: {
-    color: '#94A3B8',
+    color: '#64748B',
     fontWeight: '500',
   },
   dropdownTriggerSubText: {
@@ -8657,8 +9204,34 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#334155',
   },
+  drawerLogoutBar: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
+  drawerLogoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+  },
+  drawerLogoutBtnText: {
+    color: '#DC2626',
+    fontSize: 13,
+    fontWeight: '800',
+  },
   drawerFooter: {
-    paddingVertical: 14,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'android' ? 22 : 28,
     paddingHorizontal: 16,
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',

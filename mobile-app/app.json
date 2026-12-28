@@ -32,9 +32,7 @@
     "updates": {
       "url": "https://u.expo.dev/d7b8e82d-8623-49d0-ad6c-41d6df76473f"
     },
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.0.0",
     "plugins": [
       "expo-status-bar",
       [
@@ -43,7 +41,8 @@
           "icon": "./assets/icon.png",
           "color": "#4338CA"
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "extra": {
       "eas": {

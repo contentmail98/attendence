@@ -184,7 +184,7 @@
               <input
                 type="text"
                 id="searchInput"
-                onkeyup="filterStudents()"
+                oninput="debouncedFilterStudents()"
                 placeholder="Search by name, ID or phone..."
                 class="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 w-64"
               />
@@ -337,6 +337,13 @@
           </tr>
         `;
       }).join('');
+    }
+
+    // Debounced search filter to avoid DOM thrashing per keystroke
+    let _studentSearchTimer = null;
+    function debouncedFilterStudents() {
+      clearTimeout(_studentSearchTimer);
+      _studentSearchTimer = setTimeout(filterStudents, 220);
     }
 
     // Filter students by search input

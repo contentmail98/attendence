@@ -13,9 +13,11 @@ import logging
 import os
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, Request, Response, Depends, HTTPException, status, BackgroundTasks
+from fastapi import FastAPI, Request, Response, Depends, HTTPException, Query, Cookie, Header, status, BackgroundTasks
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -26,6 +28,26 @@ import uvicorn
 from dotenv import load_dotenv
 
 load_dotenv()
+
+from cache_backend import cache, apply_pagination
+from observability import (
+    ObservabilityMiddleware,
+    backup_manager,
+    configure_structured_logging,
+    expo_push_breaker,
+    latency_monitor,
+    task_queue,
+)
+from pdf_generator import (
+    build_content_disposition,
+    compress_pdf_bytes,
+    compute_doc_etag,
+    optimize_image_to_webp,
+    pack_stored_document,
+    unpack_stored_document,
+)
+from security_middleware import SecurityMiddleware
+from storage_backend import migrate_all_db_blobs, storage, storage_inventory
 
 from database import (
     init_db,
@@ -51,13 +73,18 @@ from database import (
     get_ist_now,
 )
 from auth_security import (
+    SUPER_ADMIN_COOKIE_NAME,
+    TEACHER_COOKIE_NAME,
+    clear_session_cookie,
     generate_six_digit_otp,
+    is_admin_caller,
     issue_session_token,
     issue_super_admin_token,
     require_payroll_admin_session,
     require_super_admin_session,
     serialize_institute_meta,
     serialize_teacher_summary,
+    set_session_cookie,
     verify_super_admin_credentials,
 )
 from portal_finance_routes import (
@@ -81,16 +108,8 @@ def format_punch_time(dt: Optional[datetime]) -> Optional[str]:
         return dt.replace(tzinfo=IST).isoformat()
     return dt.astimezone(IST).isoformat()
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler("hikvision_events.log", encoding="utf-8"),
-    ],
-)
-logger = logging.getLogger("MultiTenantServer")
+# Configure structured JSON logging
+logger = configure_structured_logging("MultiTenantServer")
 
 # Initialize database tables (non-fatal if DB pool is still draining during deploy swap)
 _db_ready_at_boot = init_db(raise_on_error=False)
@@ -104,6 +123,9 @@ app = FastAPI(
 app.include_router(portal_finance_router)
 start_fee_reminder_scheduler()
 
+app.add_middleware(SecurityMiddleware)
+app.add_middleware(ObservabilityMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -134,51 +156,42 @@ def _get_punch_lock(institute_id: int, student_id: str) -> threading.Lock:
         return _punch_locks[key]
 
 
-# Short-lived bounded in-memory read cache (single-worker Procfile) to avoid redundant DB egress on polling
-PUNCH_CACHE_TTL_SECONDS = float(os.getenv("PUNCH_CACHE_TTL_SECONDS", "20.0"))
-MAX_CACHE_ENTRIES = 1000
-_cache_lock = threading.Lock()
-_recent_punches_cache: Dict[str, Any] = {}  # key: f"{inst_id}:{limit}" -> (expires_at, data)
-_student_attendance_cache: Dict[str, Any] = {}  # key: f"{inst_id}:{student_id}:{since}:{limit}" -> (expires_at, data)
-
-
-def _get_cached(cache_dict: Dict[str, Any], key: str) -> Optional[Any]:
-    now_ts = time.monotonic()
-    with _cache_lock:
-        cached = cache_dict.get(key)
-        if cached is None:
-            return None
-        if cached[0] > now_ts:
-            return cached[1]
-        cache_dict.pop(key, None)
-        return None
-
-
-def _set_cached(cache_dict: Dict[str, Any], key: str, value: Any) -> None:
-    now_ts = time.monotonic()
-    with _cache_lock:
-        if len(cache_dict) >= MAX_CACHE_ENTRIES and key not in cache_dict:
-            expired = [k for k, v in cache_dict.items() if v[0] <= now_ts]
-            for k in expired:
-                cache_dict.pop(k, None)
-            if len(cache_dict) >= MAX_CACHE_ENTRIES:
-                overflow = len(cache_dict) - MAX_CACHE_ENTRIES + 1
-                for k in list(cache_dict.keys())[:overflow]:
-                    cache_dict.pop(k, None)
-        cache_dict[key] = (now_ts + PUNCH_CACHE_TTL_SECONDS, value)
+@contextmanager
+def _distributed_punch_lock(institute_id: int, student_id: str):
+    """Acquire local lock plus best-effort Redis NX lock for horizontal worker safety."""
+    local_lock = _get_punch_lock(institute_id, student_id)
+    redis_client = cache._active_redis()
+    redis_key = f"punchlock:{institute_id}:{student_id}"
+    redis_token = os.urandom(8).hex()
+    redis_acquired = False
+    with local_lock:
+        if redis_client is not None:
+            for _ in range(10):
+                try:
+                    if redis_client.set(redis_key, redis_token, nx=True, px=5000):
+                        redis_acquired = True
+                        break
+                except Exception:
+                    break
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if redis_acquired and redis_client is not None:
+                try:
+                    if redis_client.get(redis_key) == redis_token:
+                        redis_client.delete(redis_key)
+                except Exception:
+                    pass
 
 
 def _invalidate_punch_caches(institute_id: int, student_id: Optional[str] = None):
-    with _cache_lock:
-        recent_prefix = f"{institute_id}:"
-        for k in list(_recent_punches_cache.keys()):
-            if k.startswith(recent_prefix):
-                _recent_punches_cache.pop(k, None)
-
-        student_prefix = f"{institute_id}:{student_id}:" if student_id is not None else f"{institute_id}:"
-        for k in list(_student_attendance_cache.keys()):
-            if k.startswith(student_prefix):
-                _student_attendance_cache.pop(k, None)
+    cache.invalidate_institute(institute_id, "recent_punches")
+    cache.invalidate_institute(institute_id, "students")
+    if student_id is not None:
+        cache.invalidate_prefix(f"student_att:{institute_id}:{student_id}:")
+    else:
+        cache.invalidate_institute(institute_id, "student_att")
 
 
 def _deduplicate_punches_by_buffer(items, get_record=lambda x: x, buffer_minutes: float = DEBOUNCE_MINUTES):
@@ -636,11 +649,73 @@ def legacy_all_students(db: Session = Depends(get_db)):
 # Super Admin APIs
 # ---------------------------------------------------------
 @app.post("/api/super-admin/login")
-def super_admin_login(req: SuperAdminLoginRequest, db: Session = Depends(get_db)):
+def super_admin_login(
+    req: SuperAdminLoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
     if not verify_super_admin_credentials(req.username, req.password):
         raise HTTPException(status_code=401, detail="Invalid Super Admin username or password.")
     token = issue_super_admin_token(db)
+    set_session_cookie(response, SUPER_ADMIN_COOKIE_NAME, token, request=request)
     return {"status": "ok", "token": token, "username": req.username.strip()}
+
+
+@app.post("/api/auth/logout")
+def logout_session(response: Response):
+    clear_session_cookie(response, TEACHER_COOKIE_NAME)
+    clear_session_cookie(response, SUPER_ADMIN_COOKIE_NAME)
+    return {"status": "ok"}
+
+
+@app.get("/api/metrics")
+def get_system_metrics(_: str = Depends(require_super_admin_session)):
+    return {
+        "latency": latency_monitor.summary(),
+        "cache": cache.stats(),
+        "storage": storage.stats(),
+        "circuit_breaker": expo_push_breaker.stats(),
+        "queue": task_queue.stats(),
+    }
+
+
+@app.get("/api/super-admin/storage-status")
+def get_super_admin_storage_status(
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
+    return storage_inventory(db)
+
+
+@app.post("/api/super-admin/migrate-blobs-to-storage")
+def run_super_admin_blob_migration(
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
+    res = migrate_all_db_blobs(db)
+    cache.invalidate_prefix("")
+    return res
+
+
+@app.get("/api/super-admin/backup")
+def download_super_admin_backup(
+    _: str = Depends(require_super_admin_session),
+    db: Session = Depends(get_db),
+):
+    import gzip as _gzip
+
+    snap = backup_manager.create_logical_snapshot(db)
+    gz_bytes = _gzip.compress(json.dumps(snap, separators=(",", ":"), default=str).encode("utf-8"))
+    stamp = get_ist_now().strftime("%Y%m%d_%H%M%S")
+    return Response(
+        content=gz_bytes,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="attendance_backup_{stamp}.json.gz"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 def _counts_by_institute(db: Session, model) -> Dict[int, int]:
@@ -731,7 +806,23 @@ def delete_institute(
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
-    # Cascade delete all related records under this institute
+    # Cascade delete all related records under this institute (and any offloaded storage blobs)
+    if inst.logo_storage_key:
+        storage.delete_blob(inst.logo_storage_key)
+    for row in db.query(Teacher).filter(Teacher.institute_id == inst.id).all():
+        if row.address_doc_storage_key:
+            storage.delete_blob(row.address_doc_storage_key)
+    for row in db.query(TimetableImage).filter(TimetableImage.institute_id == inst.id).all():
+        if row.image_storage_key:
+            storage.delete_blob(row.image_storage_key)
+    for row in db.query(TestDocument).filter(TestDocument.institute_id == inst.id).all():
+        if row.file_storage_key:
+            storage.delete_blob(row.file_storage_key)
+    from database import BulkDataArchive
+    for row in db.query(BulkDataArchive).filter(BulkDataArchive.institute_id == inst.id).all():
+        if row.file_storage_key:
+            storage.delete_blob(row.file_storage_key)
+    db.query(BulkDataArchive).filter(BulkDataArchive.institute_id == inst.id).delete()
     db.query(FeePaymentReceipt).filter(FeePaymentReceipt.institute_id == inst.id).delete()
     db.query(FeeInstallment).filter(FeeInstallment.institute_id == inst.id).delete()
     db.query(StudentFeePlan).filter(StudentFeePlan.institute_id == inst.id).delete()
@@ -878,9 +969,8 @@ async def receive_biometric_event(
         start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
         debounce_window = timedelta(minutes=DEBOUNCE_MINUTES)
 
-        # Serialize concurrent webhook requests for the same student to prevent duplicate inserts
-        student_lock = _get_punch_lock(inst.id, student_id)
-        with student_lock:
+        # Serialize concurrent webhook requests across threads & horizontal workers
+        with _distributed_punch_lock(inst.id, student_id):
             # 1. Debounce any duplicate/rapid punch within +/- DEBOUNCE_MINUTES (handles concurrent bursts & replays)
             nearby_record = (
                 db.query(AttendanceRecord)
@@ -1091,34 +1181,66 @@ async def receive_biometric_event(
 # ---------------------------------------------------------
 @app.get("/api/institutes/{institute_code}/meta")
 def get_institute_meta(institute_code: str, db: Session = Depends(get_db)):
-    inst = db.query(Institute).filter(Institute.code == institute_code.lower()).first()
+    clean_code = institute_code.lower().strip()
+    cache_key = f"meta:0:{clean_code}"
+    cached = cache.get_json(cache_key)
+    if cached is not None:
+        return cached
+    inst = db.query(Institute).filter(Institute.code == clean_code).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
-    return serialize_institute_meta(inst)
+    payload = serialize_institute_meta(inst)
+    cache.set_json(cache_key, payload, ttl_seconds=30.0)
+    return payload
 
 
 @app.get("/api/institutes/{institute_code}/students")
-def get_institute_students(institute_code: str, db: Session = Depends(get_db)):
-    inst = db.query(Institute).filter(Institute.code == institute_code.lower()).first()
+def get_institute_students(
+    institute_code: str,
+    response: Response,
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    paginated: bool = Query(default=False),
+    q: Optional[str] = Query(default=None),
+    grade: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
-    students = db.query(Student).filter(Student.institute_id == inst.id).order_by(Student.id.desc()).all()
-    return [
-        {
-            "id": s.id,
-            "student_id": s.student_id,
-            "name": s.name,
-            "grade": s.grade,
-            "parent_name": s.parent_name,
-            "parent_phone": s.parent_phone,
-            "parent_fcm_token": s.parent_fcm_token,
-            "last_login_at": format_punch_time(s.last_login_at),
-            "app_connected": bool(s.parent_fcm_token or s.last_login_at),
-            "push_connected": bool(s.parent_fcm_token),
-        }
-        for s in students
-    ]
+    cache_key = f"students:{inst.id}:all"
+    all_rows = cache.get_json(cache_key)
+    if all_rows is None:
+        students = db.query(Student).filter(Student.institute_id == inst.id).order_by(Student.id.desc()).all()
+        all_rows = [
+            {
+                "id": s.id,
+                "student_id": s.student_id,
+                "name": s.name,
+                "grade": s.grade,
+                "parent_name": s.parent_name,
+                "parent_phone": s.parent_phone,
+                "parent_fcm_token": s.parent_fcm_token,
+                "last_login_at": format_punch_time(s.last_login_at),
+                "app_connected": bool(s.parent_fcm_token or s.last_login_at),
+                "push_connected": bool(s.parent_fcm_token),
+            }
+            for s in students
+        ]
+        cache.set_json(cache_key, all_rows, ttl_seconds=25.0)
+
+    filtered = all_rows
+    if grade and grade.strip() and grade.strip().lower() != "all":
+        g_low = grade.strip().lower()
+        filtered = [r for r in filtered if (r.get("grade") or "").strip().lower() == g_low]
+    if q and q.strip():
+        q_low = q.strip().lower()
+        filtered = [
+            r for r in filtered
+            if q_low in f"{r.get('name','')} {r.get('student_id','')} {r.get('parent_phone','')} {r.get('grade','')}".lower()
+        ]
+    return apply_pagination(filtered, page=page, limit=limit, paginated=paginated, response=response)
 
 
 @app.post("/api/institutes/{institute_code}/students")
@@ -1201,26 +1323,49 @@ def delete_institute_student(
 @app.get("/api/institutes/{institute_code}/recent-punches")
 def get_institute_recent_punches(
     institute_code: str,
-    limit: int = 60,
-    db: Session = Depends(get_db)
+    response: Response,
+    limit: int = 30,
+    offset: int = Query(default=0, ge=0),
+    since: Optional[str] = Query(default=None),
+    until: Optional[str] = Query(default=None),
+    page: Optional[int] = Query(default=None, ge=1),
+    paginated: bool = Query(default=False),
+    db: Session = Depends(get_db),
 ):
     clean_code = institute_code.lower().strip()
     inst = db.query(Institute).filter(Institute.code == clean_code).first()
-    
+
     # If the requested code is "admin", gracefully fall back to the first available institute
     if not inst and clean_code == "admin":
         inst = db.query(Institute).first()
 
     if not inst:
-        return []
+        return apply_pagination([], page=page, limit=limit if page else None, paginated=paginated, response=response)
 
-    safe_limit = max(1, min(limit, 100))
-    cache_key = f"{inst.id}:{safe_limit}"
-    cached_data = _get_cached(_recent_punches_cache, cache_key)
-    if cached_data is not None:
-        return cached_data
+    is_paged_mode = (page is not None or paginated)
+    safe_limit = max(1, min(int(limit or 25), 100))
+    safe_page = max(1, int(page or 1))
+    sql_offset = offset if offset > 0 else ((safe_page - 1) * safe_limit if is_paged_mode else 0)
+    clean_since = (since or "").strip()
+    clean_until = (until or "").strip()
+    use_cache = (offset == 0)
+    cache_key = f"recent_punches_v2:{inst.id}:{safe_page if is_paged_mode else 0}:{safe_limit}:{int(paginated)}:{clean_since}:{clean_until}"
+    cached = cache.get_json(cache_key) if use_cache else None
 
-    query = (
+    if cached is not None:
+        if isinstance(cached, dict) and "pagination" in cached:
+            pg = cached["pagination"]
+            response.headers["X-Total-Count"] = str(pg.get("total", 0))
+            response.headers["X-Page"] = str(pg.get("page", safe_page))
+            response.headers["X-Limit"] = str(pg.get("limit", safe_limit))
+            response.headers["X-Total-Pages"] = str(pg.get("total_pages", 1))
+            response.headers["X-Has-Next"] = "true" if pg.get("has_next") else "false"
+            return cached if paginated else cached.get("items", [])
+        response.headers["X-Total-Count"] = str(len(cached))
+        return cached
+
+    base_query = db.query(AttendanceRecord).filter(AttendanceRecord.institute_id == inst.id)
+    join_query = (
         db.query(AttendanceRecord, Student.name)
         .outerjoin(
             Student,
@@ -1230,12 +1375,32 @@ def get_institute_recent_punches(
         .filter(AttendanceRecord.institute_id == inst.id)
     )
     if inst.integration_date:
-        query = query.filter(AttendanceRecord.punch_time >= inst.integration_date)
+        base_query = base_query.filter(AttendanceRecord.punch_time >= inst.integration_date)
+        join_query = join_query.filter(AttendanceRecord.punch_time >= inst.integration_date)
+    if clean_since:
+        try:
+            since_dt = datetime.strptime(clean_since[:10], "%Y-%m-%d")
+            base_query = base_query.filter(AttendanceRecord.punch_time >= since_dt)
+            join_query = join_query.filter(AttendanceRecord.punch_time >= since_dt)
+        except ValueError:
+            pass
+    if clean_until:
+        try:
+            until_dt = datetime.strptime(clean_until[:10], "%Y-%m-%d") + timedelta(days=1)
+            base_query = base_query.filter(AttendanceRecord.punch_time < until_dt)
+            join_query = join_query.filter(AttendanceRecord.punch_time < until_dt)
+        except ValueError:
+            pass
 
+    total_raw = base_query.count() if is_paged_mode else 0
+    total_pages = ((total_raw + safe_limit - 1) // safe_limit) if (is_paged_mode and total_raw > 0) else 1
+
+    # Fetch only a bounded SQL page slice instead of scanning hundreds of rows
     records = (
-        query
+        join_query
         .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
-        .limit(max(safe_limit * 3, 150))
+        .offset(sql_offset)
+        .limit(max(safe_limit * 2 + 5, 40))
         .all()
     )
 
@@ -1267,10 +1432,32 @@ def get_institute_recent_punches(
             "is_early_exit": bool(rec.is_early_exit),
             "notes": rec.notes,
         })
-        if len(out) >= safe_limit:
-            break
 
-    _set_cached(_recent_punches_cache, cache_key, out)
+    if is_paged_mode:
+        has_next = safe_page < total_pages
+        payload = {
+            "items": out,
+            "pagination": {
+                "page": safe_page,
+                "limit": safe_limit,
+                "total": total_raw,
+                "total_pages": total_pages,
+                "has_next": has_next,
+                "has_prev": safe_page > 1,
+            },
+        }
+        if use_cache:
+            cache.set_json(cache_key, payload, ttl_seconds=15.0)
+        response.headers["X-Total-Count"] = str(total_raw)
+        response.headers["X-Page"] = str(safe_page)
+        response.headers["X-Limit"] = str(safe_limit)
+        response.headers["X-Total-Pages"] = str(total_pages)
+        response.headers["X-Has-Next"] = "true" if has_next else "false"
+        return payload if paginated else out
+
+    if use_cache:
+        cache.set_json(cache_key, out, ttl_seconds=15.0)
+    response.headers["X-Total-Count"] = str(len(out))
     return out
 
 
@@ -1281,6 +1468,8 @@ def get_institute_recent_punches(
 def institute_unified_login(
     institute_code: str,
     req: LoginRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db)
 ):
     """
@@ -1408,13 +1597,14 @@ def institute_unified_login(
             db.commit()
             db.refresh(t)
 
-        teacher_data = serialize_teacher_summary(t, inst_code=inst.code)
+        teacher_data = serialize_teacher_summary(t, inst_code=inst.code, include_admin_docs=bool(t.is_payroll_admin))
         session_token = issue_session_token(
             db,
             institute_id=inst.id,
             teacher=t,
             device_id=(req.device_id or "").strip(),
         )
+        set_session_cookie(response, TEACHER_COOKIE_NAME, session_token, request=request)
 
     student_list = [
         {
@@ -1562,59 +1752,65 @@ def unregister_parent_token(req: ParentTokenUnregister, db: Session = Depends(ge
 def get_student_attendance_history(
     institute_code: str,
     student_id: str,
+    response: Response,
     since: Optional[str] = None,
     limit: int = 100,
+    page: Optional[int] = Query(default=None, ge=1),
+    paginated: bool = Query(default=False),
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Invalid Institute Code")
 
-    safe_limit = max(1, min(limit, 100))
-    cache_key = f"{inst.id}:{student_id}:{since or ''}:{safe_limit}"
-    cached_data = _get_cached(_student_attendance_cache, cache_key)
-    if cached_data is not None:
-        return cached_data
+    safe_limit = max(1, min(limit, 200))
+    fetch_cap = safe_limit if page is None and not paginated else 200
+    cache_key = f"student_att:{inst.id}:{student_id}:{since or ''}:{fetch_cap}"
+    result = cache.get_json(cache_key)
+    if result is None:
+        query = (
+            db.query(AttendanceRecord)
+            .filter(AttendanceRecord.institute_id == inst.id, AttendanceRecord.student_id == student_id)
+        )
 
-    query = (
-        db.query(AttendanceRecord)
-        .filter(AttendanceRecord.institute_id == inst.id, AttendanceRecord.student_id == student_id)
-    )
+        # Filter records from a specific date onwards (e.g. ?since=2026-11-06)
+        cutoff = None
+        if since:
+            try:
+                cutoff = datetime.strptime(since, "%Y-%m-%d")
+            except ValueError:
+                pass
+        if not cutoff and inst.integration_date:
+            cutoff = inst.integration_date
 
-    # Filter records from a specific date onwards (e.g. ?since=2026-11-06)
-    cutoff = None
-    if since:
-        try:
-            cutoff = datetime.strptime(since, "%Y-%m-%d")
-        except ValueError:
-            pass
-    if not cutoff and inst.integration_date:
-        cutoff = inst.integration_date
+        if cutoff:
+            query = query.filter(AttendanceRecord.punch_time >= cutoff)
 
-    if cutoff:
-        query = query.filter(AttendanceRecord.punch_time >= cutoff)
+        logs = (
+            query
+            .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
+            .limit(max(fetch_cap * 2, 40))
+            .all()
+        )
+        deduped_logs = _deduplicate_punches_by_buffer(logs)
+        result = [
+            {
+                "id": log.id,
+                "student_id": log.student_id,
+                "punch_time": format_punch_time(log.punch_time),
+                "punch_type": log.punch_type,
+                "device_name": log.device_name,
+                "reason": log.reason,
+                "is_early_exit": bool(log.is_early_exit),
+                "notes": log.notes,
+            }
+            for log in deduped_logs[:fetch_cap]
+        ]
+        cache.set_json(cache_key, result, ttl_seconds=15.0)
 
-    logs = (
-        query
-        .order_by(AttendanceRecord.punch_time.desc(), AttendanceRecord.id.desc())
-        .limit(max(safe_limit * 2, 40))
-        .all()
-    )
-    deduped_logs = _deduplicate_punches_by_buffer(logs)
-    result = [
-        {
-            "id": log.id,
-            "student_id": log.student_id,
-            "punch_time": format_punch_time(log.punch_time),
-            "punch_type": log.punch_type,
-            "device_name": log.device_name,
-            "reason": log.reason,
-            "is_early_exit": bool(log.is_early_exit),
-            "notes": log.notes,
-        }
-        for log in deduped_logs[:safe_limit]
-    ]
-    _set_cached(_student_attendance_cache, cache_key, result)
+    if page is not None or paginated:
+        return apply_pagination(result, page=page, limit=safe_limit, paginated=paginated, response=response)
+    response.headers["X-Total-Count"] = str(len(result))
     return result
 
 
@@ -1707,33 +1903,42 @@ def record_early_exit(
 @app.get("/api/institutes/{institute_code}/announcements")
 def list_announcements(
     institute_code: str,
+    response: Response,
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    paginated: bool = Query(default=False),
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
-    announcements = (
-        db.query(Announcement)
-        .filter(Announcement.institute_id == inst.id)
-        .order_by(Announcement.created_at.desc(), Announcement.id.desc())
-        .limit(50)
-        .all()
-    )
+    cache_key = f"announcements:{inst.id}:all"
+    items = cache.get_json(cache_key)
+    if items is None:
+        announcements = (
+            db.query(Announcement)
+            .filter(Announcement.institute_id == inst.id)
+            .order_by(Announcement.created_at.desc(), Announcement.id.desc())
+            .limit(100)
+            .all()
+        )
+        items = [
+            {
+                "id": a.id,
+                "title": a.title,
+                "category": a.category,
+                "description": a.description,
+                "effective_date": a.effective_date,
+                "batch_grade": a.batch_grade,
+                "created_by": a.created_by,
+                "created_at": format_punch_time(a.created_at),
+            }
+            for a in announcements
+        ]
+        cache.set_json(cache_key, items, ttl_seconds=25.0)
 
-    return [
-        {
-            "id": a.id,
-            "title": a.title,
-            "category": a.category,
-            "description": a.description,
-            "effective_date": a.effective_date,
-            "batch_grade": a.batch_grade,
-            "created_by": a.created_by,
-            "created_at": format_punch_time(a.created_at),
-        }
-        for a in announcements
-    ]
+    return apply_pagination(items, page=page, limit=limit, paginated=paginated, response=response)
 
 
 @app.post("/api/institutes/{institute_code}/announcements")
@@ -1760,6 +1965,7 @@ def create_announcement(
     db.add(ann)
     db.commit()
     db.refresh(ann)
+    cache.invalidate_institute(inst.id, "announcements")
 
     # Gather parent push tokens (scoped to target batch_grade unless 'All')
     target_grade = (ann.batch_grade or "All").strip()
@@ -1815,6 +2021,7 @@ def delete_announcement(
 
     db.delete(ann)
     db.commit()
+    cache.invalidate_institute(inst.id, "announcements")
     return {"status": "ok"}
 
 
@@ -1824,43 +2031,52 @@ def delete_announcement(
 @app.get("/api/institutes/{institute_code}/timetable")
 def get_timetable(
     institute_code: str,
+    response: Response,
     day: Optional[str] = None,
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    paginated: bool = Query(default=False),
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
-    q = db.query(TimetableSlot).filter(TimetableSlot.institute_id == inst.id)
-    if day:
-        q = q.filter(TimetableSlot.day.ilike(day.strip()))
+    day_key = day.strip().lower() if day else "all"
+    cache_key = f"timetable:{inst.id}:{day_key}"
+    result = cache.get_json(cache_key)
+    if result is None:
+        q = db.query(TimetableSlot).filter(TimetableSlot.institute_id == inst.id)
+        if day:
+            q = q.filter(TimetableSlot.day.ilike(day.strip()))
 
-    slots = q.order_by(TimetableSlot.id.asc()).all()
+        slots = q.order_by(TimetableSlot.id.asc()).all()
 
-    day_order = {
-        "Monday": 1,
-        "Tuesday": 2,
-        "Wednesday": 3,
-        "Thursday": 4,
-        "Friday": 5,
-        "Saturday": 6,
-        "Sunday": 7,
-    }
-
-    result = [
-        {
-            "id": s.id,
-            "day": s.day,
-            "subject": s.subject,
-            "time_slot": s.time_slot,
-            "teacher": s.teacher,
-            "room": s.room,
-            "grade": s.grade,
+        day_order = {
+            "Monday": 1,
+            "Tuesday": 2,
+            "Wednesday": 3,
+            "Thursday": 4,
+            "Friday": 5,
+            "Saturday": 6,
+            "Sunday": 7,
         }
-        for s in slots
-    ]
-    result.sort(key=lambda x: day_order.get(x["day"], 99))
-    return result
+
+        result = [
+            {
+                "id": s.id,
+                "day": s.day,
+                "subject": s.subject,
+                "time_slot": s.time_slot,
+                "teacher": s.teacher,
+                "room": s.room,
+                "grade": s.grade,
+            }
+            for s in slots
+        ]
+        result.sort(key=lambda x: day_order.get(x["day"], 99))
+        cache.set_json(cache_key, result, ttl_seconds=30.0)
+    return apply_pagination(result, page=page, limit=limit, paginated=paginated, response=response)
 
 
 @app.post("/api/institutes/{institute_code}/timetable")
@@ -1885,6 +2101,7 @@ def add_timetable_slot(
     db.add(slot)
     db.commit()
     db.refresh(slot)
+    cache.invalidate_institute(inst.id, "timetable")
     return {"status": "ok", "slot_id": slot.id}
 
 
@@ -1904,6 +2121,7 @@ def delete_timetable_slot(
 
     db.delete(slot)
     db.commit()
+    cache.invalidate_institute(inst.id, "timetable")
     return {"status": "ok"}
 
 
@@ -1913,68 +2131,76 @@ def delete_timetable_slot(
 @app.get("/api/institutes/{institute_code}/tests")
 def list_tests(
     institute_code: str,
+    response: Response,
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    paginated: bool = Query(default=False),
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
 
-    tests = (
-        db.query(Test)
-        .filter(Test.institute_id == inst.id)
-        .order_by(Test.test_date.desc(), Test.id.desc())
-        .all()
-    )
+    cache_key = f"tests:{inst.id}:all"
+    out = cache.get_json(cache_key)
+    if out is None:
+        tests = (
+            db.query(Test)
+            .filter(Test.institute_id == inst.id)
+            .order_by(Test.test_date.desc(), Test.id.desc())
+            .all()
+        )
 
-    test_ids = [t.id for t in tests]
-    stats_by_test: Dict[int, tuple] = {}
-    docs_by_test: Dict[int, Dict[str, tuple]] = {}
-    if test_ids:
-        score_rows = (
-            db.query(
-                TestScore.test_id,
-                func.count(TestScore.id),
-                func.avg(TestScore.percentage),
+        test_ids = [t.id for t in tests]
+        stats_by_test: Dict[int, tuple] = {}
+        docs_by_test: Dict[int, Dict[str, tuple]] = {}
+        if test_ids:
+            score_rows = (
+                db.query(
+                    TestScore.test_id,
+                    func.count(TestScore.id),
+                    func.avg(TestScore.percentage),
+                )
+                .filter(TestScore.test_id.in_(test_ids))
+                .group_by(TestScore.test_id)
+                .all()
             )
-            .filter(TestScore.test_id.in_(test_ids))
-            .group_by(TestScore.test_id)
-            .all()
-        )
-        stats_by_test = {
-            tid: (cnt, round(float(avg_pct), 1) if avg_pct is not None else None)
-            for tid, cnt, avg_pct in score_rows
-        }
-        doc_rows = (
-            db.query(TestDocument.id, TestDocument.test_id, TestDocument.doc_type, TestDocument.filename, TestDocument.content_type)
-            .filter(TestDocument.institute_id == inst.id, TestDocument.test_id.in_(test_ids))
-            .all()
-        )
-        for doc_id, tid, dtype, fname, ctype in doc_rows:
-            docs_by_test.setdefault(tid, {})[dtype] = (doc_id, fname, ctype)
+            stats_by_test = {
+                tid: (cnt, round(float(avg_pct), 1) if avg_pct is not None else None)
+                for tid, cnt, avg_pct in score_rows
+            }
+            doc_rows = (
+                db.query(TestDocument.id, TestDocument.test_id, TestDocument.doc_type, TestDocument.filename, TestDocument.content_type)
+                .filter(TestDocument.institute_id == inst.id, TestDocument.test_id.in_(test_ids))
+                .all()
+            )
+            for doc_id, tid, dtype, fname, ctype in doc_rows:
+                docs_by_test.setdefault(tid, {})[dtype] = (doc_id, fname, ctype)
 
-    out = []
-    for t in tests:
-        graded_count, avg_score = stats_by_test.get(t.id, (0, None))
-        tdocs = docs_by_test.get(t.id, {})
-        qp = tdocs.get("QUESTION_PAPER")
-        ans = tdocs.get("ANSWER_SHEET")
-        out.append({
-            "id": t.id,
-            "name": t.name,
-            "subject": t.subject,
-            "test_date": t.test_date.strftime("%Y-%m-%d") if t.test_date else None,
-            "max_marks": t.max_marks,
-            "grade": t.grade,
-            "graded_students_count": graded_count,
-            "class_average_pct": avg_score,
-            "has_question_paper": bool(qp),
-            "question_paper_name": qp[1] if qp else None,
-            "question_paper_url": f"/api/institutes/{inst.code}/tests/{t.id}/documents/question_paper?v={qp[0]}" if qp else None,
-            "has_answer_sheet": bool(ans),
-            "answer_sheet_name": ans[1] if ans else None,
-            "answer_sheet_url": f"/api/institutes/{inst.code}/tests/{t.id}/documents/answer_sheet?v={ans[0]}" if ans else None,
-        })
-    return out
+        out = []
+        for t in tests:
+            graded_count, avg_score = stats_by_test.get(t.id, (0, None))
+            tdocs = docs_by_test.get(t.id, {})
+            qp = tdocs.get("QUESTION_PAPER")
+            ans = tdocs.get("ANSWER_SHEET")
+            out.append({
+                "id": t.id,
+                "name": t.name,
+                "subject": t.subject,
+                "test_date": t.test_date.strftime("%Y-%m-%d") if t.test_date else None,
+                "max_marks": t.max_marks,
+                "grade": t.grade,
+                "graded_students_count": graded_count,
+                "class_average_pct": avg_score,
+                "has_question_paper": bool(qp),
+                "question_paper_name": qp[1] if qp else None,
+                "question_paper_url": f"/api/institutes/{inst.code}/tests/{t.id}/documents/question_paper?v={qp[0]}" if qp else None,
+                "has_answer_sheet": bool(ans),
+                "answer_sheet_name": ans[1] if ans else None,
+                "answer_sheet_url": f"/api/institutes/{inst.code}/tests/{t.id}/documents/answer_sheet?v={ans[0]}" if ans else None,
+            })
+        cache.set_json(cache_key, out, ttl_seconds=25.0)
+    return apply_pagination(out, page=page, limit=limit, paginated=paginated, response=response)
 
 
 @app.post("/api/institutes/{institute_code}/tests")
@@ -2005,6 +2231,7 @@ def create_test(
     db.add(test)
     db.commit()
     db.refresh(test)
+    cache.invalidate_institute(inst.id, "tests")
     return {"status": "ok", "test_id": test.id}
 
 
@@ -2047,6 +2274,7 @@ def update_test(
 
     db.commit()
     db.refresh(test)
+    cache.invalidate_institute(inst.id, "tests")
     return {
         "status": "ok",
         "test": {
@@ -2074,10 +2302,14 @@ def delete_test(
     if not test:
         raise HTTPException(status_code=404, detail="Test not found")
 
+    for d in db.query(TestDocument).filter(TestDocument.test_id == test.id).all():
+        if d.file_storage_key:
+            storage.delete_blob(d.file_storage_key)
     db.query(TestScore).filter(TestScore.test_id == test.id).delete()
     db.query(TestDocument).filter(TestDocument.test_id == test.id).delete()
     db.delete(test)
     db.commit()
+    cache.invalidate_institute(inst.id, "tests")
     return {"status": "ok"}
 
 
@@ -2102,6 +2334,24 @@ def _detect_upload_mime(raw_bytes: bytes, hinted_type: Optional[str] = None, fil
     return ext_map.get(ext)
 
 
+def _optimize_upload_if_image(raw_bytes: bytes, mime: str, filename: str) -> tuple[bytes, str, str]:
+    """Compress uploaded raster images to compact WebP and shrink uploaded PDFs cleanly."""
+    if mime in ("image/jpeg", "image/png", "image/webp"):
+        try:
+            opt_bytes, opt_mime = optimize_image_to_webp(raw_bytes, max_dim=1400, quality=64)
+            base_name = filename.rsplit(".", 1)[0] if "." in filename else filename
+            return opt_bytes, opt_mime, f"{base_name}.webp"
+        except Exception:
+            pass
+    elif mime == "application/pdf":
+        try:
+            opt_pdf = compress_pdf_bytes(raw_bytes, max_image_dim=1300, image_quality=52)
+            return opt_pdf, mime, filename
+        except Exception:
+            pass
+    return raw_bytes, mime, filename
+
+
 def _decode_base64_upload(b64_str: str, hinted_mime: Optional[str] = None, filename: str = "document"):
     clean_b64 = b64_str.strip()
     if clean_b64.startswith("data:") and ";base64," in clean_b64:
@@ -2118,7 +2368,8 @@ def _decode_base64_upload(b64_str: str, hinted_mime: Optional[str] = None, filen
     mime = _detect_upload_mime(raw_bytes, hinted_mime, filename)
     if not mime:
         raise HTTPException(status_code=400, detail="Only PDF, JPG, PNG, or WEBP files are supported.")
-    return raw_bytes, mime
+    opt_bytes, opt_mime, _ = _optimize_upload_if_image(raw_bytes, mime, filename)
+    return opt_bytes, opt_mime
 
 
 async def _parse_request_upload(request: Request, default_filename: str = "document"):
@@ -2143,7 +2394,8 @@ async def _parse_request_upload(request: Request, default_filename: str = "docum
         mime = _detect_upload_mime(raw_bytes, hinted_mime, filename)
         if not mime:
             raise HTTPException(status_code=400, detail="Only PDF, JPG, PNG, or WEBP files are supported.")
-        return raw_bytes, mime, filename, uploaded_by
+        opt_bytes, opt_mime, opt_name = _optimize_upload_if_image(raw_bytes, mime, filename)
+        return opt_bytes, opt_mime, opt_name, uploaded_by
 
     try:
         body = await request.json()
@@ -2155,7 +2407,8 @@ async def _parse_request_upload(request: Request, default_filename: str = "docum
     filename = str(body.get("filename") or default_filename).strip()
     uploaded_by = str(body.get("uploaded_by") or "").strip() or None
     raw_bytes, mime = _decode_base64_upload(b64, body.get("content_type"), filename)
-    return raw_bytes, mime, filename, uploaded_by
+    opt_name = (filename.rsplit(".", 1)[0] + ".webp") if mime == "image/webp" else filename
+    return raw_bytes, mime, opt_name, uploaded_by
 
 
 def _normalize_test_doc_type(raw_type: str) -> str:
@@ -2185,12 +2438,28 @@ async def upload_test_document(
     norm_type = _normalize_test_doc_type(doc_type)
     default_name = f"{test.name}_{norm_type.lower()}"
     raw_bytes, mime, filename, uploaded_by = await _parse_request_upload(request, default_filename=default_name)
+    stored_bytes = pack_stored_document(raw_bytes)
 
+    existing_docs = (
+        db.query(TestDocument)
+        .filter(
+            TestDocument.institute_id == inst.id,
+            TestDocument.test_id == test.id,
+            TestDocument.doc_type == norm_type,
+        )
+        .all()
+    )
+    for old_doc in existing_docs:
+        if old_doc.file_storage_key:
+            storage.delete_blob(old_doc.file_storage_key)
     db.query(TestDocument).filter(
         TestDocument.institute_id == inst.id,
         TestDocument.test_id == test.id,
         TestDocument.doc_type == norm_type,
     ).delete()
+
+    obj_key = storage.build_object_key(inst.code, "test_docs", f"{test.id}_{norm_type.lower()}", filename)
+    stored_key, pg_bytes = storage.store_blob(obj_key, stored_bytes, content_type=mime)
 
     doc = TestDocument(
         institute_id=inst.id,
@@ -2198,13 +2467,15 @@ async def upload_test_document(
         doc_type=norm_type,
         filename=filename,
         content_type=mime,
-        file_data=raw_bytes,
+        file_data=pg_bytes,
+        file_storage_key=stored_key,
         uploaded_by=uploaded_by or "Faculty",
         created_at=get_ist_now(),
     )
     db.add(doc)
     db.commit()
     db.refresh(doc)
+    cache.invalidate_institute(inst.id, "tests")
 
     url_slug = "question_paper" if norm_type == "QUESTION_PAPER" else "answer_sheet"
     return {
@@ -2213,6 +2484,8 @@ async def upload_test_document(
         "doc_type": norm_type,
         "filename": doc.filename,
         "content_type": doc.content_type,
+        "stored_bytes": len(stored_bytes),
+        "storage_key": stored_key,
         "url": f"/api/institutes/{inst.code}/tests/{test.id}/documents/{url_slug}?v={doc.id}",
     }
 
@@ -2222,6 +2495,7 @@ def download_test_document(
     institute_code: str,
     test_id: int,
     doc_type: str,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
@@ -2240,14 +2514,39 @@ def download_test_document(
     )
     if not doc:
         raise HTTPException(status_code=404, detail="Test document not uploaded yet")
-    safe_name = (doc.filename or f"{norm_type.lower()}.pdf").replace('"', "")
+    raw_stored = storage.load_blob(doc.file_storage_key, doc.file_data)
+    if not raw_stored:
+        raise HTTPException(status_code=404, detail="Test document not uploaded yet")
+    etag = compute_doc_etag(doc.id, raw_stored)
+    cache_hdr = "public, max-age=86400, stale-while-revalidate=604800"
+    if_none_match = (request.headers.get("if-none-match") or "").strip()
+    if if_none_match and etag in if_none_match:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_hdr})
+
+    cd_header = build_content_disposition("inline", doc.filename, fallback=f"{norm_type.lower()}.pdf")
+    plain_bytes, gz_bytes = unpack_stored_document(raw_stored)
+    accepts_gzip = "gzip" in (request.headers.get("accept-encoding") or "").lower()
+    if gz_bytes is not None and accepts_gzip:
+        return Response(
+            content=gz_bytes,
+            media_type=doc.content_type or "application/pdf",
+            headers={
+                "Content-Encoding": "gzip",
+                "Vary": "Accept-Encoding",
+                "ETag": etag,
+                "Content-Disposition": cd_header,
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": cache_hdr,
+            },
+        )
     return Response(
-        content=bytes(doc.file_data),
+        content=plain_bytes,
         media_type=doc.content_type or "application/pdf",
         headers={
-            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "ETag": etag,
+            "Content-Disposition": cd_header,
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "public, max-age=3600",
+            "Cache-Control": cache_hdr,
         },
     )
 
@@ -2263,6 +2562,13 @@ def delete_test_document(
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
     norm_type = _normalize_test_doc_type(doc_type)
+    for d in db.query(TestDocument).filter(
+        TestDocument.institute_id == inst.id,
+        TestDocument.test_id == test_id,
+        TestDocument.doc_type == norm_type,
+    ).all():
+        if d.file_storage_key:
+            storage.delete_blob(d.file_storage_key)
     deleted = (
         db.query(TestDocument)
         .filter(
@@ -2273,6 +2579,7 @@ def delete_test_document(
         .delete()
     )
     db.commit()
+    cache.invalidate_institute(inst.id, "tests")
     return {"status": "ok", "deleted": deleted}
 
 
@@ -2399,6 +2706,7 @@ def submit_test_scores(
             )
 
     db.commit()
+    cache.invalidate_institute(inst.id, "tests")
     if push_messages:
         background_tasks.add_task(send_expo_push_messages, push_messages)
 
@@ -2434,6 +2742,7 @@ def delete_test_score(
 
     db.delete(score)
     db.commit()
+    cache.invalidate_institute(inst.id, "tests")
     return {"status": "ok"}
 
 
@@ -2545,13 +2854,32 @@ def get_student_tests_cumulative(
 @app.get("/api/institutes/{institute_code}/teachers")
 def list_teachers(
     institute_code: str,
+    response: Response,
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    paginated: bool = Query(default=False),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    teacher_session: Optional[str] = Cookie(default=None),
+    x_super_admin_token: Optional[str] = Header(default=None, alias="X-Super-Admin-Token"),
+    sa_session: Optional[str] = Cookie(default=None),
     db: Session = Depends(get_db)
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
-    teachers = db.query(Teacher).filter(Teacher.institute_id == inst.id).order_by(Teacher.id.asc()).all()
-    return [serialize_teacher_summary(t, inst_code=inst.code) for t in teachers]
+    admin_visible = is_admin_caller(
+        db,
+        inst.id,
+        x_teacher_token=x_teacher_token or teacher_session,
+        x_super_admin_token=x_super_admin_token or sa_session,
+    )
+    cache_key = f"teachers:{inst.id}:{'admin' if admin_visible else 'public'}"
+    items = cache.get_json(cache_key)
+    if items is None:
+        teachers = db.query(Teacher).filter(Teacher.institute_id == inst.id).order_by(Teacher.id.asc()).all()
+        items = [serialize_teacher_summary(t, inst_code=inst.code, include_admin_docs=admin_visible) for t in teachers]
+        cache.set_json(cache_key, items, ttl_seconds=25.0)
+    return apply_pagination(items, page=page, limit=limit, paginated=paginated, response=response)
 
 
 def _validate_teacher_biometric_id(
@@ -2607,6 +2935,13 @@ def add_teacher(
         )
         doc_name = (req.address_doc_name or "address_proof").strip()
 
+    doc_storage_key = None
+    doc_pg_bytes = None
+    if doc_bytes:
+        packed_doc = pack_stored_document(doc_bytes)
+        obj_key = storage.build_object_key(inst.code, "faculty_docs", clean_phone, doc_name or "address_proof")
+        doc_storage_key, doc_pg_bytes = storage.store_blob(obj_key, packed_doc, content_type=doc_mime or "application/octet-stream")
+
     teacher = Teacher(
         institute_id=inst.id,
         name=req.name.strip(),
@@ -2616,7 +2951,8 @@ def add_teacher(
         address=req.address.strip() if req.address else None,
         address_doc_name=doc_name,
         address_doc_mime=doc_mime,
-        address_doc_data=doc_bytes,
+        address_doc_data=doc_pg_bytes if doc_pg_bytes else None,
+        address_doc_storage_key=doc_storage_key,
         basic_salary=round(max(0.0, float(req.basic_salary or 0.0)), 2),
         hra=round(max(0.0, float(req.hra or 0.0)), 2),
         other_allowances=round(max(0.0, float(req.other_allowances or 0.0)), 2),
@@ -2626,7 +2962,9 @@ def add_teacher(
     db.add(teacher)
     db.commit()
     db.refresh(teacher)
-    return {"status": "ok", "teacher_id": teacher.id, "teacher": serialize_teacher_summary(teacher, inst_code=inst.code)}
+    cache.invalidate_institute(inst.id, "teachers")
+    cache.invalidate_institute(inst.id, "recent_punches")
+    return {"status": "ok", "teacher_id": teacher.id, "teacher": serialize_teacher_summary(teacher, inst_code=inst.code, include_admin_docs=True)}
 
 
 @app.put("/api/institutes/{institute_code}/teachers/{teacher_id}")
@@ -2680,13 +3018,22 @@ def update_teacher(
             req.address_doc_mime,
             req.address_doc_name or "address_proof",
         )
-        teacher.address_doc_data = doc_bytes
+        if teacher.address_doc_storage_key:
+            storage.delete_blob(teacher.address_doc_storage_key)
+        packed_doc = pack_stored_document(doc_bytes)
+        doc_name_clean = (req.address_doc_name or "address_proof").strip()
+        obj_key = storage.build_object_key(inst.code, "faculty_docs", teacher.id, doc_name_clean)
+        doc_key, doc_pg = storage.store_blob(obj_key, packed_doc, content_type=doc_mime or "application/octet-stream")
+        teacher.address_doc_data = doc_pg if doc_pg else None
+        teacher.address_doc_storage_key = doc_key
         teacher.address_doc_mime = doc_mime
-        teacher.address_doc_name = (req.address_doc_name or "address_proof").strip()
+        teacher.address_doc_name = doc_name_clean
 
     db.commit()
     db.refresh(teacher)
-    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=inst.code)}
+    cache.invalidate_institute(inst.id, "teachers")
+    cache.invalidate_institute(inst.id, "recent_punches")
+    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=inst.code, include_admin_docs=True)}
 
 
 @app.post("/api/institutes/{institute_code}/teachers/{teacher_id}/address-doc")
@@ -2704,34 +3051,64 @@ async def upload_teacher_address_doc(
     if not teacher:
         raise HTTPException(status_code=404, detail="Faculty member not found")
     raw_bytes, mime, filename, _ = await _parse_request_upload(request, default_filename=f"faculty_{teacher.id}_address")
-    teacher.address_doc_data = raw_bytes
+    if teacher.address_doc_storage_key:
+        storage.delete_blob(teacher.address_doc_storage_key)
+    packed_doc = pack_stored_document(raw_bytes)
+    obj_key = storage.build_object_key(inst.code, "faculty_docs", teacher.id, filename)
+    doc_key, doc_pg = storage.store_blob(obj_key, packed_doc, content_type=mime or "application/octet-stream")
+    teacher.address_doc_data = doc_pg if doc_pg else None
+    teacher.address_doc_storage_key = doc_key
     teacher.address_doc_mime = mime
     teacher.address_doc_name = filename
     db.commit()
     db.refresh(teacher)
-    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=inst.code)}
+    cache.invalidate_institute(inst.id, "teachers")
+    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=inst.code, include_admin_docs=True)}
 
 
 @app.get("/api/institutes/{institute_code}/teachers/{teacher_id}/address-doc")
 def download_teacher_address_doc(
     institute_code: str,
     teacher_id: int,
+    token: Optional[str] = Query(default=None),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    teacher_session: Optional[str] = Cookie(default=None),
+    x_super_admin_token: Optional[str] = Header(default=None, alias="X-Super-Admin-Token"),
+    sa_session: Optional[str] = Cookie(default=None),
     db: Session = Depends(get_db),
 ):
     inst = db.query(Institute).filter(Institute.code == institute_code.lower().strip()).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institute not found")
+
+    t_tok = x_teacher_token or teacher_session
+    sa_tok = x_super_admin_token or sa_session
+    if not (t_tok or sa_tok or token):
+        raise HTTPException(status_code=401, detail="Admin authentication required to view identification proof.")
+    if not is_admin_caller(
+        db,
+        inst.id,
+        x_teacher_token=t_tok,
+        x_super_admin_token=sa_tok,
+        query_token=token,
+    ):
+        raise HTTPException(status_code=403, detail="Identification proof is restricted to Admin only.")
+
     teacher = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.id == teacher_id).first()
-    if not teacher or not teacher.address_doc_data:
+    if not teacher:
         raise HTTPException(status_code=404, detail="Faculty address document not uploaded")
-    safe_name = (teacher.address_doc_name or "address_proof.pdf").replace('"', "")
+    raw_stored = storage.load_blob(teacher.address_doc_storage_key, teacher.address_doc_data)
+    if not raw_stored:
+        raise HTTPException(status_code=404, detail="Faculty address document not uploaded")
+    cd_header = build_content_disposition("inline", teacher.address_doc_name, fallback="address_proof.pdf")
+    plain_doc, _ = unpack_stored_document(raw_stored)
     return Response(
-        content=bytes(teacher.address_doc_data),
+        content=plain_doc,
         media_type=teacher.address_doc_mime or "application/pdf",
         headers={
-            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Content-Disposition": cd_header,
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "public, max-age=3600",
+            "Cache-Control": "private, no-store",
         },
     )
 
@@ -2756,8 +3133,12 @@ def delete_teacher(
             detail="Cannot delete the Super Admin-assigned Payroll Teacher here. Reassign them from Super Admin first.",
         )
 
+    if teacher.address_doc_storage_key:
+        storage.delete_blob(teacher.address_doc_storage_key)
     db.delete(teacher)
     db.commit()
+    cache.invalidate_institute(inst.id, "teachers")
+    cache.invalidate_institute(inst.id, "recent_punches")
     return {"status": "ok"}
 
 
@@ -2768,17 +3149,25 @@ def delete_teacher(
 def ping():
     """Ultra-lightweight 4-byte ping endpoint for uptime monitors and keep-alive cron jobs."""
     trigger_fee_reminders_throttled()
+    task_queue.enqueue(backup_manager.run_rolling_backup_if_due)
     return "pong"
 
 
 @app.get("/health")
 def health():
     trigger_fee_reminders_throttled()
+    lat = latency_monitor.summary()
     return {
         "status": "online",
         "mode": "multi-tenant",
+        "stateless": True,
         "time": format_punch_time(get_ist_now()),
         "timezone": "Asia/Kolkata (IST +05:30)",
+        "latency_p95_ms": lat.get("overall_p95_ms", 0.0),
+        "cache": cache.stats(),
+        "storage": storage.stats(),
+        "circuit_breaker": expo_push_breaker.stats(),
+        "queue": task_queue.stats(),
     }
 
 

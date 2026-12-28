@@ -12,6 +12,7 @@ ENV/
 attendance.db
 hikvision_events.log
 *.log
+backups/
 
 # Node & Expo
 node_modules/
@@ -22,7 +23,9 @@ web-build/
 *.aab
 *.jks
 *.keystore
+*.bak
 credentials.json
+credentials.json.bak
 credentials/
 
 # OS

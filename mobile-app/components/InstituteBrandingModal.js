@@ -8,10 +8,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import TextInput from './StyledTextInput';
 
 /**
  * One-time & Editable Institute Header, Logo & Payslip Details Modal.

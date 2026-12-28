@@ -10,11 +10,15 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
+
+from cache_backend import cache, apply_pagination
+from storage_backend import storage
 
 from auth_security import (
+    TEACHER_COOKIE_NAME,
     build_otpauth_uri,
     generate_six_digit_otp,
     generate_totp_secret,
@@ -25,17 +29,25 @@ from auth_security import (
     require_teacher_session,
     serialize_institute_meta,
     serialize_teacher_summary,
+    set_session_cookie,
     verify_pin,
     verify_session_token,
     verify_totp_code,
 )
 from pdf_generator import (
+    build_batch_cumulative_excel,
+    build_content_disposition,
     build_course_receipt_pdf,
     build_faculty_payslip_pdf,
+    compress_bulk_upload,
+    compute_doc_etag,
     normalize_logo_upload,
+    optimize_image_to_webp,
+    unpack_stored_document,
 )
 from database import (
     Announcement,
+    BulkDataArchive,
     FacultyPayslip,
     FeeInstallment,
     FeePaymentReceipt,
@@ -48,6 +60,7 @@ from database import (
     StudentFeePlan,
     Teacher,
     Test,
+    TestScore,
     TimetableImage,
     TimetableSlot,
     get_db,
@@ -96,9 +109,12 @@ class FeePlanCreate(BaseModel):
     total_fee: float
     discount: float = 0.0
     discount_pct: float = 0.0
-    payment_mode: str = "FULL"  # 'FULL' or 'INSTALLMENT'
+    payment_mode: str = "FULL"  # 'FULL', 'INSTALLMENT', or 'MONTHLY'
     down_payment: float = 0.0
     mark_first_paid: bool = False
+    monthly_months: Optional[int] = None
+    monthly_amount: Optional[float] = None
+    first_charge_date: Optional[str] = None
     payment_method: Optional[str] = "Cash"
     transaction_ref: Optional[str] = None
     notes: Optional[str] = None
@@ -166,6 +182,13 @@ class EnquiryCreate(BaseModel):
     status: Optional[str] = "New"
     last_conversation: Optional[str] = None
     next_followup_date: Optional[str] = None
+    academic_year: Optional[str] = None
+    email: Optional[str] = None
+    gender: Optional[str] = None
+    dob: Optional[str] = None
+    parent_name: Optional[str] = None
+    parent_phone: Optional[str] = None
+    parent_email: Optional[str] = None
 
 
 class EnquiryUpdate(BaseModel):
@@ -176,6 +199,13 @@ class EnquiryUpdate(BaseModel):
     status: Optional[str] = None
     last_conversation: Optional[str] = None
     next_followup_date: Optional[str] = None
+    academic_year: Optional[str] = None
+    email: Optional[str] = None
+    gender: Optional[str] = None
+    dob: Optional[str] = None
+    parent_name: Optional[str] = None
+    parent_phone: Optional[str] = None
+    parent_email: Optional[str] = None
 
 
 class ExpenseCreate(BaseModel):
@@ -337,9 +367,25 @@ def process_due_fee_reminders(db: Session, institute_id: Optional[int] = None) -
     if not unpaid:
         return {"checked": 0, "sent_15d": 0, "sent_3d": 0, "sent_due": 0}
 
-    student_map: Dict[tuple[int, str], Student] = {}
-    plan_map: Dict[int, StudentFeePlan] = {}
-    inst_map: Dict[int, Institute] = {}
+    # Bulk prefetch referenced students, fee plans, and institutes (eliminates N+1 loop queries)
+    inst_ids = {item.institute_id for item in unpaid}
+    plan_ids = {item.plan_id for item in unpaid}
+    student_ids = {item.student_id for item in unpaid}
+
+    student_map: Dict[tuple[int, str], Student] = {
+        (s.institute_id, s.student_id): s
+        for s in db.query(Student)
+        .filter(Student.institute_id.in_(inst_ids), Student.student_id.in_(student_ids))
+        .all()
+    }
+    plan_map: Dict[int, StudentFeePlan] = {
+        p.id: p
+        for p in db.query(StudentFeePlan).filter(StudentFeePlan.id.in_(plan_ids)).all()
+    }
+    inst_map: Dict[int, Institute] = {
+        i.id: i
+        for i in db.query(Institute).filter(Institute.id.in_(inst_ids)).all()
+    }
 
     sent_15d = 0
     sent_3d = 0
@@ -358,27 +404,8 @@ def process_due_fee_reminders(db: Session, institute_id: Optional[int] = None) -
         if days_rem < 0 or days_rem > 15:
             continue
 
-        s_key = (item.institute_id, item.student_id)
-        if s_key not in student_map:
-            student = (
-                db.query(Student)
-                .filter(Student.institute_id == item.institute_id, Student.student_id == item.student_id)
-                .first()
-            )
-            if student:
-                student_map[s_key] = student
-        student = student_map.get(s_key)
-
-        if item.plan_id not in plan_map:
-            p = db.query(StudentFeePlan).filter(StudentFeePlan.id == item.plan_id).first()
-            if p:
-                plan_map[item.plan_id] = p
+        student = student_map.get((item.institute_id, item.student_id))
         plan = plan_map.get(item.plan_id)
-
-        if item.institute_id not in inst_map:
-            inst_obj = db.query(Institute).filter(Institute.id == item.institute_id).first()
-            if inst_obj:
-                inst_map[item.institute_id] = inst_obj
         inst_obj = inst_map.get(item.institute_id)
 
         course_label = plan.course_name if plan else "Course Fee"
@@ -543,7 +570,7 @@ def assign_payroll_admin(
 
     return {
         "status": "ok",
-        "teacher": serialize_teacher_summary(target),
+        "teacher": serialize_teacher_summary(target, inst_code=inst.code, include_admin_docs=True),
         "totp_secret": target.totp_secret,
         "otpauth_uri": build_otpauth_uri(inst.code, target.phone, target.totp_secret),
         "one_time_otp": setup_otp,
@@ -624,6 +651,8 @@ def reset_payroll_admin_device(
 def verify_payroll_teacher_otp(
     institute_code: str,
     req: OtpVerifyRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -696,6 +725,7 @@ def verify_payroll_teacher_otp(
         teacher=teacher,
         device_id=teacher.bound_device_id or clean_dev_id,
     )
+    set_session_cookie(response, TEACHER_COOKIE_NAME, session_token, request=request)
 
     students = (
         db.query(Student)
@@ -709,7 +739,7 @@ def verify_payroll_teacher_otp(
         "institute": serialize_institute_meta(inst),
         "roles": roles,
         "primary_role": "teacher",
-        "teacher": serialize_teacher_summary(teacher, inst_code=inst.code),
+        "teacher": serialize_teacher_summary(teacher, inst_code=inst.code, include_admin_docs=bool(teacher.is_payroll_admin)),
         "session_token": session_token,
         "students": [
             {
@@ -731,7 +761,7 @@ def check_teacher_session(
     institute_code: str,
     teacher: Teacher = Depends(require_teacher_session),
 ):
-    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=institute_code.lower().strip())}
+    return {"status": "ok", "teacher": serialize_teacher_summary(teacher, inst_code=institute_code.lower().strip(), include_admin_docs=bool(teacher.is_payroll_admin))}
 
 
 # ---------------------------------------------------------
@@ -740,12 +770,26 @@ def check_teacher_session(
 @router.get("/api/institutes/{institute_code}/billing/plans")
 def list_billing_plans(
     institute_code: str,
+    response: Response,
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    paginated: bool = Query(default=False),
     teacher: Teacher = Depends(require_teacher_session),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
+    cache_key = f"billing:{inst.id}:all"
+    cached = cache.get_json(cache_key)
+    if cached is not None:
+        if page is None and not paginated and limit is None:
+            response.headers["X-Total-Count"] = str(len(cached["plans"]))
+            return cached
+        paged_plans = apply_pagination(cached["plans"], page=page, limit=limit, paginated=False, response=response)
+        return {"summary": cached["summary"], "plans": paged_plans, "total_count": len(cached["plans"])}
+
     plans = (
         db.query(StudentFeePlan)
+        .options(selectinload(StudentFeePlan.installments), selectinload(StudentFeePlan.receipts))
         .filter(StudentFeePlan.institute_id == inst.id)
         .order_by(StudentFeePlan.id.desc())
         .all()
@@ -772,7 +816,7 @@ def list_billing_plans(
         if p["next_due"] and p["next_due"]["days_remaining"] <= 15
     )
 
-    return {
+    payload = {
         "summary": {
             "plan_count": len(serialized),
             "total_billed": total_billed,
@@ -782,6 +826,12 @@ def list_billing_plans(
         },
         "plans": serialized,
     }
+    cache.set_json(cache_key, payload, ttl_seconds=20.0)
+    if page is not None or paginated or limit is not None:
+        paged_plans = apply_pagination(serialized, page=page, limit=limit, paginated=False, response=response)
+        return {"summary": payload["summary"], "plans": paged_plans, "total_count": len(serialized)}
+    response.headers["X-Total-Count"] = str(len(serialized))
+    return payload
 
 
 @router.post("/api/institutes/{institute_code}/billing/plans")
@@ -816,8 +866,8 @@ def create_billing_plan(
 
     adm_date = _normalize_ymd(req.admission_date)
     mode = (req.payment_mode or "FULL").strip().upper()
-    if mode not in ("FULL", "INSTALLMENT"):
-        raise HTTPException(status_code=400, detail="payment_mode must be FULL or INSTALLMENT.")
+    if mode not in ("FULL", "INSTALLMENT", "MONTHLY"):
+        raise HTTPException(status_code=400, detail="payment_mode must be FULL, INSTALLMENT, or MONTHLY.")
 
     plan = StudentFeePlan(
         institute_id=inst.id,
@@ -918,8 +968,36 @@ def create_billing_plan(
         remaining_after_down = round(net_fee - down, 2)
         inst_inputs = req.installments or []
         if remaining_after_down > 0.01 and not inst_inputs:
-            default_due = (datetime.strptime(adm_date, "%Y-%m-%d") + timedelta(days=30)).strftime("%Y-%m-%d")
-            inst_inputs = [FeeInstallmentInput(title="Installment 1", amount=remaining_after_down, due_date=default_due)]
+            if mode == "MONTHLY":
+                months = max(1, min(36, int(req.monthly_months or 6)))
+                base_due = _normalize_ymd(req.first_charge_date or adm_date)
+                per_month = round(remaining_after_down / months, 2)
+                running_sum = 0.0
+                generated: List[FeeInstallmentInput] = []
+                start_dt = datetime.strptime(base_due, "%Y-%m-%d")
+                for m_idx in range(months):
+                    amt_m = round(remaining_after_down - running_sum, 2) if m_idx == months - 1 else per_month
+                    running_sum = round(running_sum + amt_m, 2)
+                    # Add m_idx calendar months clamping day cleanly
+                    total_m = start_dt.year * 12 + (start_dt.month - 1) + m_idx
+                    ty = total_m // 12
+                    tm = (total_m % 12) + 1
+                    import calendar
+                    max_d = calendar.monthrange(ty, tm)[1]
+                    td = min(start_dt.day, max_d)
+                    due_str = f"{ty:04d}-{tm:02d}-{td:02d}"
+                    month_label = datetime(ty, tm, td).strftime("%b %Y")
+                    generated.append(
+                        FeeInstallmentInput(
+                            title=f"Month {m_idx + 1} ({month_label})",
+                            amount=amt_m,
+                            due_date=due_str,
+                        )
+                    )
+                inst_inputs = generated
+            else:
+                default_due = (datetime.strptime(adm_date, "%Y-%m-%d") + timedelta(days=30)).strftime("%Y-%m-%d")
+                inst_inputs = [FeeInstallmentInput(title="Installment 1", amount=remaining_after_down, due_date=default_due)]
 
         sched_total = round(sum(float(x.amount) for x in inst_inputs), 2)
         if remaining_after_down > 0.01 and abs(sched_total - remaining_after_down) > 1.0:
@@ -970,6 +1048,7 @@ def create_billing_plan(
 
     db.commit()
     db.refresh(plan)
+    cache.invalidate_institute(inst.id, "billing")
 
     if mode == "FULL" or (initial_paid_total >= net_fee - 0.01):
         _send_student_fee_push(
@@ -1018,6 +1097,7 @@ def update_billing_plan(
         plan.notes = req.notes.strip() or None
     plan.updated_at = get_ist_now()
     db.commit()
+    cache.invalidate_institute(inst.id, "billing")
     return {"status": "ok"}
 
 
@@ -1038,6 +1118,7 @@ def delete_billing_plan(
         raise HTTPException(status_code=404, detail="Billing plan not found")
     db.delete(plan)
     db.commit()
+    cache.invalidate_institute(inst.id, "billing")
     return {"status": "ok"}
 
 
@@ -1119,6 +1200,7 @@ def record_installment_payment(
     plan.updated_at = now
     db.commit()
     db.refresh(plan)
+    cache.invalidate_institute(inst.id, "billing")
 
     student = (
         db.query(Student)
@@ -1197,6 +1279,7 @@ def get_student_billing_for_parent(
 
     plans = (
         db.query(StudentFeePlan)
+        .options(selectinload(StudentFeePlan.installments), selectinload(StudentFeePlan.receipts))
         .filter(StudentFeePlan.institute_id == inst.id, StudentFeePlan.student_id == student.student_id)
         .order_by(StudentFeePlan.id.desc())
         .all()
@@ -1358,7 +1441,10 @@ def _issue_payslip_record(
 @router.get("/api/institutes/{institute_code}/faculty-payslips")
 def list_faculty_payslips(
     institute_code: str,
+    response: Response,
     pay_month: Optional[str] = Query(default=None),
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
     teacher: Teacher = Depends(require_teacher_session),
     db: Session = Depends(get_db),
 ):
@@ -1383,11 +1469,12 @@ def list_faculty_payslips(
             .order_by(Teacher.id.asc())
             .all()
         )
-        faculties_out = [serialize_teacher_summary(f, inst_code=inst.code) for f in all_faculties]
+        faculties_out = [serialize_teacher_summary(f, inst_code=inst.code, include_admin_docs=True) for f in all_faculties]
 
+    paged_items = apply_pagination(items, page=page, limit=limit, paginated=False, response=response)
     return {
         "can_generate": bool(teacher.is_payroll_admin),
-        "current_teacher": serialize_teacher_summary(teacher, inst_code=inst.code),
+        "current_teacher": serialize_teacher_summary(teacher, inst_code=inst.code, include_admin_docs=bool(teacher.is_payroll_admin)),
         "faculties": faculties_out,
         "summary": {
             "count": len(items),
@@ -1395,7 +1482,7 @@ def list_faculty_payslips(
             "paid_total": round(sum(x["net_pay"] for x in items if x["payment_status"] == "PAID"), 2),
             "pending_total": round(sum(x["net_pay"] for x in items if x["payment_status"] != "PAID"), 2),
         },
-        "payslips": items,
+        "payslips": paged_items,
     }
 
 
@@ -1596,47 +1683,55 @@ def _serialize_expense(e: InstituteExpense) -> Dict[str, Any]:
 @router.get("/api/institutes/{institute_code}/expenses")
 def list_institute_expenses(
     institute_code: str,
+    response: Response,
     group: str = Query(default="ALL"),
     month: Optional[str] = Query(default=None),
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
     teacher: Teacher = Depends(require_teacher_session),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
-    all_rows = (
-        db.query(InstituteExpense)
-        .filter(InstituteExpense.institute_id == inst.id)
-        .order_by(InstituteExpense.expense_date.desc(), InstituteExpense.id.desc())
-        .all()
-    )
+    cache_key = f"expenses:{inst.id}:all"
+    serialized_all = cache.get_json(cache_key)
+    if serialized_all is None:
+        all_rows = (
+            db.query(InstituteExpense)
+            .filter(InstituteExpense.institute_id == inst.id)
+            .order_by(InstituteExpense.expense_date.desc(), InstituteExpense.id.desc())
+            .all()
+        )
+        serialized_all = [_serialize_expense(r) for r in all_rows]
+        cache.set_json(cache_key, serialized_all, ttl_seconds=25.0)
 
     clean_month = month.strip() if month and month.strip() else None
     month_rows = [
-        r for r in all_rows
-        if not clean_month or (r.expense_date and r.expense_date.startswith(clean_month))
+        r for r in serialized_all
+        if not clean_month or (r.get("expense_date") and r["expense_date"].startswith(clean_month))
     ]
 
     clean_group = group.strip().upper()
     filtered = [
         r for r in month_rows
-        if clean_group in ("", "ALL") or r.expense_group == clean_group
+        if clean_group in ("", "ALL") or r.get("expense_group") == clean_group
     ]
 
-    company_total = round(sum(float(r.amount) for r in month_rows if r.expense_group == "COMPANY"), 2)
-    marketing_total = round(sum(float(r.amount) for r in month_rows if r.expense_group == "MARKETING"), 2)
+    company_total = round(sum(float(r["amount"]) for r in month_rows if r.get("expense_group") == "COMPANY"), 2)
+    marketing_total = round(sum(float(r["amount"]) for r in month_rows if r.get("expense_group") == "MARKETING"), 2)
     by_category: Dict[str, float] = {}
     monthly_buckets: Dict[str, Dict[str, Any]] = {}
     for r in filtered:
-        key = f"{r.expense_group}: {r.category}"
-        by_category[key] = round(by_category.get(key, 0.0) + float(r.amount), 2)
-        ym = (r.expense_date or "")[:7] or "Unknown"
+        key = f"{r['expense_group']}: {r['category']}"
+        by_category[key] = round(by_category.get(key, 0.0) + float(r["amount"]), 2)
+        ym = (r.get("expense_date") or "")[:7] or "Unknown"
         bucket = monthly_buckets.setdefault(
             ym,
             {"month": ym, "company_total": 0.0, "marketing_total": 0.0, "total": 0.0, "count": 0},
         )
-        amt_val = float(r.amount)
-        if r.expense_group == "COMPANY":
+        amt_val = float(r["amount"])
+        if r.get("expense_group") == "COMPANY":
             bucket["company_total"] = round(bucket["company_total"] + amt_val, 2)
-        elif r.expense_group == "MARKETING":
+        elif r.get("expense_group") == "MARKETING":
             bucket["marketing_total"] = round(bucket["marketing_total"] + amt_val, 2)
         bucket["total"] = round(bucket["total"] + amt_val, 2)
         bucket["count"] += 1
@@ -1652,10 +1747,11 @@ def list_institute_expenses(
         monthly_breakdown.append(entry)
 
     available_months = sorted(
-        {(r.expense_date or "")[:7] for r in all_rows if r.expense_date and len(r.expense_date) >= 7},
+        {(r.get("expense_date") or "")[:7] for r in serialized_all if r.get("expense_date") and len(r["expense_date"]) >= 7},
         reverse=True,
     )
 
+    paged_expenses = apply_pagination(filtered, page=page, limit=limit, paginated=False, response=response)
     return {
         "summary": {
             "total_expense": round(company_total + marketing_total, 2),
@@ -1666,7 +1762,7 @@ def list_institute_expenses(
         },
         "available_months": available_months,
         "monthly_breakdown": monthly_breakdown,
-        "expenses": [_serialize_expense(r) for r in filtered],
+        "expenses": paged_expenses,
     }
 
 
@@ -1700,6 +1796,7 @@ def create_institute_expense(
     db.add(exp)
     db.commit()
     db.refresh(exp)
+    cache.invalidate_institute(inst.id, "expenses")
     return {"status": "ok", "expense": _serialize_expense(exp)}
 
 
@@ -1764,6 +1861,7 @@ def delete_institute_expense(
         raise HTTPException(status_code=404, detail="Expense entry not found")
     db.delete(exp)
     db.commit()
+    cache.invalidate_institute(inst.id, "expenses")
     return {"status": "ok"}
 
 
@@ -1784,6 +1882,13 @@ def _serialize_enquiry(e: LeadEnquiry) -> Dict[str, Any]:
         "status": e.status or "New",
         "last_conversation": e.last_conversation or "",
         "next_followup_date": e.next_followup_date or "",
+        "academic_year": getattr(e, "academic_year", None) or "",
+        "email": getattr(e, "email", None) or "",
+        "gender": getattr(e, "gender", None) or "",
+        "dob": getattr(e, "dob", None) or "",
+        "parent_name": getattr(e, "parent_name", None) or "",
+        "parent_phone": getattr(e, "parent_phone", None) or "",
+        "parent_email": getattr(e, "parent_email", None) or "",
         "handled_by": e.handled_by or "",
         "created_at": e.created_at.strftime("%Y-%m-%d %I:%M %p") if e.created_at else None,
         "updated_at": e.updated_at.strftime("%Y-%m-%d %I:%M %p") if e.updated_at else None,
@@ -1793,25 +1898,33 @@ def _serialize_enquiry(e: LeadEnquiry) -> Dict[str, Any]:
 @router.get("/api/institutes/{institute_code}/enquiries")
 def list_lead_enquiries(
     institute_code: str,
+    response: Response,
     status: Optional[str] = Query(default=None),
     source: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
+    page: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
     teacher: Teacher = Depends(require_teacher_session),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
-    rows = (
-        db.query(LeadEnquiry)
-        .filter(LeadEnquiry.institute_id == inst.id)
-        .order_by(LeadEnquiry.updated_at.desc(), LeadEnquiry.id.desc())
-        .all()
-    )
+    cache_key = f"enquiries:{inst.id}:all"
+    serialized_all = cache.get_json(cache_key)
+    if serialized_all is None:
+        rows = (
+            db.query(LeadEnquiry)
+            .filter(LeadEnquiry.institute_id == inst.id)
+            .order_by(LeadEnquiry.updated_at.desc(), LeadEnquiry.id.desc())
+            .all()
+        )
+        serialized_all = [_serialize_enquiry(r) for r in rows]
+        cache.set_json(cache_key, serialized_all, ttl_seconds=20.0)
 
     summary = {
-        "total": len(rows),
-        "new_count": sum(1 for r in rows if r.status == "New"),
-        "followup_count": sum(1 for r in rows if r.status in ("Follow-up", "Interested", "Visited")),
-        "converted_count": sum(1 for r in rows if r.status == "Converted"),
+        "total": len(serialized_all),
+        "new_count": sum(1 for r in serialized_all if r.get("status") == "New"),
+        "followup_count": sum(1 for r in serialized_all if r.get("status") in ("Follow-up", "Interested", "Visited")),
+        "converted_count": sum(1 for r in serialized_all if r.get("status") == "Converted"),
     }
 
     clean_status = (status or "").strip()
@@ -1819,22 +1932,27 @@ def list_lead_enquiries(
     clean_q = (q or "").strip().lower()
 
     filtered = []
-    for r in rows:
-        if clean_status and clean_status.upper() != "ALL" and (r.status or "").lower() != clean_status.lower():
+    for r in serialized_all:
+        if clean_status and clean_status.upper() != "ALL" and (r.get("status") or "").lower() != clean_status.lower():
             continue
-        if clean_source and clean_source.upper() != "ALL" and (r.source or "").lower() != clean_source.lower():
+        if clean_source and clean_source.upper() != "ALL" and (r.get("source") or "").lower() != clean_source.lower():
             continue
         if clean_q:
-            hay = f"{r.name} {r.phone} {r.target_class or ''} {r.source or ''} {r.status or ''} {r.last_conversation or ''}".lower()
+            hay = (
+                f"{r.get('name','')} {r.get('phone','')} {r.get('target_class','')} {r.get('source','')} {r.get('status','')} "
+                f"{r.get('last_conversation','')} {r.get('email','')} "
+                f"{r.get('parent_name','')} {r.get('parent_phone','')}"
+            ).lower()
             if clean_q not in hay:
                 continue
         filtered.append(r)
 
+    paged = apply_pagination(filtered, page=page, limit=limit, paginated=False, response=response)
     return {
         "summary": summary,
         "statuses": list(ENQUIRY_STATUSES),
         "sources": list(ENQUIRY_SOURCES),
-        "enquiries": [_serialize_enquiry(r) for r in filtered],
+        "enquiries": paged,
     }
 
 
@@ -1861,6 +1979,13 @@ def create_lead_enquiry(
         status=(req.status or "New").strip(),
         last_conversation=req.last_conversation.strip() if req.last_conversation else None,
         next_followup_date=_normalize_ymd(req.next_followup_date) if req.next_followup_date and req.next_followup_date.strip() else None,
+        academic_year=req.academic_year.strip() if req.academic_year and req.academic_year.strip() else None,
+        email=req.email.strip() if req.email and req.email.strip() else None,
+        gender=req.gender.strip() if req.gender and req.gender.strip() else None,
+        dob=req.dob.strip() if req.dob and req.dob.strip() else None,
+        parent_name=req.parent_name.strip() if req.parent_name and req.parent_name.strip() else None,
+        parent_phone=req.parent_phone.strip() if req.parent_phone and req.parent_phone.strip() else None,
+        parent_email=req.parent_email.strip() if req.parent_email and req.parent_email.strip() else None,
         handled_by=teacher.name,
         created_at=now,
         updated_at=now,
@@ -1868,6 +1993,7 @@ def create_lead_enquiry(
     db.add(row)
     db.commit()
     db.refresh(row)
+    cache.invalidate_institute(inst.id, "enquiries")
     return {"status": "ok", "enquiry": _serialize_enquiry(row)}
 
 
@@ -1902,11 +2028,26 @@ def update_lead_enquiry(
         row.last_conversation = req.last_conversation.strip() or None
     if req.next_followup_date is not None:
         row.next_followup_date = _normalize_ymd(req.next_followup_date) if req.next_followup_date.strip() else None
+    if req.academic_year is not None:
+        row.academic_year = req.academic_year.strip() or None
+    if req.email is not None:
+        row.email = req.email.strip() or None
+    if req.gender is not None:
+        row.gender = req.gender.strip() or None
+    if req.dob is not None:
+        row.dob = req.dob.strip() or None
+    if req.parent_name is not None:
+        row.parent_name = req.parent_name.strip() or None
+    if req.parent_phone is not None:
+        row.parent_phone = req.parent_phone.strip() or None
+    if req.parent_email is not None:
+        row.parent_email = req.parent_email.strip() or None
     row.handled_by = teacher.name
     row.updated_at = get_ist_now()
 
     db.commit()
     db.refresh(row)
+    cache.invalidate_institute(inst.id, "enquiries")
     return {"status": "ok", "enquiry": _serialize_enquiry(row)}
 
 
@@ -1927,6 +2068,7 @@ def delete_lead_enquiry(
         raise HTTPException(status_code=404, detail="Enquiry not found")
     db.delete(row)
     db.commit()
+    cache.invalidate_institute(inst.id, "enquiries")
     return {"status": "ok"}
 
 
@@ -1950,13 +2092,15 @@ def _detect_image_content_type(raw_bytes: bytes, hinted_type: Optional[str] = No
 
 def _serialize_timetable_image(row: TimetableImage, inst_code: str) -> Dict[str, Any]:
     ts_ms = int(row.created_at.timestamp() * 1000) if row.created_at else row.id
-    digest = hashlib.md5(row.image_data or b"").hexdigest()[:8]
+    tag_src = (row.image_storage_key or "").encode("utf-8") if getattr(row, "image_storage_key", None) else (row.image_data or b"")
+    digest = hashlib.md5(tag_src).hexdigest()[:8]
     return {
         "id": row.id,
         "title": row.title or "Weekly Timetable",
         "grade": row.grade or "All",
         "content_type": row.content_type,
         "size_bytes": len(row.image_data or b""),
+        "storage_key": getattr(row, "image_storage_key", None),
         "updated_by": row.updated_by,
         "updated_at": row.created_at.strftime("%Y-%m-%d %I:%M %p") if row.created_at else None,
         "image_url": f"/api/institutes/{inst_code}/timetable/image/{row.id}?v={ts_ms}_{digest}",
@@ -1990,12 +2134,16 @@ def get_timetable_image_binary(
         .filter(TimetableImage.institute_id == inst.id, TimetableImage.id == image_id)
         .first()
     )
-    if not row or not row.image_data:
+    if not row:
         raise HTTPException(status_code=404, detail="Timetable image not found")
 
-    etag = hashlib.md5(row.image_data).hexdigest()
+    raw_img = storage.load_blob(getattr(row, "image_storage_key", None), row.image_data)
+    if not raw_img:
+        raise HTTPException(status_code=404, detail="Timetable image not found")
+
+    etag = hashlib.md5(raw_img).hexdigest()
     return Response(
-        content=row.image_data,
+        content=raw_img,
         media_type=row.content_type or "image/jpeg",
         headers={
             "Cache-Control": "public, max-age=86400",
@@ -2083,17 +2231,30 @@ async def upload_timetable_image(
     if not detected_mime:
         raise HTTPException(status_code=400, detail="Unsupported image format. Please upload JPG, PNG, or WEBP.")
 
+    # Convert uploaded poster to compressed WebP for fast, lightweight mobile & portal delivery
+    try:
+        raw_bytes, detected_mime = optimize_image_to_webp(raw_bytes, max_dim=1600, quality=82)
+    except Exception:
+        pass
+
     # Always replace/delete any older timetable image for this institute when a new one is uploaded
+    for old_img in db.query(TimetableImage).filter(TimetableImage.institute_id == inst.id).all():
+        if old_img.image_storage_key:
+            storage.delete_blob(old_img.image_storage_key)
     db.query(TimetableImage).filter(
         TimetableImage.institute_id == inst.id,
     ).delete()
+
+    obj_key = storage.build_object_key(inst.code, "timetable", int(time.time()), "timetable.webp")
+    stored_key, pg_img_bytes = storage.store_blob(obj_key, raw_bytes, content_type=detected_mime or "image/webp")
 
     img_row = TimetableImage(
         institute_id=inst.id,
         title=title,
         grade=grade,
         content_type=detected_mime,
-        image_data=raw_bytes,
+        image_data=pg_img_bytes,
+        image_storage_key=stored_key,
         updated_by=updated_by,
         created_at=get_ist_now(),
     )
@@ -2141,8 +2302,11 @@ def delete_timetable_image(
     )
     if not row:
         raise HTTPException(status_code=404, detail="Timetable image not found")
+    if row.image_storage_key:
+        storage.delete_blob(row.image_storage_key)
     db.delete(row)
     db.commit()
+    cache.invalidate_institute(inst.id, "enquiries")
     return {"status": "ok"}
 
 
@@ -2311,6 +2475,7 @@ def update_institute_class(
         db.query(Test).filter(Test.institute_id == inst.id, Test.grade == old_name).update({"grade": clean_name})
 
     db.commit()
+    cache.invalidate_institute(inst.id, "students")
     return {"status": "ok", "classes": _serialize_classes(db, inst.id)}
 
 
@@ -2347,6 +2512,7 @@ def assign_students_to_class(
             updated += 1
 
     db.commit()
+    cache.invalidate_institute(inst.id, "students")
     return {"status": "ok", "updated": updated, "classes": _serialize_classes(db, inst.id)}
 
 
@@ -2382,6 +2548,7 @@ def delete_institute_class(
 
     db.delete(cls)
     db.commit()
+    cache.invalidate_institute(inst.id, "students")
     return {"status": "ok"}
 
 
@@ -2425,11 +2592,12 @@ def get_institute_branding(institute_code: str, db: Session = Depends(get_db)):
 @router.get("/api/institutes/{institute_code}/branding/logo")
 def get_institute_logo_binary(institute_code: str, db: Session = Depends(get_db)):
     inst = _get_institute_or_404(db, institute_code)
-    if not inst.logo_data:
+    logo_bytes = storage.load_blob(getattr(inst, "logo_storage_key", None), inst.logo_data)
+    if not logo_bytes:
         raise HTTPException(status_code=404, detail="Institute logo not uploaded yet.")
-    etag = hashlib.md5(inst.logo_data).hexdigest()
+    etag = hashlib.md5(logo_bytes).hexdigest()
     return Response(
-        content=inst.logo_data,
+        content=logo_bytes,
         media_type=inst.logo_content_type or "image/png",
         headers={
             "Cache-Control": "public, max-age=86400",
@@ -2496,9 +2664,17 @@ async def update_institute_branding(
             norm_bytes, norm_mime = normalize_logo_upload(logo_bytes)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        inst.logo_data = norm_bytes
+        if getattr(inst, "logo_storage_key", None):
+            storage.delete_blob(inst.logo_storage_key)
+        obj_key = storage.build_object_key(inst.code, "logos", inst.id, "logo.webp")
+        stored_key, pg_logo = storage.store_blob(obj_key, norm_bytes, content_type=norm_mime or "image/webp")
+        inst.logo_storage_key = stored_key
+        inst.logo_data = pg_logo if pg_logo else None
         inst.logo_content_type = norm_mime
     elif str(fields.get("remove_logo") or "").lower() in ("true", "1", "yes"):
+        if getattr(inst, "logo_storage_key", None):
+            storage.delete_blob(inst.logo_storage_key)
+        inst.logo_storage_key = None
         inst.logo_data = None
         inst.logo_content_type = None
 
@@ -2524,6 +2700,7 @@ async def update_institute_branding(
 
     db.commit()
     db.refresh(inst)
+    cache.invalidate_institute(inst.id, "meta")
     return {"status": "ok", "institute": serialize_institute_meta(inst)}
 
 
@@ -2609,6 +2786,447 @@ def download_faculty_payslip_pdf(
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="Payslip_{slip.payslip_no}.pdf"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+# ---------------------------------------------------------
+# Feature 5: Compressed Bulk Entry Vault (Excel / PDF / Photo)
+# ---------------------------------------------------------
+MAX_BULK_UPLOAD_BYTES = 15 * 1024 * 1024
+
+
+def _detect_bulk_mime(raw_bytes: bytes, hinted_type: Optional[str], filename: str) -> Optional[str]:
+    low_name = (filename or "").strip().lower()
+    low_hint = (hinted_type or "").split(";")[0].strip().lower()
+    if raw_bytes.startswith(b"%PDF-"):
+        return "application/pdf"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    if raw_bytes.startswith(b"PK\x03\x04") or low_name.endswith(".xlsx"):
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if low_name.endswith(".xls"):
+        return "application/vnd.ms-excel"
+    if low_name.endswith(".csv"):
+        return "text/csv"
+    allowed = {
+        "application/pdf",
+        "image/jpeg",
+        "image/jpg",
+        "image/png",
+        "image/webp",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.ms-excel",
+        "text/csv",
+        "application/csv",
+    }
+    if low_hint in allowed:
+        if low_hint == "image/jpg":
+            return "image/jpeg"
+        if low_hint == "application/csv":
+            return "text/csv"
+        return low_hint
+    ext = low_name.rsplit(".", 1)[-1] if "." in low_name else ""
+    return {
+        "pdf": "application/pdf",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+        "webp": "image/webp",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xls": "application/vnd.ms-excel",
+        "csv": "text/csv",
+    }.get(ext)
+
+
+def _serialize_bulk_file(row: BulkDataArchive, inst_code: str) -> Dict[str, Any]:
+    orig = int(row.original_bytes or 0)
+    stored = int(row.stored_bytes or 0)
+    saved_pct = round(((orig - stored) / orig) * 100.0, 1) if orig > 0 and orig > stored else 0.0
+    return {
+        "id": row.id,
+        "title": row.title,
+        "category": row.category,
+        "filename": row.filename,
+        "file_kind": row.file_kind,
+        "content_type": row.content_type,
+        "original_bytes": orig,
+        "stored_bytes": stored,
+        "saved_pct": saved_pct,
+        "notes": row.notes or "",
+        "uploaded_by": row.uploaded_by or "Faculty",
+        "created_at": row.created_at.strftime("%Y-%m-%d %I:%M %p") if row.created_at else "",
+        "download_url": f"/api/institutes/{inst_code}/bulk-files/{row.id}/download",
+    }
+
+
+@router.get("/api/institutes/{institute_code}/bulk-files")
+def list_bulk_files(
+    institute_code: str,
+    category: Optional[str] = Query(default=None),
+    token: Optional[str] = Query(default=None),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    teacher_session: Optional[str] = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or teacher_session or token)
+    if not teacher:
+        raise HTTPException(status_code=401, detail="Teacher authorization required.")
+
+    q = db.query(BulkDataArchive).filter(BulkDataArchive.institute_id == inst.id)
+    if category and category.strip() and category.strip().lower() != "all":
+        q = q.filter(BulkDataArchive.category == category.strip())
+    rows = q.order_by(BulkDataArchive.id.desc()).all()
+    total_orig = sum(int(r.original_bytes or 0) for r in rows)
+    total_stored = sum(int(r.stored_bytes or 0) for r in rows)
+    return {
+        "summary": {
+            "count": len(rows),
+            "original_bytes": total_orig,
+            "stored_bytes": total_stored,
+            "saved_pct": round(((total_orig - total_stored) / total_orig) * 100.0, 1) if total_orig > total_stored else 0.0,
+        },
+        "files": [_serialize_bulk_file(r, inst.code) for r in rows],
+    }
+
+
+@router.post("/api/institutes/{institute_code}/bulk-files")
+async def upload_bulk_file(
+    institute_code: str,
+    request: Request,
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    teacher_session: Optional[str] = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or teacher_session)
+    if not teacher:
+        raise HTTPException(status_code=401, detail="Teacher authorization required.")
+
+    ct = request.headers.get("content-type", "")
+    title = ""
+    category = "Bulk Entry"
+    notes = ""
+    filename = "bulk_data.xlsx"
+    hinted_mime: Optional[str] = None
+
+    if "multipart/form-data" in ct:
+        form = await request.form()
+        up = form.get("file") or form.get("document")
+        if up is None or not hasattr(up, "read"):
+            raise HTTPException(status_code=400, detail="Please attach an Excel, CSV, PDF, or photo file.")
+        raw_bytes = await up.read()
+        filename = str(getattr(up, "filename", None) or form.get("filename") or "bulk_data.xlsx").strip()
+        hinted_mime = getattr(up, "content_type", None)
+        title = str(form.get("title") or "").strip()
+        category = str(form.get("category") or "Bulk Entry").strip()
+        notes = str(form.get("notes") or "").strip()
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid upload payload.") from exc
+        b64 = str(body.get("file_base64") or "").strip()
+        if not b64:
+            raise HTTPException(status_code=400, detail="file_base64 or multipart file is required.")
+        if b64.startswith("data:") and ";base64," in b64:
+            hdr, b64 = b64.split(";base64,", 1)
+            hinted_mime = hinted_mime or hdr.replace("data:", "").strip()
+        try:
+            raw_bytes = base64.b64decode(b64, validate=False)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid base64 file content.") from exc
+        filename = str(body.get("filename") or "bulk_data.xlsx").strip()
+        hinted_mime = body.get("content_type") or hinted_mime
+        title = str(body.get("title") or "").strip()
+        category = str(body.get("category") or "Bulk Entry").strip()
+        notes = str(body.get("notes") or "").strip()
+
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw_bytes) > MAX_BULK_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Bulk file must be under 15 MB.")
+
+    mime = _detect_bulk_mime(raw_bytes, hinted_mime, filename)
+    if not mime:
+        raise HTTPException(status_code=400, detail="Only Excel (.xlsx/.xls/.csv), PDF, or image files are supported.")
+
+    stored_bytes, out_mime, out_filename, file_kind = compress_bulk_upload(raw_bytes, mime, filename)
+    obj_key = storage.build_object_key(inst.code, "bulk_vault", int(time.time()), out_filename)
+    stored_key, pg_file_bytes = storage.store_blob(obj_key, stored_bytes, content_type=out_mime or "application/octet-stream")
+    row = BulkDataArchive(
+        institute_id=inst.id,
+        title=title or out_filename,
+        category=category or "Bulk Entry",
+        filename=out_filename,
+        file_kind=file_kind,
+        content_type=out_mime,
+        original_bytes=len(raw_bytes),
+        stored_bytes=len(stored_bytes),
+        file_data=pg_file_bytes,
+        file_storage_key=stored_key,
+        notes=notes or None,
+        uploaded_by=teacher.name,
+        created_at=get_ist_now(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"status": "ok", "file": _serialize_bulk_file(row, inst.code)}
+
+
+@router.get("/api/institutes/{institute_code}/bulk-files/{file_id}/download")
+def download_bulk_file(
+    institute_code: str,
+    file_id: int,
+    request: Request,
+    token: Optional[str] = Query(default=None),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    teacher_session: Optional[str] = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or teacher_session or token)
+    if not teacher:
+        raise HTTPException(status_code=401, detail="Teacher authorization required to download bulk archive.")
+
+    row = (
+        db.query(BulkDataArchive)
+        .filter(BulkDataArchive.institute_id == inst.id, BulkDataArchive.id == file_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Bulk archive file not found.")
+
+    raw_stored = storage.load_blob(getattr(row, "file_storage_key", None), row.file_data)
+    if not raw_stored:
+        raise HTTPException(status_code=404, detail="Bulk archive file not found.")
+    etag = compute_doc_etag(row.id, raw_stored)
+    cache_hdr = "private, max-age=86400"
+    if_none_match = (request.headers.get("if-none-match") or "").strip()
+    if if_none_match and etag in if_none_match:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_hdr})
+
+    cd = build_content_disposition("attachment", row.filename, fallback="bulk_data.xlsx")
+    plain_bytes, gz_bytes = unpack_stored_document(raw_stored)
+    accepts_gzip = "gzip" in (request.headers.get("accept-encoding") or "").lower()
+    if gz_bytes is not None and accepts_gzip:
+        return Response(
+            content=gz_bytes,
+            media_type=row.content_type or "application/octet-stream",
+            headers={
+                "Content-Encoding": "gzip",
+                "Vary": "Accept-Encoding",
+                "ETag": etag,
+                "Content-Disposition": cd,
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": cache_hdr,
+            },
+        )
+    return Response(
+        content=plain_bytes,
+        media_type=row.content_type or "application/octet-stream",
+        headers={
+            "ETag": etag,
+            "Content-Disposition": cd,
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": cache_hdr,
+        },
+    )
+
+
+@router.delete("/api/institutes/{institute_code}/bulk-files/{file_id}")
+def delete_bulk_file(
+    institute_code: str,
+    file_id: int,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    row = (
+        db.query(BulkDataArchive)
+        .filter(BulkDataArchive.institute_id == inst.id, BulkDataArchive.id == file_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Bulk archive file not found.")
+    if getattr(row, "file_storage_key", None):
+        storage.delete_blob(row.file_storage_key)
+    db.delete(row)
+    db.commit()
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------
+# Feature 6: Batch-Wise Cumulative Test Compilation & Excel Export
+# ---------------------------------------------------------
+def _compile_batch_cumulative_tests(
+    db: Session,
+    inst: Institute,
+    grade: str = "All",
+) -> Dict[str, Any]:
+    clean_grade = (grade or "All").strip()
+    is_all = clean_grade.lower() in ("", "all", "all batches")
+
+    students_q = db.query(Student).filter(Student.institute_id == inst.id)
+    students_all = students_q.order_by(Student.name.asc(), Student.student_id.asc()).all()
+    if is_all:
+        batch_students = students_all
+    else:
+        target_low = clean_grade.lower()
+        batch_students = [
+            s for s in students_all if (s.grade or "").strip().lower() == target_low
+        ]
+
+    batch_sids = {s.student_id for s in batch_students}
+    all_tests = (
+        db.query(Test)
+        .filter(Test.institute_id == inst.id)
+        .order_by(Test.test_date.asc(), Test.id.asc())
+        .all()
+    )
+
+    test_ids = [t.id for t in all_tests]
+    all_scores = (
+        db.query(TestScore).filter(TestScore.test_id.in_(test_ids)).all()
+        if test_ids
+        else []
+    )
+    scores_by_test_and_sid: Dict[tuple[int, str], TestScore] = {
+        (sc.test_id, sc.student_id): sc for sc in all_scores
+    }
+
+    if is_all:
+        compiled_tests = all_tests
+    else:
+        target_low = clean_grade.lower()
+        test_ids_with_batch_scores = {
+            sc.test_id for sc in all_scores if sc.student_id in batch_sids
+        }
+        compiled_tests = [
+            t
+            for t in all_tests
+            if (t.grade or "").strip().lower() == target_low or t.id in test_ids_with_batch_scores
+        ]
+
+    tests_meta: List[Dict[str, Any]] = []
+    for t in compiled_tests:
+        t_scores = [
+            scores_by_test_and_sid[(t.id, sid)]
+            for sid in batch_sids
+            if (t.id, sid) in scores_by_test_and_sid
+        ]
+        avg_t = round(sum(float(x.percentage or 0.0) for x in t_scores) / len(t_scores), 1) if t_scores else 0.0
+        tests_meta.append({
+            "id": t.id,
+            "name": t.name,
+            "subject": t.subject,
+            "grade": t.grade or "All",
+            "max_marks": t.max_marks,
+            "test_date": t.test_date.strftime("%Y-%m-%d") if t.test_date else None,
+            "graded_count": len(t_scores),
+            "avg_pct": avg_t,
+        })
+
+    rows: List[Dict[str, Any]] = []
+    for st in batch_students:
+        per_test: Dict[str, Dict[str, Any]] = {}
+        total_obt = 0.0
+        total_max = 0.0
+        pcts: List[float] = []
+        for t in compiled_tests:
+            sc = scores_by_test_and_sid.get((t.id, st.student_id))
+            if sc is not None:
+                obt = float(sc.marks_obtained or 0.0)
+                pct = float(sc.percentage or 0.0)
+                total_obt += obt
+                total_max += float(t.max_marks or 0.0)
+                pcts.append(pct)
+                per_test[str(t.id)] = {
+                    "marks_obtained": round(obt, 2),
+                    "percentage": round(pct, 1),
+                    "remarks": sc.remarks,
+                }
+        overall_pct = round((total_obt / total_max) * 100.0, 1) if total_max > 0 else 0.0
+        best_pct = round(max(pcts), 1) if pcts else 0.0
+        growth_pct = round(pcts[-1] - pcts[0], 1) if len(pcts) >= 2 else 0.0
+        rows.append({
+            "student_id": st.student_id,
+            "student_name": st.name,
+            "grade": st.grade or "",
+            "tests_taken": len(pcts),
+            "total_obtained": round(total_obt, 2),
+            "total_max": round(total_max, 2),
+            "overall_pct": overall_pct,
+            "best_pct": best_pct,
+            "growth_pct": growth_pct,
+            "scores_by_test": per_test,
+        })
+
+    rows.sort(key=lambda r: (-r["overall_pct"], -r["tests_taken"], r["student_name"].lower()))
+    for idx, r in enumerate(rows, start=1):
+        r["rank"] = idx
+
+    batch_avg = round(sum(r["overall_pct"] for r in rows) / len(rows), 1) if rows else 0.0
+    return {
+        "batch": "All Batches" if is_all else clean_grade,
+        "student_count": len(rows),
+        "test_count": len(tests_meta),
+        "batch_average_pct": batch_avg,
+        "tests": tests_meta,
+        "students": rows,
+    }
+
+
+@router.get("/api/institutes/{institute_code}/tests/cumulative-batch")
+def get_batch_cumulative_tests(
+    institute_code: str,
+    grade: str = Query(default="All"),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    return _compile_batch_cumulative_tests(db, inst, grade=grade)
+
+
+@router.get("/api/institutes/{institute_code}/tests/cumulative-batch/export")
+def export_batch_cumulative_tests_excel(
+    institute_code: str,
+    grade: str = Query(default="All"),
+    token: Optional[str] = Query(default=None),
+    x_teacher_token: Optional[str] = Header(default=None, alias="X-Teacher-Token"),
+    teacher_session: Optional[str] = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    if x_teacher_token or teacher_session or token:
+        # Validate token cleanly when supplied; still supports institute portal open views when token absent
+        teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or teacher_session or token)
+        if not teacher:
+            raise HTTPException(status_code=401, detail="Invalid teacher session.")
+
+    compiled = _compile_batch_cumulative_tests(db, inst, grade=grade)
+    now_str = get_ist_now().strftime("%Y-%m-%d %I:%M %p")
+    xlsx_bytes = build_batch_cumulative_excel(
+        inst_name=inst.name,
+        batch_label=compiled["batch"],
+        rows=compiled["students"],
+        tests_meta=compiled["tests"],
+        generated_at_str=now_str,
+    )
+    safe_batch = "".join(ch if ch.isalnum() else "_" for ch in compiled["batch"]).strip("_") or "All"
+    cd = build_content_disposition("attachment", f"{inst.code}_{safe_batch}_cumulative_test_scores.xlsx", fallback="cumulative_scores.xlsx")
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": cd,
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         },
