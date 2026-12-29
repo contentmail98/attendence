@@ -386,6 +386,37 @@ function DropdownPicker({
 }
 
 /**
+ * Renders the logged-in institute's uploaded logo inside a rounded badge,
+ * falling back to the user's initial when no logo is uploaded or on load error.
+ */
+function InstituteAvatarBadge({ logoUri, fallbackText = 'A', containerStyle, textStyle }) {
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    setLoadFailed(false);
+  }, [logoUri]);
+
+  if (logoUri && !loadFailed) {
+    return (
+      <View style={[containerStyle, { backgroundColor: '#FFFFFF', padding: 3, overflow: 'hidden' }]}>
+        <Image
+          source={{ uri: logoUri }}
+          style={{ width: '100%', height: '100%', borderRadius: 999 }}
+          resizeMode="contain"
+          onError={() => setLoadFailed(true)}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={containerStyle}>
+      <Text style={textStyle}>{fallbackText}</Text>
+    </View>
+  );
+}
+
+/**
  * 2. Reusable Left Sidebar Drawer Component
  */
 function SidebarDrawer({
@@ -452,11 +483,12 @@ function SidebarDrawer({
             </View>
 
             <View style={styles.drawerProfileRow}>
-              <View style={styles.drawerAvatar}>
-                <Text style={styles.drawerAvatarText}>
-                  {userProfile.name ? userProfile.name.charAt(0).toUpperCase() : (isParent ? 'S' : 'T')}
-                </Text>
-              </View>
+              <InstituteAvatarBadge
+                logoUri={userProfile.logoUrl}
+                fallbackText={userProfile.name ? userProfile.name.charAt(0).toUpperCase() : (isParent ? 'S' : 'T')}
+                containerStyle={styles.drawerAvatar}
+                textStyle={styles.drawerAvatarText}
+              />
               <View style={{ flex: 1 }}>
                 <Text style={styles.drawerProfileName} numberOfLines={1}>
                   {userProfile.name || (isParent ? 'Student' : 'Faculty Member')}
@@ -2067,11 +2099,26 @@ export default function App() {
     }
   };
 
+  const fetchInstituteMeta = async (code) => {
+    const c = (code || instituteCode || '').trim().toLowerCase();
+    if (!c) return;
+    try {
+      const res = await fetchWithTimeout(`${SERVER_URL}/api/institutes/${c}/meta`, {}, 8000);
+      if (res.ok) {
+        const meta = await res.json();
+        if (meta && meta.code) setInstituteMeta(meta);
+      }
+    } catch (e) {
+      // Keep existing cached metadata on transient network hiccup
+    }
+  };
+
   // Load all student/parent dashboard data
   const loadStudentData = async (studentId, code, parentPhoneVal) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     if (!c || !studentId) return;
 
+    fetchInstituteMeta(c);
     fetchAttendance(studentId, c);
     fetchAnnouncements(c);
     fetchTimetable(c);
@@ -2122,6 +2169,7 @@ export default function App() {
     const c = (code || instituteCode || '').trim().toLowerCase();
     if (!c) return;
 
+    fetchInstituteMeta(c);
     fetchInstituteStudents(c);
     fetchInstituteClasses(c);
     fetchTeachersList(c, tokenOverride);
@@ -2498,6 +2546,7 @@ export default function App() {
     if (activeRole === 'parent' && selectedStudent) {
       const resolvedToken = deviceToken || (await ensurePushToken());
       await Promise.all([
+        fetchInstituteMeta(instituteCode),
         fetchAttendance(selectedStudent.student_id, instituteCode),
         fetchAnnouncements(instituteCode),
         fetchTimetable(instituteCode),
@@ -2507,6 +2556,7 @@ export default function App() {
       ]);
     } else if (activeRole === 'teacher') {
       await Promise.all([
+        fetchInstituteMeta(instituteCode),
         fetchInstituteStudents(instituteCode),
         fetchInstituteClasses(instituteCode),
         fetchTeachersList(instituteCode),
@@ -3766,11 +3816,12 @@ export default function App() {
                         <MenuIcon size={18} color="#FFFFFF" />
                       </TouchableOpacity>
 
-                      <View style={styles.avatarCircle}>
-                        <Text style={styles.avatarInitial}>
-                          {selectedStudent?.name ? selectedStudent.name.charAt(0).toUpperCase() : 'S'}
-                        </Text>
-                      </View>
+                      <InstituteAvatarBadge
+                        logoUri={instituteMeta?.has_logo && instituteMeta?.logo_url ? `${SERVER_URL}${instituteMeta.logo_url}` : null}
+                        fallbackText={selectedStudent?.name ? selectedStudent.name.charAt(0).toUpperCase() : 'S'}
+                        containerStyle={styles.avatarCircle}
+                        textStyle={styles.avatarInitial}
+                      />
                       <View style={{ flex: 1 }}>
                         <Text style={styles.headerStudentName} numberOfLines={1}>
                           {selectedStudent?.name || 'Student'}
@@ -4510,6 +4561,7 @@ export default function App() {
                   name: selectedStudent?.name,
                   id: selectedStudent?.student_id,
                   instituteName: instituteMeta?.name || instituteCode.toUpperCase(),
+                  logoUrl: instituteMeta?.has_logo && instituteMeta?.logo_url ? `${SERVER_URL}${instituteMeta.logo_url}` : null,
                   phone: phone,
                 }}
                 activeTab={parentTab}
@@ -4556,11 +4608,12 @@ export default function App() {
                       <MenuIcon size={18} color="#FFFFFF" />
                     </TouchableOpacity>
 
-                    <View style={[styles.avatarCircle, { backgroundColor: '#EDE9FE' }]}>
-                      <Text style={[styles.avatarInitial, { color: '#6D28D9' }]}>
-                        {teacherData?.name ? teacherData.name.charAt(0).toUpperCase() : 'T'}
-                      </Text>
-                    </View>
+                    <InstituteAvatarBadge
+                      logoUri={instituteMeta?.has_logo && instituteMeta?.logo_url ? `${SERVER_URL}${instituteMeta.logo_url}` : null}
+                      fallbackText={teacherData?.name ? teacherData.name.charAt(0).toUpperCase() : 'T'}
+                      containerStyle={[styles.avatarCircle, { backgroundColor: '#EDE9FE' }]}
+                      textStyle={[styles.avatarInitial, { color: '#6D28D9' }]}
+                    />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.headerStudentName} numberOfLines={1} ellipsizeMode="tail">
                         {teacherData?.name || 'Faculty Member'}
@@ -6949,6 +7002,7 @@ export default function App() {
                   name: teacherData?.name,
                   subject: teacherData?.subject,
                   instituteName: instituteMeta?.name || instituteCode.toUpperCase(),
+                  logoUrl: instituteMeta?.has_logo && instituteMeta?.logo_url ? `${SERVER_URL}${instituteMeta.logo_url}` : null,
                   phone: teacherData?.phone || phone,
                   isAdmin: !!teacherData?.is_payroll_admin,
                 }}
@@ -7541,6 +7595,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
+    overflow: 'hidden',
   },
   avatarInitial: {
     fontSize: 18,
@@ -9032,6 +9087,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,

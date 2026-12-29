@@ -375,6 +375,31 @@
       }
     }
 
+    function renderParentHeaderAvatar(student, logoUrl) {
+      const avatarEl = document.getElementById('studentAvatar');
+      if (!avatarEl) return;
+      const fallbackInitial = (student?.name || 'S').charAt(0).toUpperCase();
+      avatarEl.innerHTML = '';
+      if (logoUrl) {
+        avatarEl.classList.remove('bg-indigo-100');
+        avatarEl.classList.add('bg-white', 'overflow-hidden', 'p-0.5');
+        const img = document.createElement('img');
+        img.src = logoUrl;
+        img.alt = `${student?.institute_name || 'Institute'} Logo`;
+        img.className = 'w-full h-full object-contain rounded-full';
+        img.onerror = () => {
+          avatarEl.classList.remove('bg-white', 'overflow-hidden', 'p-0.5');
+          avatarEl.classList.add('bg-indigo-100');
+          avatarEl.textContent = fallbackInitial;
+        };
+        avatarEl.appendChild(img);
+      } else {
+        avatarEl.classList.remove('bg-white', 'overflow-hidden', 'p-0.5');
+        avatarEl.classList.add('bg-indigo-100');
+        avatarEl.textContent = fallbackInitial;
+      }
+    }
+
     function showDashboard(student) {
       currentStudent = student;
       lastKnownPunchId = null;
@@ -388,7 +413,17 @@
       // Setup Header
       document.getElementById('studentNameHeader').textContent = student.name;
       document.getElementById('studentSubHeader').textContent = `${student.institute_name || currentCode.toUpperCase()} • ID: #${student.student_id}`;
-      document.getElementById('studentAvatar').textContent = student.name.charAt(0).toUpperCase();
+      renderParentHeaderAvatar(student, student.institute_logo_url || null);
+      if (!student.institute_logo_url && currentCode) {
+        fetch(`/api/institutes/${encodeURIComponent(currentCode)}/meta`)
+          .then(r => (r.ok ? r.json() : null))
+          .then(meta => {
+            if (meta && meta.has_logo && meta.logo_url) {
+              renderParentHeaderAvatar(student, meta.logo_url);
+            }
+          })
+          .catch(() => {});
+      }
 
       // Multi-student tabs (if siblings enrolled with same number)
       const tabs = document.getElementById('studentTabs');

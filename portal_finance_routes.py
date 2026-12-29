@@ -2666,7 +2666,8 @@ async def update_institute_branding(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if getattr(inst, "logo_storage_key", None):
             storage.delete_blob(inst.logo_storage_key)
-        obj_key = storage.build_object_key(inst.code, "logos", inst.id, "logo.webp")
+        img_hash = hashlib.md5(norm_bytes).hexdigest()[:8]
+        obj_key = storage.build_object_key(inst.code, "logos", inst.id, f"logo_{img_hash}.webp")
         stored_key, pg_logo = storage.store_blob(obj_key, norm_bytes, content_type=norm_mime or "image/webp")
         inst.logo_storage_key = stored_key
         inst.logo_data = pg_logo if pg_logo else None

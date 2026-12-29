@@ -1653,6 +1653,7 @@ def get_parent_students_by_institute(
         students = db.query(Student).filter(Student.parent_phone == clean_phone).all()
         inst = db.query(Institute).first()
 
+    inst_logo_url = serialize_institute_meta(inst)["logo_url"] if inst else None
     return [
         {
             "student_id": s.student_id,
@@ -1660,6 +1661,7 @@ def get_parent_students_by_institute(
             "grade": s.grade,
             "institute_name": inst.name if inst else "Coaching Center",
             "institute_code": inst.code if inst else "apex",
+            "institute_logo_url": inst_logo_url,
         }
         for s in students
     ]

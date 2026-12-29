@@ -213,8 +213,14 @@
   <header class="bg-indigo-700 text-white shadow-md sticky top-0 z-40">
     <div class="max-w-7xl mx-auto px-6 py-3.5 flex flex-wrap justify-between items-center gap-4">
       <div class="flex items-center space-x-3.5">
-        <div class="bg-white/10 p-2.5 rounded-2xl border border-white/20">
-          <i class="fa-solid fa-graduation-cap text-2xl text-indigo-200"></i>
+        <div id="portalHeaderLogoBox" class="bg-white/10 p-2 rounded-2xl border border-white/20 w-12 h-12 flex items-center justify-center overflow-hidden shrink-0">
+          <img
+            id="portalHeaderLogoImg"
+            alt="Institute Logo"
+            class="hidden w-full h-full object-contain rounded-xl"
+            onerror="this.classList.add('hidden'); document.getElementById('portalHeaderLogoFallback').classList.remove('hidden'); document.getElementById('portalHeaderLogoBox').classList.remove('bg-white'); document.getElementById('portalHeaderLogoBox').classList.add('bg-white/10');"
+          />
+          <i id="portalHeaderLogoFallback" class="fa-solid fa-graduation-cap text-2xl text-indigo-200"></i>
         </div>
         <div>
           <div class="flex items-center gap-2">
@@ -1991,25 +1997,6 @@
 
         <!-- BULK ENTRY VAULT PANEL -->
         <div id="enqBulkPanel" class="hidden space-y-6">
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <p class="text-[11px] font-bold text-slate-500 uppercase">Vault Files</p>
-              <h3 id="bulkStatCount" class="text-xl font-black text-slate-900 mt-1">0</h3>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <p class="text-[11px] font-bold text-slate-500 uppercase">Original Size</p>
-              <h3 id="bulkStatOrig" class="text-xl font-black text-slate-700 mt-1">0 KB</h3>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <p class="text-[11px] font-bold text-slate-500 uppercase">Compressed Stored</p>
-              <h3 id="bulkStatStored" class="text-xl font-black text-indigo-600 mt-1">0 KB</h3>
-            </div>
-            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <p class="text-[11px] font-bold text-slate-500 uppercase">Storage &amp; Bandwidth Saved</p>
-              <h3 id="bulkStatSaved" class="text-xl font-black text-emerald-600 mt-1">0%</h3>
-            </div>
-          </div>
-
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div class="lg:col-span-4">
               <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sticky top-28">
@@ -2558,14 +2545,37 @@
     }
 
     // --- FETCH INSTITUTE META ---
+    function applyPortalHeaderBranding(data) {
+      if (!data) return;
+      document.getElementById('instituteNameHeader').innerText = data.name || `Institute: ${instituteCode.toUpperCase()}`;
+      document.getElementById('instituteSubHeader').innerText = `Campus: ${data.address || 'Main Center'} • Code: ${instituteCode}`;
+      const logoBox = document.getElementById('portalHeaderLogoBox');
+      const logoImg = document.getElementById('portalHeaderLogoImg');
+      const logoFallback = document.getElementById('portalHeaderLogoFallback');
+      if (logoBox && logoImg && logoFallback) {
+        if (data.has_logo && data.logo_url) {
+          logoImg.src = `${API_BASE}${data.logo_url}`;
+          logoImg.classList.remove('hidden');
+          logoFallback.classList.add('hidden');
+          logoBox.classList.remove('bg-white/10');
+          logoBox.classList.add('bg-white');
+        } else {
+          logoImg.removeAttribute('src');
+          logoImg.classList.add('hidden');
+          logoFallback.classList.remove('hidden');
+          logoBox.classList.add('bg-white/10');
+          logoBox.classList.remove('bg-white');
+        }
+      }
+    }
+
     async function fetchInstituteMeta() {
       try {
         const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/meta`);
         if (!res.ok) throw new Error('Not found');
         const data = await res.json();
         instituteMeta = data;
-        document.getElementById('instituteNameHeader').innerText = data.name;
-        document.getElementById('instituteSubHeader').innerText = `Campus: ${data.address || 'Main Center'} • Code: ${instituteCode}`;
+        applyPortalHeaderBranding(data);
         if (!data.branding_configured && !localStorage.getItem(`branding_prompted_${instituteCode}`)) {
           openBrandingModal(true);
         }
@@ -2624,8 +2634,7 @@
       const data = await res.json();
       if (!res.ok) { alert(data.detail || 'Failed to save branding'); return; }
       instituteMeta = data.institute;
-      document.getElementById('instituteNameHeader').innerText = instituteMeta.name;
-      document.getElementById('instituteSubHeader').innerText = `Campus: ${instituteMeta.address || 'Main Center'} • Code: ${instituteCode}`;
+      applyPortalHeaderBranding(instituteMeta);
       localStorage.setItem(`branding_prompted_${instituteCode}`, '1');
       document.getElementById('modalInstituteBranding').classList.add('hidden');
       alert('Institute logo & PDF header saved!');

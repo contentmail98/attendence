@@ -216,7 +216,11 @@ def serialize_institute_meta(inst: Institute) -> Dict[str, Any]:
     logo_key = getattr(inst, "logo_storage_key", None)
     logo_raw = getattr(inst, "logo_data", None)
     has_logo = bool(logo_key or logo_raw)
-    logo_tag = len(logo_raw) if logo_raw else (abs(hash(logo_key)) % 100000 if logo_key else 0)
+    logo_tag = (
+        int(hashlib.md5(str(logo_key).encode("utf-8")).hexdigest()[:8], 16) % 100000
+        if logo_key
+        else (len(logo_raw) if logo_raw else 0)
+    )
     return {
         "id": inst.id,
         "code": inst.code,

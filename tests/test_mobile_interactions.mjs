@@ -116,11 +116,22 @@ assert.ok(tfSrc.includes("type: '*/*'") && tfSrc.includes("Rebuild App for Excel
 assert.ok(portalHtml.includes("Students &amp; Batches") && portalHtml.includes("Faculty &amp; Payslips"), "Unified tabs present in web portal");
 assert.ok(portalHtml.includes("Bulk Entry Vault (Excel / PDF / Photo)") && portalHtml.includes("exportBatchCumulativeExcelWeb"), "Web portal Bulk Entry & Excel export present");
 
-// Parse every inline <script> tag in institute_portal.html with Babel JS parser to catch syntax bugs
-const scriptMatches = [...portalHtml.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)];
-for (const m of scriptMatches) {
-  if (m[0].includes(" src=")) continue;
-  parser.parse(m[1], { sourceType: "script" });
+// 8. Dynamic institute logo in mobile header/drawer + web portals & removed bulk header counters
+const parentHtml = fs.readFileSync(path.join(ROOT, "templates/parent_app.html"), "utf8");
+assert.ok(appSrc.includes("function InstituteAvatarBadge(") && appSrc.includes("logoUri={userProfile.logoUrl}"), "InstituteAvatarBadge used in mobile headers & drawer");
+assert.ok(appSrc.includes("fetchInstituteMeta(c);") && appSrc.includes("fetchInstituteMeta(instituteCode)"), "Mobile app keeps instituteMeta logo synced on load & refresh");
+assert.ok(portalHtml.includes("portalHeaderLogoImg") && portalHtml.includes("applyPortalHeaderBranding"), "Institute portal header displays dynamic uploaded logo");
+assert.ok(parentHtml.includes("renderParentHeaderAvatar") && parentHtml.includes("institute_logo_url"), "Parent web portal header displays dynamic uploaded logo");
+assert.equal(tfSrc.includes("formatCompactBytes(bulkSummary.stored_bytes)"), false, "Mobile bulk upload header KPI counter row removed");
+assert.equal(portalHtml.includes("id=\"bulkStatCount\""), false, "Web bulk upload header KPI counter row removed");
+
+// Parse every inline <script> tag in institute_portal.html and parent_app.html with Babel JS parser to catch syntax bugs
+for (const htmlSrc of [portalHtml, parentHtml]) {
+  const scriptMatches = [...htmlSrc.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)];
+  for (const m of scriptMatches) {
+    if (m[0].includes(" src=")) continue;
+    parser.parse(m[1], { sourceType: "script" });
+  }
 }
 
 console.log("ALL MOBILE & WEB INTERACTION CHECKS PASSED (Touch, Keyboard, Reduced Motion, Responsive Header/Drawer, Masked Downloads, Unified Tabs, Bulk Vault, Excel Export, JSX)");

@@ -2781,25 +2781,6 @@ export function TeacherEnquiriesScreen({
 
       {enqSubTab === 'bulk' ? (
         <View>
-          <View style={styles.kpiRow}>
-            <View style={styles.kpiBox}>
-              <Text style={styles.kpiLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>FILES</Text>
-              <Text style={styles.kpiVal}>{bulkSummary.count || 0}</Text>
-            </View>
-            <View style={styles.kpiBox}>
-              <Text style={styles.kpiLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>ORIGINAL</Text>
-              <Text style={[styles.kpiVal, { fontSize: 13 }]}>{formatCompactBytes(bulkSummary.original_bytes)}</Text>
-            </View>
-            <View style={styles.kpiBox}>
-              <Text style={styles.kpiLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>STORED</Text>
-              <Text style={[styles.kpiVal, { fontSize: 13, color: '#4338CA' }]}>{formatCompactBytes(bulkSummary.stored_bytes)}</Text>
-            </View>
-            <View style={styles.kpiBox}>
-              <Text style={styles.kpiLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>SAVED</Text>
-              <Text style={[styles.kpiVal, { color: '#059669' }]}>{bulkSummary.saved_pct || 0}%</Text>
-            </View>
-          </View>
-
           <View style={styles.formCard}>
             <Text style={styles.cardHeading}>Upload Bulk Data (Excel / PDF / Photo)</Text>
             <Text style={[styles.emptySub, { textAlign: 'left', marginTop: -4, marginBottom: 10 }]}>
