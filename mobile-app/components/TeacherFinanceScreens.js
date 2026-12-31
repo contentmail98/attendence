@@ -34,6 +34,26 @@ function addDaysYmd(baseYmd, days) {
   return d.toISOString().slice(0, 10);
 }
 
+function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+      reject(new Error(`Request timed out after ${timeoutMs / 1000}s.`));
+    }, timeoutMs);
+
+    fetch(url, controller ? { ...options, signal: controller.signal } : options)
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err?.name === 'AbortError' ? new Error('Network request timed out.') : err);
+      });
+  });
+}
+
 const INSTALLMENT_FREQUENCIES = [
   { key: 'MONTHLY', label: 'Monthly', subtitle: 'Every 1 mo', stepMonths: 1, defaultCount: 3, titlePrefix: 'Installment' },
   { key: 'QUARTERLY', label: 'Quarterly', subtitle: 'Every 3 mo', stepMonths: 3, defaultCount: 4, titlePrefix: 'Quarter' },
