@@ -2894,14 +2894,11 @@ export function TeacherEnquiriesScreen({
                     </View>
                   </View>
 
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, flexWrap: 'wrap', gap: 6 }}>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#059669' }}>
-                      {formatCompactBytes(f.original_bytes)} → {formatCompactBytes(f.stored_bytes)} ({f.saved_pct || 0}% saved)
+                  {!!f.uploaded_by && (
+                    <Text style={{ fontSize: 10, color: '#64748B', marginTop: 6 }}>
+                      By {f.uploaded_by}
                     </Text>
-                    <Text style={{ fontSize: 10, color: '#64748B' }}>
-                      {f.uploaded_by ? `By ${f.uploaded_by}` : ''}
-                    </Text>
-                  </View>
+                  )}
 
                   {!!f.notes && (
                     <Text style={{ fontSize: 11, color: '#475569', marginTop: 5 }}>{f.notes}</Text>
@@ -3349,6 +3346,485 @@ export function TeacherEnquiriesScreen({
         </ScrollView>
       )}
       </View>
+      )}
+    </ScrollView>
+  );
+}
+
+const LEAVE_TYPES_LIST = ['Casual', 'Sick', 'Earned', 'Emergency', 'Unpaid'];
+
+export function TeacherLeavesScreen({
+  serverUrl,
+  instituteCode,
+  teacherToken,
+  teacherData,
+  teachersList = [],
+  onLeavesUpdated,
+  onAuthInvalid,
+}) {
+  const isAdmin = !!teacherData?.is_payroll_admin;
+  const curYear = new Date().getFullYear();
+  const [selectedYear, setSelectedYear] = useState(curYear);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [decidingId, setDecidingId] = useState(null);
+
+  const [availableYears, setAvailableYears] = useState([curYear]);
+  const [summary, setSummary] = useState({ total_requests: 0, pending_count: 0, approved_count: 0, approved_days: 0, rejected_count: 0 });
+  const [mySummary, setMySummary] = useState({ year: curYear, approved_days: 0, approved_count: 0, pending_count: 0, rejected_count: 0, taken_dates: [] });
+  const [facultyTotals, setFacultyTotals] = useState([]);
+  const [leaves, setLeaves] = useState([]);
+
+  // Apply Form state
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const [startDateInput, setStartDateInput] = useState(todayYmd);
+  const [endDateInput, setEndDateInput] = useState(todayYmd);
+  const [isHalfDay, setIsHalfDay] = useState(false);
+  const [leaveTypeInput, setLeaveTypeInput] = useState('Casual');
+  const [reasonInput, setReasonInput] = useState('');
+  const [targetTeacherId, setTargetTeacherId] = useState('');
+  const [noteByLeaveId, setNoteByLeaveId] = useState({});
+
+  const fetchLeaves = useCallback(async () => {
+    const code = (instituteCode || '').trim().toLowerCase();
+    if (!code) return;
+    try {
+      const qs = `?year=${encodeURIComponent(selectedYear)}&status=${encodeURIComponent(statusFilter)}`;
+      const res = await fetchWithTimeout(`${serverUrl}/api/institutes/${code}/teacher-leaves${qs}`, {
+        headers: { 'X-Teacher-Token': teacherToken || '' },
+      });
+      if (res.status === 401) {
+        onAuthInvalid && onAuthInvalid();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      setAvailableYears(Array.isArray(data.available_years) && data.available_years.length ? data.available_years : [curYear]);
+      setSummary(data.summary || { total_requests: 0, pending_count: 0, approved_count: 0, approved_days: 0, rejected_count: 0 });
+      setMySummary(data.my_yearly_summary || { year: selectedYear, approved_days: 0, approved_count: 0, pending_count: 0, rejected_count: 0, taken_dates: [] });
+      setFacultyTotals(Array.isArray(data.faculty_yearly_totals) ? data.faculty_yearly_totals : []);
+      setLeaves(Array.isArray(data.leaves) ? data.leaves : []);
+    } catch (e) {
+      // keep existing state on transient hiccup
+    } finally {
+      setLoading(false);
+    }
+  }, [serverUrl, instituteCode, teacherToken, selectedYear, statusFilter, curYear, onAuthInvalid]);
+
+  useEffect(() => {
+    fetchLeaves();
+  }, [fetchLeaves]);
+
+  const handleApplyLeave = async () => {
+    const s = startDateInput.trim();
+    const e = endDateInput.trim() || s;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) {
+      Alert.alert('Valid Dates Required', 'Enter dates in YYYY-MM-DD format (e.g. 2026-12-31).');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const code = instituteCode.trim().toLowerCase();
+      const payload = {
+        start_date: s,
+        end_date: e,
+        leave_type: leaveTypeInput,
+        reason: reasonInput.trim() || undefined,
+        ...(isHalfDay && s === e ? { leave_days: 0.5 } : {}),
+        ...(isAdmin && targetTeacherId ? { teacher_id: Number(targetTeacherId) } : {}),
+      };
+      const res = await fetchWithTimeout(`${serverUrl}/api/institutes/${code}/teacher-leaves`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Teacher-Token': teacherToken || '',
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Could not submit leave application.');
+      Alert.alert('Leave Applied', 'Your leave application has been submitted for Admin approval.');
+      setReasonInput('');
+      setIsHalfDay(false);
+      await fetchLeaves();
+      onLeavesUpdated && onLeavesUpdated();
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Failed to apply leave.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAdminDecision = async (leaveRow, decision) => {
+    setDecidingId(leaveRow.id);
+    try {
+      const code = instituteCode.trim().toLowerCase();
+      const res = await fetchWithTimeout(`${serverUrl}/api/institutes/${code}/teacher-leaves/${leaveRow.id}/decision`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Teacher-Token': teacherToken || '',
+        },
+        body: JSON.stringify({
+          decision,
+          admin_note: (noteByLeaveId[leaveRow.id] || '').trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Failed to update leave status.');
+      await fetchLeaves();
+      onLeavesUpdated && onLeavesUpdated();
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Failed to submit decision.');
+    } finally {
+      setDecidingId(null);
+    }
+  };
+
+  const handleWithdraw = (leaveRow) => {
+    Alert.alert(
+      'Withdraw Leave Request',
+      `Remove leave request for ${leaveRow.start_date}${leaveRow.end_date !== leaveRow.start_date ? ` to ${leaveRow.end_date}` : ''}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Withdraw',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const code = instituteCode.trim().toLowerCase();
+              const res = await fetchWithTimeout(`${serverUrl}/api/institutes/${code}/teacher-leaves/${leaveRow.id}`, {
+                method: 'DELETE',
+                headers: { 'X-Teacher-Token': teacherToken || '' },
+              });
+              if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.detail || 'Unable to withdraw.');
+              }
+              await fetchLeaves();
+              onLeavesUpdated && onLeavesUpdated();
+            } catch (e) {
+              Alert.alert('Error', e.message || 'Unable to delete leave.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={async () => {
+            setRefreshing(true);
+            await fetchLeaves();
+            setRefreshing(false);
+          }}
+          colors={['#7C3AED']}
+        />
+      }
+    >
+      {/* Year Picker Strip */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+          <Text style={{ fontSize: 11, fontWeight: '800', color: '#64748B', marginRight: 4 }}>YEAR:</Text>
+          {availableYears.map((yr) => (
+            <TouchableOpacity
+              key={yr}
+              onPress={() => setSelectedYear(yr)}
+              style={[styles.chip, selectedYear === yr && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, selectedYear === yr && styles.chipTextActive]}>{yr}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
+
+      {/* Yearly Summary KPI Strip */}
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiBox}>
+          <Text style={styles.kpiLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+            {isAdmin ? 'PENDING' : 'MY PENDING'}
+          </Text>
+          <Text style={[styles.kpiVal, { color: '#D97706' }]}>
+            {isAdmin ? (summary.pending_count || 0) : (mySummary.pending_count || 0)}
+          </Text>
+        </View>
+        <View style={styles.kpiBox}>
+          <Text style={styles.kpiLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+            {isAdmin ? `APPROVED (${selectedYear})` : `TAKEN (${selectedYear})`}
+          </Text>
+          <Text style={[styles.kpiVal, { color: '#059669' }]}>
+            {isAdmin ? `${summary.approved_days || 0}d` : `${mySummary.approved_days || 0}d`}
+          </Text>
+        </View>
+        <View style={styles.kpiBox}>
+          <Text style={styles.kpiLbl} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>REQUESTS</Text>
+          <Text style={[styles.kpiVal, { color: '#4338CA' }]}>
+            {isAdmin ? (summary.approved_count || 0) : (mySummary.approved_count || 0)}
+          </Text>
+        </View>
+      </View>
+
+      {/* Apply Leave Form */}
+      <View style={styles.formCard}>
+        <Text style={styles.cardHeading}>Apply for Leave</Text>
+        <Text style={[styles.emptySub, { textAlign: 'left', marginTop: -4, marginBottom: 10 }]}>
+          Every leave application requires Admin approval. Approved days are recorded in your annual history.
+        </Text>
+
+        {isAdmin && teachersList.length > 0 && (
+          <View style={{ marginBottom: 10 }}>
+            <Text style={styles.fieldLbl}>FACULTY MEMBER (LEAVE BLANK FOR SELF)</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <TouchableOpacity
+                  onPress={() => setTargetTeacherId('')}
+                  style={[styles.chip, !targetTeacherId && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, !targetTeacherId && styles.chipTextActive]}>Myself ({teacherData?.name})</Text>
+                </TouchableOpacity>
+                {teachersList.map((ft) => (
+                  <TouchableOpacity
+                    key={ft.id}
+                    onPress={() => setTargetTeacherId(String(ft.id))}
+                    style={[styles.chip, targetTeacherId === String(ft.id) && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, targetTeacherId === String(ft.id) && styles.chipTextActive]}>{ft.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+        )}
+
+        <Text style={styles.fieldLbl}>LEAVE TYPE</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {LEAVE_TYPES_LIST.map((lt) => (
+              <TouchableOpacity
+                key={lt}
+                onPress={() => setLeaveTypeInput(lt)}
+                style={[styles.chip, leaveTypeInput === lt && styles.chipActive]}
+              >
+                <Text style={[styles.chipText, leaveTypeInput === lt && styles.chipTextActive]}>{lt}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </ScrollView>
+
+        <View style={styles.row2}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLbl}>FROM DATE (YYYY-MM-DD)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="2026-12-31"
+              value={startDateInput}
+              onChangeText={(v) => {
+                setStartDateInput(v);
+                if (!endDateInput || endDateInput < v) setEndDateInput(v);
+              }}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLbl}>TO DATE (YYYY-MM-DD)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="2026-12-31"
+              value={endDateInput}
+              onChangeText={setEndDateInput}
+            />
+          </View>
+        </View>
+
+        {startDateInput.trim() === endDateInput.trim() && (
+          <TouchableOpacity
+            onPress={() => setIsHalfDay((prev) => !prev)}
+            style={[styles.chip, { alignSelf: 'flex-start', marginBottom: 10 }, isHalfDay && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, isHalfDay && styles.chipTextActive]}>
+              {isHalfDay ? '✓ Half Day (0.5 day)' : 'Half Day (0.5 day)'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        <Text style={styles.fieldLbl}>REASON / NOTE</Text>
+        <TextInput
+          style={[styles.input, { minHeight: 54, textAlignVertical: 'top' }]}
+          multiline
+          placeholder="e.g. Family function, medical checkup..."
+          value={reasonInput}
+          onChangeText={setReasonInput}
+        />
+
+        <TouchableOpacity
+          style={[styles.primaryBtn, { backgroundColor: '#7C3AED' }, submitting && { opacity: 0.6 }]}
+          onPress={handleApplyLeave}
+          disabled={submitting}
+        >
+          {submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.primaryBtnText}>Submit Leave for Admin Approval</Text>}
+        </TouchableOpacity>
+      </View>
+
+      {/* Yearly Leave Record: When Leave Taken & How Many in Year */}
+      <View style={styles.formCard}>
+        <Text style={styles.cardHeading}>Annual Leave Record ({selectedYear})</Text>
+        {isAdmin ? (
+          facultyTotals.length === 0 ? (
+            <Text style={styles.emptySub}>No faculty records for {selectedYear}.</Text>
+          ) : (
+            facultyTotals.map((ft) => (
+              <View key={ft.teacher_id} style={{ borderTopWidth: 1, borderTopColor: '#F1F5F9', paddingTop: 10, marginTop: 8 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>{ft.teacher_name}</Text>
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {ft.pending_count > 0 && (
+                      <View style={[styles.badge, { backgroundColor: '#FEF3C7' }]}>
+                        <Text style={[styles.badgeTxt, { color: '#B45309' }]}>{ft.pending_count} PENDING</Text>
+                      </View>
+                    )}
+                    <View style={[styles.badge, { backgroundColor: '#DCFCE7' }]}>
+                      <Text style={[styles.badgeTxt, { color: '#166534' }]}>
+                        {ft.approved_days}d in {selectedYear} ({ft.approved_count})
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+                {Array.isArray(ft.taken_dates) && ft.taken_dates.length > 0 ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {ft.taken_dates.map((td) => (
+                      <View key={td.id} style={{ backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155' }}>
+                          {td.start_date}{td.end_date !== td.start_date ? ` → ${td.end_date}` : ''} • {td.leave_days}d ({td.leave_type})
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <Text style={{ fontSize: 11, color: '#64748B', marginTop: 3 }}>No approved leaves taken in {selectedYear}.</Text>
+                )}
+              </View>
+            ))
+          )
+        ) : (
+          <View>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 6 }}>
+              Total Approved in {selectedYear}: {mySummary.approved_days || 0} days ({mySummary.approved_count || 0} requests)
+            </Text>
+            {Array.isArray(mySummary.taken_dates) && mySummary.taken_dates.length > 0 ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {mySummary.taken_dates.map((td) => (
+                  <View key={td.id} style={{ backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155' }}>
+                      {td.start_date}{td.end_date !== td.start_date ? ` → ${td.end_date}` : ''} • {td.leave_days}d ({td.leave_type})
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={{ fontSize: 11, color: '#64748B' }}>No approved leaves recorded for {selectedYear}.</Text>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* Filter & Applications List */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {['all', 'pending', 'approved', 'rejected'].map((st) => (
+            <TouchableOpacity
+              key={st}
+              onPress={() => setStatusFilter(st)}
+              style={[styles.chip, statusFilter === st && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, statusFilter === st && styles.chipTextActive]}>
+                {st.toUpperCase()}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
+
+      {loading && leaves.length === 0 ? (
+        <SkeletonCardList count={3} />
+      ) : leaves.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>No Leave Applications</Text>
+          <Text style={styles.emptySub}>Leave requests for {selectedYear} will appear here.</Text>
+        </View>
+      ) : (
+        leaves.map((lv) => {
+          const isPending = lv.status === 'pending';
+          const isApproved = lv.status === 'approved';
+          const badgeBg = isPending ? '#FEF3C7' : isApproved ? '#DCFCE7' : '#FEE2E2';
+          const badgeColor = isPending ? '#B45309' : isApproved ? '#166534' : '#B91C1C';
+          return (
+            <View key={lv.id} style={styles.itemCard}>
+              <View style={styles.rowBetween}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.cardTitle}>{lv.teacher_name}</Text>
+                  <Text style={styles.cardSub}>
+                    {lv.start_date}{lv.end_date !== lv.start_date ? ` → ${lv.end_date}` : ''} • {lv.leave_days} day(s) • {lv.leave_type}
+                  </Text>
+                </View>
+                <View style={[styles.badge, { backgroundColor: badgeBg }]}>
+                  <Text style={[styles.badgeTxt, { color: badgeColor }]}>{lv.status.toUpperCase()}</Text>
+                </View>
+              </View>
+              {!!lv.reason && (
+                <Text style={{ fontSize: 12, color: '#334155', marginTop: 6 }}>Reason: {lv.reason}</Text>
+              )}
+              {!!lv.reviewed_by_name && (
+                <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>
+                  {isApproved ? 'Approved' : 'Rejected'} by {lv.reviewed_by_name}
+                  {lv.reviewed_at ? ` • ${lv.reviewed_at}` : ''}
+                  {lv.admin_note ? ` — "${lv.admin_note}"` : ''}
+                </Text>
+              )}
+
+              {isAdmin && isPending && (
+                <View style={{ marginTop: 10 }}>
+                  <TextInput
+                    style={[styles.input, { marginBottom: 8 }]}
+                    placeholder="Optional admin remark..."
+                    value={noteByLeaveId[lv.id] || ''}
+                    onChangeText={(txt) => setNoteByLeaveId((prev) => ({ ...prev, [lv.id]: txt }))}
+                  />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity
+                      style={[styles.primaryBtn, { flex: 1, backgroundColor: '#059669', marginTop: 0, paddingVertical: 9 }]}
+                      disabled={decidingId === lv.id}
+                      onPress={() => handleAdminDecision(lv, 'approved')}
+                    >
+                      <Text style={styles.primaryBtnText}>{decidingId === lv.id ? '...' : 'Approve Leave'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.primaryBtn, { flex: 1, backgroundColor: '#DC2626', marginTop: 0, paddingVertical: 9 }]}
+                      disabled={decidingId === lv.id}
+                      onPress={() => handleAdminDecision(lv, 'rejected')}
+                    >
+                      <Text style={styles.primaryBtnText}>Reject</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+
+              {!isAdmin && isPending && (
+                <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 8 }}>
+                  <TouchableOpacity style={styles.miniDelBtn} onPress={() => handleWithdraw(lv)}>
+                    <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '800' }}>Withdraw</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          );
+        })
       )}
     </ScrollView>
   );

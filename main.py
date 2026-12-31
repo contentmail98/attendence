@@ -57,6 +57,7 @@ from database import (
     Student,
     AttendanceRecord,
     Teacher,
+    TeacherLeave,
     Announcement,
     TimetableSlot,
     Test,
@@ -340,6 +341,9 @@ class TeacherCreate(BaseModel):
     other_allowances: float = 0.0
     tds_deduction: float = 0.0
     other_deductions: float = 0.0
+    can_access_billing: bool = False
+    can_access_enquiries: bool = False
+    can_access_expenses: bool = False
 
 
 class TeacherUpdate(BaseModel):
@@ -356,6 +360,9 @@ class TeacherUpdate(BaseModel):
     other_allowances: Optional[float] = None
     tds_deduction: Optional[float] = None
     other_deductions: Optional[float] = None
+    can_access_billing: Optional[bool] = None
+    can_access_enquiries: Optional[bool] = None
+    can_access_expenses: Optional[bool] = None
 
 
 # ---------------------------------------------------------
@@ -2879,7 +2886,63 @@ def list_teachers(
     items = cache.get_json(cache_key)
     if items is None:
         teachers = db.query(Teacher).filter(Teacher.institute_id == inst.id).order_by(Teacher.id.asc()).all()
-        items = [serialize_teacher_summary(t, inst_code=inst.code, include_admin_docs=admin_visible) for t in teachers]
+        cur_year = get_ist_now().year
+        leave_rows = (
+            db.query(TeacherLeave)
+            .filter(TeacherLeave.institute_id == inst.id, TeacherLeave.leave_year == cur_year)
+            .order_by(TeacherLeave.start_date.desc(), TeacherLeave.id.desc())
+            .all()
+        )
+        leave_by_tid: Dict[int, Dict[str, Any]] = {}
+        for lv in leave_rows:
+            bucket = leave_by_tid.setdefault(
+                lv.teacher_id,
+                {
+                    "year": cur_year,
+                    "pending_count": 0,
+                    "approved_count": 0,
+                    "approved_days": 0.0,
+                    "latest_pending": None,
+                    "last_taken": None,
+                },
+            )
+            st = (lv.status or "pending").lower()
+            if st == "pending":
+                bucket["pending_count"] += 1
+                if bucket["latest_pending"] is None:
+                    bucket["latest_pending"] = {
+                        "id": lv.id,
+                        "start_date": lv.start_date,
+                        "end_date": lv.end_date,
+                        "leave_days": float(lv.leave_days or 1.0),
+                        "leave_type": lv.leave_type or "Casual",
+                        "reason": lv.reason or "",
+                    }
+            elif st == "approved":
+                bucket["approved_count"] += 1
+                bucket["approved_days"] = round(bucket["approved_days"] + float(lv.leave_days or 0.0), 1)
+                if bucket["last_taken"] is None:
+                    bucket["last_taken"] = {
+                        "start_date": lv.start_date,
+                        "end_date": lv.end_date,
+                        "leave_days": float(lv.leave_days or 1.0),
+                        "leave_type": lv.leave_type or "Casual",
+                    }
+        items = []
+        for t in teachers:
+            row = serialize_teacher_summary(t, inst_code=inst.code, include_admin_docs=admin_visible)
+            row["leave_summary"] = leave_by_tid.get(
+                t.id,
+                {
+                    "year": cur_year,
+                    "pending_count": 0,
+                    "approved_count": 0,
+                    "approved_days": 0.0,
+                    "latest_pending": None,
+                    "last_taken": None,
+                },
+            )
+            items.append(row)
         cache.set_json(cache_key, items, ttl_seconds=25.0)
     return apply_pagination(items, page=page, limit=limit, paginated=paginated, response=response)
 
@@ -2960,6 +3023,9 @@ def add_teacher(
         other_allowances=round(max(0.0, float(req.other_allowances or 0.0)), 2),
         tds_deduction=round(max(0.0, float(req.tds_deduction or 0.0)), 2),
         other_deductions=round(max(0.0, float(req.other_deductions or 0.0)), 2),
+        can_access_billing=bool(req.can_access_billing),
+        can_access_enquiries=bool(req.can_access_enquiries),
+        can_access_expenses=bool(req.can_access_expenses),
     )
     db.add(teacher)
     db.commit()
@@ -3013,6 +3079,12 @@ def update_teacher(
         teacher.tds_deduction = round(max(0.0, float(req.tds_deduction)), 2)
     if req.other_deductions is not None:
         teacher.other_deductions = round(max(0.0, float(req.other_deductions)), 2)
+    if req.can_access_billing is not None:
+        teacher.can_access_billing = bool(req.can_access_billing)
+    if req.can_access_enquiries is not None:
+        teacher.can_access_enquiries = bool(req.can_access_enquiries)
+    if req.can_access_expenses is not None:
+        teacher.can_access_expenses = bool(req.can_access_expenses)
 
     if req.address_doc_base64 and req.address_doc_base64.strip():
         doc_bytes, doc_mime = _decode_base64_upload(
@@ -3137,6 +3209,7 @@ def delete_teacher(
 
     if teacher.address_doc_storage_key:
         storage.delete_blob(teacher.address_doc_storage_key)
+    db.query(TeacherLeave).filter(TeacherLeave.institute_id == inst.id, TeacherLeave.teacher_id == teacher.id).delete()
     db.delete(teacher)
     db.commit()
     cache.invalidate_institute(inst.id, "teachers")

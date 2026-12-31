@@ -277,13 +277,13 @@
         <button onclick="switchTab('tests')" id="tabBtn_tests" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-file-lines"></i> Tests & Cumulative Tracking
         </button>
-        <button onclick="switchTab('billing')" id="tabBtn_billing" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+        <button onclick="switchTab('billing')" id="tabBtn_billing" class="hidden py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-file-invoice-dollar"></i> Course Billing
         </button>
-        <button onclick="switchTab('expenses')" id="tabBtn_expenses" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+        <button onclick="switchTab('expenses')" id="tabBtn_expenses" class="hidden py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-wallet"></i> Company & Marketing Expenses
         </button>
-        <button onclick="switchTab('enquiries')" id="tabBtn_enquiries" class="py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
+        <button onclick="switchTab('enquiries')" id="tabBtn_enquiries" class="hidden py-2.5 px-3 border-b-2 border-transparent text-indigo-200 hover:text-white flex items-center gap-1.5 transition whitespace-nowrap">
           <i class="fa-solid fa-headset"></i> Enquiries & Leads
         </button>
       </div>
@@ -797,6 +797,9 @@
         <button type="button" id="subBtn_fac_pay" onclick="switchFacultySubTab('payslips')" class="px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition">
           <i class="fa-solid fa-money-check-dollar mr-1"></i> Faculty Payslips &amp; Salary
         </button>
+        <button type="button" id="subBtn_fac_leaves" onclick="switchFacultySubTab('leaves')" class="px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition">
+          <i class="fa-solid fa-calendar-check mr-1"></i> Leave Applied &amp; Annual Record
+        </button>
       </div>
 
       <div id="section_teachers_inner" class="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -922,6 +925,25 @@
                 </div>
               </div>
 
+              <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                <span class="block text-[11px] font-black text-indigo-900 uppercase">Assign Module Access (Optional)</span>
+                <p class="text-[10px] text-slate-600">Hidden from faculty unless Admin assigns them here:</p>
+                <div class="flex flex-wrap gap-3 text-xs font-semibold text-slate-700">
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input id="teacher_can_billing" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                    <span>Course Billing</span>
+                  </label>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input id="teacher_can_enquiries" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                    <span>Enquiries</span>
+                  </label>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input id="teacher_can_expenses" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                    <span>Expenses</span>
+                  </label>
+                </div>
+              </div>
+
               <div class="flex gap-2 mt-2">
                 <button
                   type="submit"
@@ -963,12 +985,13 @@
                     <th class="px-5 py-3.5">Faculty & Address</th>
                     <th class="px-5 py-3.5">Mobile & Dept</th>
                     <th class="px-5 py-3.5">Predefined Salary</th>
+                    <th class="px-5 py-3.5">Leave Applied</th>
                     <th class="px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="teachersTableBody" class="divide-y divide-slate-100">
                   <tr>
-                    <td colspan="4" class="px-5 py-8 text-center text-slate-400 text-xs">
+                    <td colspan="5" class="px-5 py-8 text-center text-slate-400 text-xs">
                       Loading faculty members...
                     </td>
                   </tr>
@@ -1102,6 +1125,112 @@
                 </div>
                 <div id="facultyPayslipsList" class="p-4 space-y-3 max-h-[620px] overflow-y-auto custom-scrollbar">
                   <p class="text-xs text-slate-400 text-center py-6">Loading payslips...</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= SUB-VIEW: FACULTY LEAVES & ANNUAL RECORD ================= -->
+      <div id="section_leaves" class="hidden space-y-6">
+        <div id="leavesAuthNotice" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
+          <i class="fa-solid fa-calendar-check text-3xl text-amber-600"></i>
+          <h3 class="text-base font-bold text-slate-900">Faculty Login Required</h3>
+          <p class="text-xs text-slate-600 max-w-md mx-auto">Sign in as a Faculty member to apply for leave or as Payroll Admin to approve leaves and inspect annual leave totals.</p>
+          <button onclick="openFinanceAuthModal()" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs shadow transition">
+            Verify Faculty / Admin
+          </button>
+        </div>
+
+        <div id="leavesContent" class="hidden space-y-6">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-3 text-xs">
+              <span id="leavesRoleBadge" class="px-3 py-1.5 rounded-xl font-bold bg-amber-100 text-amber-800">--</span>
+              <span class="text-slate-600">
+                Pending Approval: <strong id="leaveStatPending" class="text-amber-600">0</strong> •
+                Approved Days (<span id="leaveStatYearLbl">2026</span>): <strong id="leaveStatApprovedDays" class="text-emerald-600">0d</strong> (<strong id="leaveStatApprovedCnt">0</strong> req)
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="leaveYearFilter" onchange="fetchTeacherLeavesWeb()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"></select>
+              <select id="leaveStatusFilter" onchange="fetchTeacherLeavesWeb()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+                <option value="all">All Status</option>
+                <option value="pending">Pending Only</option>
+                <option value="approved">Approved Only</option>
+                <option value="rejected">Rejected Only</option>
+              </select>
+              <button onclick="fetchTeacherLeavesWeb()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
+                <i class="fa-solid fa-rotate-right"></i> Refresh
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div class="lg:col-span-4">
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                <h3 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+                  <i class="fa-solid fa-calendar-plus text-purple-600"></i> Apply for Leave
+                </h3>
+                <p class="text-xs text-slate-500 mb-4">Requires Admin approval. Tracked with dates and annual count.</p>
+                <form onsubmit="handleApplyLeaveWeb(event)" class="space-y-3">
+                  <div id="leaveTargetTeacherWrap" class="hidden">
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Faculty Member (Admin Override)</label>
+                    <select id="leave_teacher_id" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"></select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Leave Type</label>
+                    <select id="leave_type" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold">
+                      <option value="Casual">Casual Leave</option>
+                      <option value="Sick">Sick Leave</option>
+                      <option value="Earned">Earned Leave</option>
+                      <option value="Emergency">Emergency Leave</option>
+                      <option value="Unpaid">Unpaid Leave</option>
+                    </select>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">From Date *</label>
+                      <input id="leave_start_date" type="date" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">To Date *</label>
+                      <input id="leave_end_date" type="date" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+                    </div>
+                  </div>
+                  <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input id="leave_half_day" type="checkbox" class="rounded border-slate-300 text-purple-600" />
+                    <span>Half Day (0.5 day when single date)</span>
+                  </label>
+                  <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Reason</label>
+                    <textarea id="leave_reason" rows="2" placeholder="Reason for leave..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"></textarea>
+                  </div>
+                  <button type="submit" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition">
+                    Submit Leave Application
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <div class="lg:col-span-8 space-y-6">
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="p-4 border-b border-slate-100">
+                  <h3 class="text-sm font-bold text-slate-800">Yearly Leave Record (Dates Taken &amp; Annual Total)</h3>
+                  <p class="text-[11px] text-slate-500">Shows exact dates when leave was taken and total days approved per year</p>
+                </div>
+                <div id="leavesAnnualSummaryList" class="p-4 space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar">
+                  <p class="text-xs text-slate-400 text-center py-4">Loading yearly records...</p>
+                </div>
+              </div>
+
+              <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="p-4 border-b border-slate-100">
+                  <h3 class="text-sm font-bold text-slate-800">Leave Applications &amp; Admin Approvals</h3>
+                  <p class="text-[11px] text-slate-500">Approve or reject pending faculty leave requests</p>
+                </div>
+                <div id="leavesApplicationsList" class="p-4 space-y-3 max-h-[520px] overflow-y-auto custom-scrollbar">
+                  <p class="text-xs text-slate-400 text-center py-4">Loading leave requests...</p>
                 </div>
               </div>
             </div>
@@ -2460,24 +2589,33 @@
     }
 
     function switchFacultySubTab(sub) {
-      const isPayslips = sub === 'payslips';
+      const targetSub = sub === 'payslips' ? 'payslips' : (sub === 'leaves' ? 'leaves' : 'directory');
       const dirEl = document.getElementById('section_teachers_inner');
       const payEl = document.getElementById('section_payroll');
+      const lvsEl = document.getElementById('section_leaves');
       const btnDir = document.getElementById('subBtn_fac_dir');
       const btnPay = document.getElementById('subBtn_fac_pay');
-      if (dirEl) dirEl.classList.toggle('hidden', isPayslips);
-      if (payEl) payEl.classList.toggle('hidden', !isPayslips);
+      const btnLvs = document.getElementById('subBtn_fac_leaves');
+      if (dirEl) dirEl.classList.toggle('hidden', targetSub !== 'directory');
+      if (payEl) payEl.classList.toggle('hidden', targetSub !== 'payslips');
+      if (lvsEl) lvsEl.classList.toggle('hidden', targetSub !== 'leaves');
       if (btnDir) {
-        btnDir.className = isPayslips
-          ? 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition'
-          : 'px-4 py-2 rounded-xl text-xs font-extrabold bg-purple-600 text-white shadow-sm transition';
+        btnDir.className = targetSub === 'directory'
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold bg-purple-600 text-white shadow-sm transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition';
       }
       if (btnPay) {
-        btnPay.className = isPayslips
+        btnPay.className = targetSub === 'payslips'
           ? 'px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 text-white shadow-sm transition'
           : 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition';
       }
-      if (isPayslips) refreshFinanceTab('payroll');
+      if (btnLvs) {
+        btnLvs.className = targetSub === 'leaves'
+          ? 'px-4 py-2 rounded-xl text-xs font-extrabold bg-amber-500 text-slate-950 shadow-sm transition'
+          : 'px-4 py-2 rounded-xl text-xs font-extrabold text-slate-600 hover:bg-slate-100 transition';
+      }
+      if (targetSub === 'payslips') refreshFinanceTab('payroll');
+      else if (targetSub === 'leaves') refreshLeavesTabWeb();
       else syncPayrollAdminAccess();
     }
 
@@ -2512,6 +2650,14 @@
       } else if (tabId === 'payroll') {
         resolvedTab = 'teachers';
         facultySub = 'payslips';
+      }
+      if (['billing', 'expenses', 'enquiries'].includes(resolvedTab)) {
+        const permKey = resolvedTab === 'billing'
+          ? 'can_access_billing'
+          : (resolvedTab === 'expenses' ? 'can_access_expenses' : 'can_access_enquiries');
+        if (!(currentTeacherObj && (currentTeacherObj.is_payroll_admin || currentTeacherObj[permKey]))) {
+          resolvedTab = 'overview';
+        }
       }
       const tabs = ['overview', 'students', 'teachers', 'announcements', 'timetable', 'tests', 'billing', 'expenses', 'enquiries'];
       tabs.forEach(t => {
@@ -2802,10 +2948,25 @@
     // --- TEACHERS ---
     let payrollFacultiesList = [];
     let currentTeacherIsPayrollAdmin = false;
+    let currentTeacherObj = null;
+
+    function syncPortalModuleTabsVisibility() {
+      const adm = !!(currentTeacherObj && currentTeacherObj.is_payroll_admin);
+      const canBill = adm || !!(currentTeacherObj && currentTeacherObj.can_access_billing);
+      const canExp = adm || !!(currentTeacherObj && currentTeacherObj.can_access_expenses);
+      const canEnq = adm || !!(currentTeacherObj && currentTeacherObj.can_access_enquiries);
+      const bBtn = document.getElementById('tabBtn_billing');
+      const xBtn = document.getElementById('tabBtn_expenses');
+      const qBtn = document.getElementById('tabBtn_enquiries');
+      if (bBtn) bBtn.classList.toggle('hidden', !canBill);
+      if (xBtn) xBtn.classList.toggle('hidden', !canExp);
+      if (qBtn) qBtn.classList.toggle('hidden', !canEnq);
+    }
 
     async function syncPayrollAdminAccess() {
       const tok = getTeacherSessionToken();
       currentTeacherIsPayrollAdmin = false;
+      currentTeacherObj = null;
       if (tok) {
         try {
           const res = await fetch(`${API_BASE}/api/institutes/${instituteCode}/auth/me`, {
@@ -2813,12 +2974,14 @@
           });
           if (res.ok) {
             const data = await res.json();
+            currentTeacherObj = data.teacher || null;
             currentTeacherIsPayrollAdmin = !!(data.teacher && data.teacher.is_payroll_admin);
           } else if (res.status === 401) {
             setTeacherSessionToken('');
           }
         } catch (e) {}
       }
+      syncPortalModuleTabsVisibility();
       const noticeEl = document.getElementById('teachersAdminNotice');
       const formCard = document.getElementById('teachersFormCard');
       if (noticeEl) noticeEl.classList.toggle('hidden', currentTeacherIsPayrollAdmin);
@@ -2855,7 +3018,7 @@
     function renderTeachersTable(list) {
       const tbody = document.getElementById('teachersTableBody');
       if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="4" class="px-5 py-8 text-center text-slate-400 text-xs">No faculty members registered yet.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-8 text-center text-slate-400 text-xs">No faculty members registered yet.</td></tr>`;
         return;
       }
 
@@ -2863,6 +3026,15 @@
       tbody.innerHTML = list.map(t => {
         const docUrl = (currentTeacherIsPayrollAdmin && t.has_address_doc && t.address_doc_url)
           ? `${API_BASE}${t.address_doc_url}?token=${encodeURIComponent(tok)}`
+          : '';
+        const lv = t.leave_summary || {};
+        const showLeaveCol = currentTeacherIsPayrollAdmin || (currentTeacherObj && currentTeacherObj.id === t.id);
+        const permBadges = currentTeacherIsPayrollAdmin
+          ? [
+              t.can_access_billing ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">Billing</span>' : '',
+              t.can_access_enquiries ? '<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">Enquiries</span>' : '',
+              t.can_access_expenses ? '<span class="px-1.5 py-0.5 rounded bg-pink-50 text-pink-700 text-[10px] font-bold">Expenses</span>' : '',
+            ].filter(Boolean).join(' ')
           : '';
         return `
         <tr class="hover:bg-slate-50 transition">
@@ -2878,6 +3050,7 @@
           <td class="px-5 py-3.5">
             <div class="font-mono text-xs text-indigo-600 font-semibold">${escapeHtml(t.phone)}</div>
             <div class="text-[11px] text-slate-500">${escapeHtml(t.subject || 'All Subjects')}</div>
+            ${permBadges ? `<div class="flex flex-wrap gap-1 mt-1">${permBadges}</div>` : ''}
           </td>
           <td class="px-5 py-3.5 text-xs">
             ${currentTeacherIsPayrollAdmin && t.salary_visible !== false && t.net_salary !== null && t.net_salary !== undefined
@@ -2885,6 +3058,18 @@
                  <div class="text-[10px] text-slate-500">Basic ₹${Number(t.basic_salary || 0).toLocaleString()} • HRA ₹${Number(t.hra || 0).toLocaleString()}</div>
                  <div class="text-[10px] text-rose-600">TDS ₹${Number(t.tds_deduction || 0).toLocaleString()} • Ded ₹${Number(t.other_deductions || 0).toLocaleString()}</div>`
               : `<span class="text-[11px] text-slate-400 italic">Admin Only</span>`}
+          </td>
+          <td class="px-5 py-3.5 text-xs">
+            ${showLeaveCol ? `
+              <div class="font-bold text-slate-700">${lv.approved_days || 0}d taken (${lv.year || new Date().getFullYear()})</div>
+              ${(lv.pending_count || 0) > 0 && lv.latest_pending
+                ? `<div class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">${lv.pending_count} Pending: ${escapeHtml(lv.latest_pending.start_date)}</div>
+                   ${currentTeacherIsPayrollAdmin ? `<div class="mt-1 flex items-center gap-1">
+                     <button type="button" onclick="quickDecideLeaveWeb(${lv.latest_pending.id}, 'approved')" class="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold">Approve</button>
+                     <button type="button" onclick="quickDecideLeaveWeb(${lv.latest_pending.id}, 'rejected')" class="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold">Reject</button>
+                   </div>` : ''}`
+                : '<div class="text-[10px] text-slate-400">No pending leave</div>'}
+            ` : '<span class="text-[11px] text-slate-400 italic">Admin Only</span>'}
           </td>
           <td class="px-5 py-3.5 text-right whitespace-nowrap">
             ${currentTeacherIsPayrollAdmin
@@ -2910,6 +3095,12 @@
       document.getElementById('teacher_other_allowances').value = t.other_allowances || 0;
       document.getElementById('teacher_tds_deduction').value = t.tds_deduction || 0;
       document.getElementById('teacher_other_deductions').value = t.other_deductions || 0;
+      const cbBill = document.getElementById('teacher_can_billing');
+      const cbEnq = document.getElementById('teacher_can_enquiries');
+      const cbExp = document.getElementById('teacher_can_expenses');
+      if (cbBill) cbBill.checked = !!t.can_access_billing;
+      if (cbEnq) cbEnq.checked = !!t.can_access_enquiries;
+      if (cbExp) cbExp.checked = !!t.can_access_expenses;
       refreshTeacherSalaryPreview();
       document.getElementById('teacherFormTitle').innerText = `Edit Faculty: ${t.name}`;
       document.getElementById('teacherSubmitBtn').innerHTML = '<i class="fa-solid fa-check"></i> Update Faculty & Salary';
@@ -2924,6 +3115,12 @@
       document.getElementById('teacher_other_allowances').value = 0;
       document.getElementById('teacher_tds_deduction').value = 0;
       document.getElementById('teacher_other_deductions').value = 0;
+      const cbBill = document.getElementById('teacher_can_billing');
+      const cbEnq = document.getElementById('teacher_can_enquiries');
+      const cbExp = document.getElementById('teacher_can_expenses');
+      if (cbBill) cbBill.checked = false;
+      if (cbEnq) cbEnq.checked = false;
+      if (cbExp) cbExp.checked = false;
       refreshTeacherSalaryPreview();
       document.getElementById('teacherFormTitle').innerText = 'Add Faculty Member';
       document.getElementById('teacherSubmitBtn').innerHTML = '<i class="fa-solid fa-plus"></i> Add Faculty Member';
@@ -2944,6 +3141,9 @@
         other_allowances: parseFloat(document.getElementById('teacher_other_allowances').value || '0'),
         tds_deduction: parseFloat(document.getElementById('teacher_tds_deduction').value || '0'),
         other_deductions: parseFloat(document.getElementById('teacher_other_deductions').value || '0'),
+        can_access_billing: !!document.getElementById('teacher_can_billing')?.checked,
+        can_access_enquiries: !!document.getElementById('teacher_can_enquiries')?.checked,
+        can_access_expenses: !!document.getElementById('teacher_can_expenses')?.checked,
       };
 
       try {
@@ -4068,9 +4268,14 @@
       }
       setTeacherSessionToken(data.session_token);
       closeFinanceAuthModal();
+      await syncPayrollAdminAccess();
       const activeTab = getActiveTabId();
-      if (activeTab === 'teachers') fetchTeachers();
-      else refreshFinanceTab(activeTab);
+      if (activeTab === 'teachers') {
+        await fetchTeachers();
+        refreshLeavesTabWeb();
+      } else {
+        refreshFinanceTab(activeTab);
+      }
     }
 
     async function handleFinanceVerifyOtp() {
@@ -4090,9 +4295,14 @@
       if (!res.ok) { alert(data.detail || 'OTP verification failed'); return; }
       setTeacherSessionToken(data.session_token);
       closeFinanceAuthModal();
+      await syncPayrollAdminAccess();
       const activeTab = getActiveTabId();
-      if (activeTab === 'teachers') fetchTeachers();
-      else refreshFinanceTab(activeTab);
+      if (activeTab === 'teachers') {
+        await fetchTeachers();
+        refreshLeavesTabWeb();
+      } else {
+        refreshFinanceTab(activeTab);
+      }
     }
 
     function getActiveTabId() {
@@ -5027,7 +5237,6 @@
                 <span class="font-bold text-slate-900 text-sm">${escapeHtml(f.title || f.filename)}</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(f.category)} • ${escapeHtml(f.filename)}</p>
-              <p class="text-[11px] font-bold text-emerald-700 mt-1">${fmtWebBytes(f.original_bytes)} → ${fmtWebBytes(f.stored_bytes)} (${f.saved_pct || 0}% saved)${f.uploaded_by ? ' • By ' + escapeHtml(f.uploaded_by) : ''}</p>
               ${f.notes ? `<p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(f.notes)}</p>` : ''}
             </div>
             <div class="flex items-center gap-2">
@@ -5937,6 +6146,170 @@
 
       window.addEventListener('resize', () => renderStoryState(false));
       renderStoryState(false);
+    }
+
+    // --- FACULTY LEAVES & ANNUAL RECORD (WEB PORTAL) ---
+    function refreshLeavesTabWeb() {
+      const hasToken = !!getTeacherSessionToken();
+      const notice = document.getElementById('leavesAuthNotice');
+      const content = document.getElementById('leavesContent');
+      if (notice) notice.classList.toggle('hidden', hasToken);
+      if (content) content.classList.toggle('hidden', !hasToken);
+      if (hasToken) {
+        const sEl = document.getElementById('leave_start_date');
+        const eEl = document.getElementById('leave_end_date');
+        const today = new Date().toISOString().slice(0, 10);
+        if (sEl && !sEl.value) sEl.value = today;
+        if (eEl && !eEl.value) eEl.value = today;
+        fetchTeacherLeavesWeb();
+      }
+    }
+
+    async function fetchTeacherLeavesWeb() {
+      const tok = getTeacherSessionToken();
+      if (!tok) return;
+      const yearSel = document.getElementById('leaveYearFilter');
+      const stSel = document.getElementById('leaveStatusFilter');
+      const curY = (yearSel && yearSel.value) ? yearSel.value : String(new Date().getFullYear());
+      const stVal = (stSel && stSel.value) ? stSel.value : 'all';
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/teacher-leaves?year=${encodeURIComponent(curY)}&status=${encodeURIComponent(stVal)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      if (yearSel) {
+        const yrs = Array.isArray(data.available_years) && data.available_years.length ? data.available_years : [new Date().getFullYear()];
+        yearSel.innerHTML = yrs.map(y => `<option value="${y}" ${String(y) === String(data.year) ? 'selected' : ''}>${y}</option>`).join('');
+      }
+      const isAdm = !!data.is_payroll_admin;
+      const roleBadge = document.getElementById('leavesRoleBadge');
+      if (roleBadge) roleBadge.innerText = isAdm ? 'ADMIN LEAVE APPROVALS' : 'MY FACULTY LEAVES';
+
+      const targetWrap = document.getElementById('leaveTargetTeacherWrap');
+      const targetSel = document.getElementById('leave_teacher_id');
+      if (targetWrap && targetSel) {
+        targetWrap.classList.toggle('hidden', !isAdm);
+        if (isAdm) {
+          targetSel.innerHTML = `<option value="">Myself</option>` + (teachersList || []).map(t => `<option value="${t.id}">${escapeHtml(t.name)} (${escapeHtml(t.subject || t.phone)})</option>`).join('');
+        }
+      }
+
+      const sum = data.summary || {};
+      const mySum = data.my_yearly_summary || {};
+      const yrLbl = document.getElementById('leaveStatYearLbl');
+      const pendEl = document.getElementById('leaveStatPending');
+      const daysEl = document.getElementById('leaveStatApprovedDays');
+      const cntEl = document.getElementById('leaveStatApprovedCnt');
+      if (yrLbl) yrLbl.innerText = String(data.year);
+      if (pendEl) pendEl.innerText = String(isAdm ? (sum.pending_count || 0) : (mySum.pending_count || 0));
+      if (daysEl) daysEl.innerText = `${isAdm ? (sum.approved_days || 0) : (mySum.approved_days || 0)}d`;
+      if (cntEl) cntEl.innerText = String(isAdm ? (sum.approved_count || 0) : (mySum.approved_count || 0));
+
+      const annualEl = document.getElementById('leavesAnnualSummaryList');
+      const totals = Array.isArray(data.faculty_yearly_totals) ? data.faculty_yearly_totals : [];
+      if (annualEl) {
+        annualEl.innerHTML = totals.length === 0
+          ? `<p class="text-xs text-slate-400 text-center py-4">No leave records for ${data.year}.</p>`
+          : totals.map(ft => `
+            <div class="border border-slate-200 rounded-xl p-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span class="font-bold text-slate-900 text-xs">${escapeHtml(ft.teacher_name)}</span>
+                  <span class="text-[11px] text-slate-500 ml-1">${escapeHtml(ft.teacher_subject || '')}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  ${ft.pending_count > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">${ft.pending_count} Pending</span>` : ''}
+                  <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">${ft.approved_days}d taken in ${data.year} (${ft.approved_count})</span>
+                </div>
+              </div>
+              ${(ft.taken_dates || []).length
+                ? `<div class="flex flex-wrap gap-1.5 mt-2">${ft.taken_dates.map(td => `<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-semibold">${escapeHtml(td.start_date)}${td.end_date !== td.start_date ? ' → ' + escapeHtml(td.end_date) : ''} • ${td.leave_days}d (${escapeHtml(td.leave_type)})</span>`).join('')}</div>`
+                : `<p class="text-[11px] text-slate-400 mt-1">No approved leaves taken in ${data.year}.</p>`}
+            </div>
+          `).join('');
+      }
+
+      const listEl = document.getElementById('leavesApplicationsList');
+      const rows = Array.isArray(data.leaves) ? data.leaves : [];
+      if (listEl) {
+        listEl.innerHTML = rows.length === 0
+          ? `<p class="text-xs text-slate-400 text-center py-4">No leave applications found for ${data.year}.</p>`
+          : rows.map(lv => {
+            const stCls = lv.status === 'pending'
+              ? 'bg-amber-100 text-amber-800'
+              : (lv.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800');
+            return `
+              <div class="border border-slate-200 rounded-xl p-3.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div class="font-bold text-slate-900 text-xs">${escapeHtml(lv.teacher_name)} • <span class="text-indigo-700">${escapeHtml(lv.leave_type)}</span></div>
+                    <div class="text-[11px] text-slate-600 mt-0.5">${escapeHtml(lv.start_date)}${lv.end_date !== lv.start_date ? ' → ' + escapeHtml(lv.end_date) : ''} (${lv.leave_days} day(s))</div>
+                  </div>
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${stCls}">${escapeHtml(lv.status)}</span>
+                </div>
+                ${lv.reason ? `<p class="text-[11px] text-slate-600 mt-1.5">Reason: ${escapeHtml(lv.reason)}</p>` : ''}
+                ${lv.reviewed_by_name ? `<p class="text-[10px] text-slate-400 mt-1">${lv.status === 'approved' ? 'Approved' : 'Rejected'} by ${escapeHtml(lv.reviewed_by_name)}${lv.reviewed_at ? ' • ' + escapeHtml(lv.reviewed_at) : ''}${lv.admin_note ? ' — "' + escapeHtml(lv.admin_note) + '"' : ''}</p>` : ''}
+                <div class="mt-2.5 flex flex-wrap gap-2">
+                  ${isAdm && lv.status === 'pending' ? `
+                    <button type="button" onclick="quickDecideLeaveWeb(${lv.id}, 'approved')" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Approve</button>
+                    <button type="button" onclick="quickDecideLeaveWeb(${lv.id}, 'rejected')" class="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Reject</button>
+                  ` : ''}
+                  ${!isAdm && lv.status === 'pending' ? `
+                    <button type="button" onclick="withdrawLeaveWeb(${lv.id})" class="px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">Withdraw</button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('');
+      }
+    }
+
+    async function handleApplyLeaveWeb(e) {
+      e.preventDefault();
+      const s = document.getElementById('leave_start_date').value;
+      const end = document.getElementById('leave_end_date').value || s;
+      const half = !!document.getElementById('leave_half_day')?.checked;
+      const tid = document.getElementById('leave_teacher_id')?.value;
+      const payload = {
+        start_date: s,
+        end_date: end,
+        leave_type: document.getElementById('leave_type').value,
+        reason: document.getElementById('leave_reason').value.trim(),
+        ...(half && s === end ? { leave_days: 0.5 } : {}),
+        ...(tid ? { teacher_id: Number(tid) } : {}),
+      };
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/teacher-leaves`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.detail || 'Failed to apply leave'); return; }
+      document.getElementById('leave_reason').value = '';
+      if (document.getElementById('leave_half_day')) document.getElementById('leave_half_day').checked = false;
+      alert('Leave applied and sent for Admin approval!');
+      await Promise.all([fetchTeacherLeavesWeb(), fetchTeachers()]);
+    }
+
+    async function quickDecideLeaveWeb(leaveId, decision) {
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/teacher-leaves/${leaveId}/decision`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.detail || 'Failed to update leave decision'); return; }
+      await Promise.all([fetchTeacherLeavesWeb(), fetchTeachers()]);
+    }
+
+    async function withdrawLeaveWeb(leaveId) {
+      if (!confirm('Withdraw this pending leave application?')) return;
+      const res = await teacherFetch(`${API_BASE}/api/institutes/${instituteCode}/teacher-leaves/${leaveId}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        alert(d.detail || 'Unable to withdraw leave');
+        return;
+      }
+      await Promise.all([fetchTeacherLeavesWeb(), fetchTeachers()]);
     }
 
     window.onload = init;

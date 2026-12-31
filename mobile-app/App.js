@@ -71,6 +71,7 @@ import {
   TeacherPayrollScreen,
   TeacherExpensesScreen,
   TeacherEnquiriesScreen,
+  TeacherLeavesScreen,
 } from './components/TeacherFinanceScreens';
 import {
   AnimatedEntrance,
@@ -431,6 +432,7 @@ function SidebarDrawer({
   onRefresh,
   onOpenBranding,
   counts = {},
+  permissions = {},
   studentsList = [],
   selectedStudentId,
   onSelectStudent,
@@ -703,6 +705,23 @@ function SidebarDrawer({
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  style={[styles.drawerNavItem]}
+                  onPress={() => {
+                    onNavigate('leaves_mgmt');
+                    onClose();
+                  }}
+                >
+                  <View style={[styles.drawerNavIconBox, { backgroundColor: '#FEF3C7' }]}>
+                    <CalendarBadgeIcon size={18} color="#D97706" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.drawerNavText}>Leave Tracker</Text>
+                    <Text style={styles.drawerNavSubText}>Apply, approve & yearly leave record</Text>
+                  </View>
+                  <Text style={styles.drawerNavArrow}>›</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   style={[styles.drawerNavItem, activeTab === 'early_out' && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('early_out'); onClose(); }}
                 >
@@ -778,6 +797,7 @@ function SidebarDrawer({
                   <Text style={styles.drawerNavArrow}>›</Text>
                 </TouchableOpacity>
 
+                {permissions.billing && (
                 <TouchableOpacity
                   style={[styles.drawerNavItem, activeTab === 'billing_mgmt' && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('billing_mgmt'); onClose(); }}
@@ -793,7 +813,9 @@ function SidebarDrawer({
                   </View>
                   <Text style={styles.drawerNavArrow}>›</Text>
                 </TouchableOpacity>
+                )}
 
+                {permissions.expenses && (
                 <TouchableOpacity
                   style={[styles.drawerNavItem, activeTab === 'expenses_mgmt' && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('expenses_mgmt'); onClose(); }}
@@ -809,7 +831,9 @@ function SidebarDrawer({
                   </View>
                   <Text style={styles.drawerNavArrow}>›</Text>
                 </TouchableOpacity>
+                )}
 
+                {permissions.enquiries && (
                 <TouchableOpacity
                   style={[styles.drawerNavItem, activeTab === 'enquiries_mgmt' && styles.drawerNavItemActive]}
                   onPress={() => { onNavigate('enquiries_mgmt'); onClose(); }}
@@ -825,6 +849,7 @@ function SidebarDrawer({
                   </View>
                   <Text style={styles.drawerNavArrow}>›</Text>
                 </TouchableOpacity>
+                )}
               </>
             )}
 
@@ -1093,6 +1118,9 @@ export default function App() {
   const [teacherAllowInput, setTeacherAllowInput] = useState('0');
   const [teacherTdsInput, setTeacherTdsInput] = useState('0');
   const [teacherOtherDedInput, setTeacherOtherDedInput] = useState('0');
+  const [teacherCanBilling, setTeacherCanBilling] = useState(false);
+  const [teacherCanEnquiries, setTeacherCanEnquiries] = useState(false);
+  const [teacherCanExpenses, setTeacherCanExpenses] = useState(false);
   const [teacherSubmitting, setTeacherSubmitting] = useState(false);
   const [detailSheetPunch, setDetailSheetPunch] = useState(null);
   const [docLoading, setDocLoading] = useState(false);
@@ -2164,12 +2192,39 @@ export default function App() {
     return opts;
   };
 
+  const fetchTeacherMe = async (code, tokenOverride = null) => {
+    const c = (code || instituteCode || '').trim().toLowerCase();
+    const tok = tokenOverride || teacherSessionToken || '';
+    if (!c || !tok) return;
+    try {
+      const res = await fetchWithTimeout(
+        `${SERVER_URL}/api/institutes/${c}/auth/me`,
+        { headers: { 'X-Teacher-Token': tok } },
+        8000
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.teacher) {
+          setTeacherData(data.teacher);
+          const isAdm = !!data.teacher.is_payroll_admin;
+          setTeacherTab((cur) => {
+            if (cur === 'billing_mgmt' && !(isAdm || data.teacher.can_access_billing)) return 'home';
+            if (cur === 'enquiries_mgmt' && !(isAdm || data.teacher.can_access_enquiries)) return 'home';
+            if (cur === 'expenses_mgmt' && !(isAdm || data.teacher.can_access_expenses)) return 'home';
+            return cur;
+          });
+        }
+      }
+    } catch (e) {}
+  };
+
   // Load all teacher dashboard data
   const loadTeacherData = async (code, tokenOverride = null) => {
     const c = (code || instituteCode || '').trim().toLowerCase();
     if (!c) return;
 
     fetchInstituteMeta(c);
+    fetchTeacherMe(c, tokenOverride);
     fetchInstituteStudents(c);
     fetchInstituteClasses(c);
     fetchTeachersList(c, tokenOverride);
@@ -2557,6 +2612,7 @@ export default function App() {
     } else if (activeRole === 'teacher') {
       await Promise.all([
         fetchInstituteMeta(instituteCode),
+        fetchTeacherMe(instituteCode),
         fetchInstituteStudents(instituteCode),
         fetchInstituteClasses(instituteCode),
         fetchTeachersList(instituteCode),
@@ -2907,6 +2963,9 @@ export default function App() {
     setTeacherAllowInput('0');
     setTeacherTdsInput('0');
     setTeacherOtherDedInput('0');
+    setTeacherCanBilling(false);
+    setTeacherCanEnquiries(false);
+    setTeacherCanExpenses(false);
   };
 
   const startEditTeacher = (t) => {
@@ -2922,6 +2981,9 @@ export default function App() {
     setTeacherAllowInput(String(t.other_allowances || 0));
     setTeacherTdsInput(String(t.tds_deduction || 0));
     setTeacherOtherDedInput(String(t.other_deductions || 0));
+    setTeacherCanBilling(!!t.can_access_billing);
+    setTeacherCanEnquiries(!!t.can_access_enquiries);
+    setTeacherCanExpenses(!!t.can_access_expenses);
   };
 
   const handleSaveTeacher = async () => {
@@ -2951,6 +3013,9 @@ export default function App() {
         other_allowances: parseFloat(teacherAllowInput || '0') || 0,
         tds_deduction: parseFloat(teacherTdsInput || '0') || 0,
         other_deductions: parseFloat(teacherOtherDedInput || '0') || 0,
+        can_access_billing: !!teacherCanBilling,
+        can_access_enquiries: !!teacherCanEnquiries,
+        can_access_expenses: !!teacherCanExpenses,
         ...(teacherAddressDoc ? {
           address_doc_base64: teacherAddressDoc.base64,
           address_doc_mime: teacherAddressDoc.mimeType,
@@ -4927,7 +4992,7 @@ export default function App() {
                       <Text style={[styles.tileActionLink, { color: '#4F46E5' }]}>Open Directory ›</Text>
                     </AnimatedPressableCard>
 
-                    {/* Tile 6: Unified Faculty & Payslips */}
+                    {/* Tile 6: Unified Faculty, Payslips & Leaves */}
                     <AnimatedPressableCard
                       containerStyle={{ width: '48%' }}
                       style={[styles.gridTile, { width: '100%' }]}
@@ -4946,11 +5011,39 @@ export default function App() {
                         </Text>
                       </View>
                       <Text style={styles.tileTitle}>Faculty & Payslips</Text>
-                      <Text style={styles.tileSubtitle}>Teachers, salary setup & payslips</Text>
+                      <Text style={styles.tileSubtitle}>Teachers, salary, leaves & payslips</Text>
                       <Text style={[styles.tileActionLink, { color: '#7C3AED' }]}>Manage Faculty ›</Text>
                     </AnimatedPressableCard>
 
-                    {/* Tile 7: Course Billing */}
+                    {/* Tile 6B: Leave Applied & Annual Record */}
+                    <AnimatedPressableCard
+                      containerStyle={{ width: '48%' }}
+                      style={[styles.gridTile, { width: '100%' }]}
+                      onPress={() => {
+                        setFacultySubTab('leaves');
+                        setTeacherTab('teachers_mgmt');
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tileIconContainer, { backgroundColor: '#FEF3C7' }]}>
+                        <CalendarBadgeIcon size={24} color="#D97706" />
+                      </View>
+                      <View style={styles.tilePillRow}>
+                        <Text style={styles.tileBadgeAmber}>
+                          {teacherData?.is_payroll_admin
+                            ? `${teachersList.reduce((acc, ft) => acc + (ft.leave_summary?.pending_count || 0), 0)} Pending`
+                            : 'Yearly Log'}
+                        </Text>
+                      </View>
+                      <Text style={styles.tileTitle}>Leave Tracker</Text>
+                      <Text style={styles.tileSubtitle}>
+                        {teacherData?.is_payroll_admin ? 'Approve leaves & yearly record' : 'Apply leave & annual count'}
+                      </Text>
+                      <Text style={[styles.tileActionLink, { color: '#D97706' }]}>Open Leaves ›</Text>
+                    </AnimatedPressableCard>
+
+                    {/* Tile 7: Course Billing (Admin or Assigned Faculty Only) */}
+                    {(teacherData?.is_payroll_admin || teacherData?.can_access_billing) && (
                     <AnimatedPressableCard
                       containerStyle={{ width: '48%' }}
                       style={[styles.gridTile, { width: '100%' }]}
@@ -4967,8 +5060,10 @@ export default function App() {
                       <Text style={styles.tileSubtitle}>Monthly & installment billing</Text>
                       <Text style={[styles.tileActionLink, { color: '#4F46E5' }]}>Manage Billing ›</Text>
                     </AnimatedPressableCard>
+                    )}
 
-                    {/* Tile 9: Company & Marketing Expenses */}
+                    {/* Tile 9: Company & Marketing Expenses (Admin or Assigned Faculty Only) */}
+                    {(teacherData?.is_payroll_admin || teacherData?.can_access_expenses) && (
                     <AnimatedPressableCard
                       containerStyle={{ width: '48%' }}
                       style={[styles.gridTile, { width: '100%' }]}
@@ -4985,8 +5080,10 @@ export default function App() {
                       <Text style={styles.tileSubtitle}>Company & marketing monthly split</Text>
                       <Text style={[styles.tileActionLink, { color: '#DB2777' }]}>Track Spend ›</Text>
                     </AnimatedPressableCard>
+                    )}
 
-                    {/* Tile 10: Enquiries & Leads */}
+                    {/* Tile 10: Enquiries & Leads (Admin or Assigned Faculty Only) */}
+                    {(teacherData?.is_payroll_admin || teacherData?.can_access_enquiries) && (
                     <AnimatedPressableCard
                       containerStyle={{ width: '48%' }}
                       style={[styles.gridTile, { width: '100%' }]}
@@ -5003,6 +5100,7 @@ export default function App() {
                       <Text style={styles.tileSubtitle}>Calls, walk-ins & follow-ups</Text>
                       <Text style={[styles.tileActionLink, { color: '#0284C7' }]}>Track Leads ›</Text>
                     </AnimatedPressableCard>
+                    )}
 
                     {/* Tile 11: Live Biometric Feed */}
                     <AnimatedPressableCard
@@ -5631,7 +5729,13 @@ export default function App() {
                     <AnimatedSegmentedPill
                       options={[
                         { key: 'directory', label: `Faculty (${teachersList.length})` },
-                        { key: 'payslips', label: 'Payslips & Salary' },
+                        { key: 'payslips', label: 'Payslips' },
+                        {
+                          key: 'leaves',
+                          label: teacherData?.is_payroll_admin
+                            ? `Leaves (${teachersList.reduce((acc, ft) => acc + (ft.leave_summary?.pending_count || 0), 0)})`
+                            : 'Leaves',
+                        },
                       ]}
                       value={activeFacSub}
                       onChange={(val) => {
@@ -5641,7 +5745,17 @@ export default function App() {
                     />
                   </View>
 
-                  {activeFacSub === 'payslips' ? (
+                  {activeFacSub === 'leaves' ? (
+                    <TeacherLeavesScreen
+                      serverUrl={SERVER_URL}
+                      instituteCode={instituteCode}
+                      teacherToken={teacherSessionToken}
+                      teacherData={teacherData}
+                      teachersList={teachersList}
+                      onLeavesUpdated={() => fetchTeachersList(instituteCode)}
+                      onAuthInvalid={handleLogout}
+                    />
+                  ) : activeFacSub === 'payslips' ? (
                     <TeacherPayrollScreen
                       serverUrl={SERVER_URL}
                       instituteCode={instituteCode}
@@ -5772,6 +5886,37 @@ export default function App() {
                       </View>
                     </View>
 
+                    <View style={{ marginTop: 12, padding: 10, borderRadius: 12, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                      <Text style={[styles.formLabel, { marginBottom: 4 }]}>ASSIGN MODULE ACCESS (FACULTY PERMISSIONS)</Text>
+                      <Text style={{ fontSize: 11, color: '#64748B', marginBottom: 8 }}>
+                        Hidden from regular faculty by default. Assign only if Admin wants this teacher to access them:
+                      </Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                        {[
+                          { label: 'Course Billing', val: teacherCanBilling, set: setTeacherCanBilling },
+                          { label: 'Enquiries & Leads', val: teacherCanEnquiries, set: setTeacherCanEnquiries },
+                          { label: 'Expenses', val: teacherCanExpenses, set: setTeacherCanExpenses },
+                        ].map((perm) => (
+                          <TouchableOpacity
+                            key={perm.label}
+                            onPress={() => perm.set((p) => !p)}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 7,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: perm.val ? '#4F46E5' : '#CBD5E1',
+                              backgroundColor: perm.val ? '#EEF2FF' : '#FFFFFF',
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: perm.val ? '#3730A3' : '#475569' }}>
+                              {perm.val ? `✓ ${perm.label}` : `+ ${perm.label}`}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    </View>
+
                     <TouchableOpacity
                       style={[styles.submitActionBtn, { backgroundColor: '#7C3AED' }]}
                       onPress={handleSaveTeacher}
@@ -5827,6 +5972,45 @@ export default function App() {
                               <Text style={{ fontSize: 11, fontWeight: '800', color: '#059669', marginTop: 3 }}>
                                 Net Salary: ₹{Number(t.net_salary || 0).toLocaleString()} (Basic ₹{Number(t.basic_salary || 0).toLocaleString()} • HRA ₹{Number(t.hra || 0).toLocaleString()} • TDS ₹{Number(t.tds_deduction || 0).toLocaleString()})
                               </Text>
+                            )}
+                            {teacherData?.is_payroll_admin && (
+                              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                                {t.can_access_billing && (
+                                  <View style={{ backgroundColor: '#EEF2FF', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
+                                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#4338CA' }}>Billing</Text>
+                                  </View>
+                                )}
+                                {t.can_access_enquiries && (
+                                  <View style={{ backgroundColor: '#E0F2FE', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
+                                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#0369A1' }}>Enquiries</Text>
+                                  </View>
+                                )}
+                                {t.can_access_expenses && (
+                                  <View style={{ backgroundColor: '#FCE7F3', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
+                                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#BE185D' }}>Expenses</Text>
+                                  </View>
+                                )}
+                              </View>
+                            )}
+                            {/* Leave Applied Column / Summary (Admin sees all; Faculty sees own only) */}
+                            {(teacherData?.is_payroll_admin || t.id === teacherData?.id) && (
+                            <View style={{ marginTop: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                              <View style={{ backgroundColor: '#F1F5F9', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                                <Text style={{ fontSize: 10, fontWeight: '800', color: '#334155' }}>
+                                  Leaves ({t.leave_summary?.year || new Date().getFullYear()}): {t.leave_summary?.approved_days || 0}d ({t.leave_summary?.approved_count || 0})
+                                </Text>
+                              </View>
+                              {(t.leave_summary?.pending_count || 0) > 0 && (
+                                <TouchableOpacity
+                                  onPress={() => setFacultySubTab('leaves')}
+                                  style={{ backgroundColor: '#FEF3C7', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}
+                                >
+                                  <Text style={{ fontSize: 10, fontWeight: '900', color: '#B45309' }}>
+                                    Leave Applied: {t.leave_summary.pending_count} Pending ›
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
                             )}
                             {teacherData?.is_payroll_admin && t.has_address_doc && t.address_doc_url && (
                               <TouchableOpacity
@@ -6817,8 +7001,8 @@ export default function App() {
                 </ScrollView>
               )}
 
-              {/* ================= TEACHER TAB: COURSE BILLING ================= */}
-              {teacherTab === 'billing_mgmt' && (
+              {/* ================= TEACHER TAB: COURSE BILLING (ADMIN OR ASSIGNED ONLY) ================= */}
+              {teacherTab === 'billing_mgmt' && (teacherData?.is_payroll_admin || teacherData?.can_access_billing) && (
                 <TeacherBillingScreen
                   serverUrl={SERVER_URL}
                   instituteCode={instituteCode}
@@ -6835,8 +7019,8 @@ export default function App() {
                 />
               )}
 
-              {/* ================= TEACHER TAB: COMPANY & MARKETING EXPENSES ================= */}
-              {teacherTab === 'expenses_mgmt' && (
+              {/* ================= TEACHER TAB: COMPANY & MARKETING EXPENSES (ADMIN OR ASSIGNED ONLY) ================= */}
+              {teacherTab === 'expenses_mgmt' && (teacherData?.is_payroll_admin || teacherData?.can_access_expenses) && (
                 <TeacherExpensesScreen
                   serverUrl={SERVER_URL}
                   instituteCode={instituteCode}
@@ -6845,8 +7029,8 @@ export default function App() {
                 />
               )}
 
-              {/* ================= TEACHER TAB: ENQUIRIES & LEADS ================= */}
-              {teacherTab === 'enquiries_mgmt' && (
+              {/* ================= TEACHER TAB: ENQUIRIES & LEADS (ADMIN OR ASSIGNED ONLY) ================= */}
+              {teacherTab === 'enquiries_mgmt' && (teacherData?.is_payroll_admin || teacherData?.can_access_enquiries) && (
                 <TeacherEnquiriesScreen
                   serverUrl={SERVER_URL}
                   instituteCode={instituteCode}
@@ -7007,7 +7191,14 @@ export default function App() {
                   isAdmin: !!teacherData?.is_payroll_admin,
                 }}
                 activeTab={teacherTab}
-                onNavigate={(t) => setTeacherTab(t)}
+                onNavigate={(t) => {
+                  if (t === 'leaves_mgmt') {
+                    setFacultySubTab('leaves');
+                    setTeacherTab('teachers_mgmt');
+                    return;
+                  }
+                  setTeacherTab(t);
+                }}
                 onLogout={handleLogout}
                 onTestSound={handleTestSound}
                 onRefresh={onRefresh}
@@ -7023,6 +7214,11 @@ export default function App() {
                   announcements: announcements.length,
                   classes: timetableSlots.length,
                   tests: teacherTests.length,
+                }}
+                permissions={{
+                  billing: !!(teacherData?.is_payroll_admin || teacherData?.can_access_billing),
+                  expenses: !!(teacherData?.is_payroll_admin || teacherData?.can_access_expenses),
+                  enquiries: !!(teacherData?.is_payroll_admin || teacherData?.can_access_enquiries),
                 }}
               />
 

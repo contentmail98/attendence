@@ -314,6 +314,9 @@ def serialize_teacher_summary(
         "net_salary": net if include_admin_docs else None,
         "is_active": bool(t.is_active),
         "is_payroll_admin": bool(t.is_payroll_admin),
+        "can_access_billing": bool(t.is_payroll_admin or getattr(t, "can_access_billing", False)),
+        "can_access_enquiries": bool(t.is_payroll_admin or getattr(t, "can_access_enquiries", False)),
+        "can_access_expenses": bool(t.is_payroll_admin or getattr(t, "can_access_expenses", False)),
         "has_bound_device": bool(t.bound_device_id),
         "bound_device_label": t.bound_device_label,
     }
@@ -408,6 +411,33 @@ def require_payroll_admin_session(
             detail="Only the Super Admin-assigned Teacher can generate or manage faculty payslips.",
         )
     return teacher
+
+
+def teacher_has_module_access(teacher: Optional[Teacher], module_name: str) -> bool:
+    """Return True if teacher is Payroll Admin or explicitly assigned access to module_name."""
+    if not teacher:
+        return False
+    if teacher.is_payroll_admin:
+        return True
+    clean_mod = module_name.strip().lower()
+    if clean_mod not in ("billing", "enquiries", "expenses"):
+        return False
+    return bool(getattr(teacher, f"can_access_{clean_mod}", False))
+
+
+def require_teacher_module_access(module_name: str):
+    """FastAPI dependency restricting Billing/Enquiries/Expenses to Payroll Admin or assigned faculty."""
+    clean_mod = module_name.strip().lower()
+
+    def _dep(teacher: Teacher = Depends(require_teacher_session)) -> Teacher:
+        if teacher_has_module_access(teacher, clean_mod):
+            return teacher
+        raise HTTPException(
+            status_code=403,
+            detail=f"Access restricted. Ask Admin to assign {clean_mod.title()} access to your faculty account.",
+        )
+
+    return _dep
 
 
 def require_role(*allowed_roles: str):

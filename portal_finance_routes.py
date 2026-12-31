@@ -26,10 +26,12 @@ from auth_security import (
     issue_session_token,
     require_payroll_admin_session,
     require_super_admin_session,
+    require_teacher_module_access,
     require_teacher_session,
     serialize_institute_meta,
     serialize_teacher_summary,
     set_session_cookie,
+    teacher_has_module_access,
     verify_pin,
     verify_session_token,
     verify_totp_code,
@@ -59,6 +61,7 @@ from database import (
     Student,
     StudentFeePlan,
     Teacher,
+    TeacherLeave,
     Test,
     TestScore,
     TimetableImage,
@@ -774,7 +777,7 @@ def list_billing_plans(
     page: Optional[int] = Query(default=None, ge=1),
     limit: Optional[int] = Query(default=None, ge=1, le=200),
     paginated: bool = Query(default=False),
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("billing")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -838,7 +841,7 @@ def list_billing_plans(
 def create_billing_plan(
     institute_code: str,
     req: FeePlanCreate,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("billing")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1080,7 +1083,7 @@ def update_billing_plan(
     institute_code: str,
     plan_id: int,
     req: FeePlanUpdate,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("billing")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1105,7 +1108,7 @@ def update_billing_plan(
 def delete_billing_plan(
     institute_code: str,
     plan_id: int,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("billing")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1127,7 +1130,7 @@ def record_installment_payment(
     institute_code: str,
     plan_id: int,
     req: FeePaymentCreate,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("billing")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1241,7 +1244,7 @@ def record_installment_payment(
 @router.post("/api/institutes/{institute_code}/billing/reminders/run")
 def run_institute_reminders_now(
     institute_code: str,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("billing")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1688,7 +1691,7 @@ def list_institute_expenses(
     month: Optional[str] = Query(default=None),
     page: Optional[int] = Query(default=None, ge=1),
     limit: Optional[int] = Query(default=None, ge=1, le=200),
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("expenses")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1770,7 +1773,7 @@ def list_institute_expenses(
 def create_institute_expense(
     institute_code: str,
     req: ExpenseCreate,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("expenses")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1805,7 +1808,7 @@ def update_institute_expense(
     institute_code: str,
     expense_id: int,
     req: ExpenseUpdate,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("expenses")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1848,7 +1851,7 @@ def update_institute_expense(
 def delete_institute_expense(
     institute_code: str,
     expense_id: int,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("expenses")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1904,7 +1907,7 @@ def list_lead_enquiries(
     q: Optional[str] = Query(default=None),
     page: Optional[int] = Query(default=None, ge=1),
     limit: Optional[int] = Query(default=None, ge=1, le=200),
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("enquiries")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -1960,7 +1963,7 @@ def list_lead_enquiries(
 def create_lead_enquiry(
     institute_code: str,
     req: EnquiryCreate,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("enquiries")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -2002,7 +2005,7 @@ def update_lead_enquiry(
     institute_code: str,
     enquiry_id: int,
     req: EnquiryUpdate,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("enquiries")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -2055,7 +2058,7 @@ def update_lead_enquiry(
 def delete_lead_enquiry(
     institute_code: str,
     enquiry_id: int,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("enquiries")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -2741,6 +2744,8 @@ def download_course_receipt_pdf(
         .first()
     )
     teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or token)
+    if teacher and not teacher_has_module_access(teacher, "billing"):
+        raise HTTPException(status_code=403, detail="Access restricted. Course Billing permission required.")
     if not teacher:
         clean_pphone = (parent_phone or "").strip()
         if not student or not clean_pphone or clean_pphone != (student.parent_phone or "").strip():
@@ -2880,6 +2885,8 @@ def list_bulk_files(
     teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or teacher_session or token)
     if not teacher:
         raise HTTPException(status_code=401, detail="Teacher authorization required.")
+    if not teacher_has_module_access(teacher, "enquiries"):
+        raise HTTPException(status_code=403, detail="Access restricted. Ask Admin to assign Enquiries access to your faculty account.")
 
     q = db.query(BulkDataArchive).filter(BulkDataArchive.institute_id == inst.id)
     if category and category.strip() and category.strip().lower() != "all":
@@ -2910,6 +2917,8 @@ async def upload_bulk_file(
     teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or teacher_session)
     if not teacher:
         raise HTTPException(status_code=401, detail="Teacher authorization required.")
+    if not teacher_has_module_access(teacher, "enquiries"):
+        raise HTTPException(status_code=403, detail="Access restricted. Ask Admin to assign Enquiries access to your faculty account.")
 
     ct = request.headers.get("content-type", "")
     title = ""
@@ -2997,6 +3006,8 @@ def download_bulk_file(
     teacher = _resolve_teacher_from_header_or_query(db, inst.id, x_teacher_token or teacher_session or token)
     if not teacher:
         raise HTTPException(status_code=401, detail="Teacher authorization required to download bulk archive.")
+    if not teacher_has_module_access(teacher, "enquiries"):
+        raise HTTPException(status_code=403, detail="Access restricted. Ask Admin to assign Enquiries access to your faculty account.")
 
     row = (
         db.query(BulkDataArchive)
@@ -3047,7 +3058,7 @@ def download_bulk_file(
 def delete_bulk_file(
     institute_code: str,
     file_id: int,
-    teacher: Teacher = Depends(require_teacher_session),
+    teacher: Teacher = Depends(require_teacher_module_access("enquiries")),
     db: Session = Depends(get_db),
 ):
     inst = _get_institute_or_404(db, institute_code)
@@ -3232,5 +3243,303 @@ def export_batch_cumulative_tests_excel(
             "Cache-Control": "no-store",
         },
     )
+
+
+# ---------------------------------------------------------
+# Feature 8: Faculty Leave Applications, Admin Approval & Yearly Record
+# ---------------------------------------------------------
+LEAVE_TYPES = ("Casual", "Sick", "Earned", "Emergency", "Unpaid")
+LEAVE_STATUSES = ("pending", "approved", "rejected")
+
+
+class LeaveApplyCreate(BaseModel):
+    start_date: str  # YYYY-MM-DD
+    end_date: Optional[str] = None
+    leave_days: Optional[float] = None
+    leave_type: str = "Casual"
+    reason: Optional[str] = None
+    teacher_id: Optional[int] = None  # Admin-only override if logging on behalf of faculty
+
+
+class LeaveDecisionUpdate(BaseModel):
+    decision: str  # 'approved' or 'rejected'
+    admin_note: Optional[str] = None
+
+
+def _serialize_teacher_leave(lv: TeacherLeave, teacher: Optional[Teacher] = None) -> Dict[str, Any]:
+    return {
+        "id": lv.id,
+        "teacher_id": lv.teacher_id,
+        "teacher_name": teacher.name if teacher else f"Faculty #{lv.teacher_id}",
+        "teacher_phone": teacher.phone if teacher else "",
+        "teacher_subject": teacher.subject if teacher else "",
+        "start_date": lv.start_date,
+        "end_date": lv.end_date,
+        "leave_days": round(float(lv.leave_days or 1.0), 1),
+        "leave_year": int(lv.leave_year),
+        "leave_type": lv.leave_type or "Casual",
+        "reason": lv.reason or "",
+        "status": (lv.status or "pending").lower(),
+        "admin_note": lv.admin_note or "",
+        "reviewed_by_name": lv.reviewed_by_name or "",
+        "reviewed_at": lv.reviewed_at.strftime("%Y-%m-%d %I:%M %p") if lv.reviewed_at else None,
+        "applied_at": lv.created_at.strftime("%Y-%m-%d %I:%M %p") if lv.created_at else "",
+    }
+
+
+@router.get("/api/institutes/{institute_code}/teacher-leaves")
+def list_teacher_leaves(
+    institute_code: str,
+    year: Optional[int] = Query(default=None),
+    teacher_id: Optional[int] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    selected_year = int(year) if year else get_ist_now().year
+
+    teachers = db.query(Teacher).filter(Teacher.institute_id == inst.id).order_by(Teacher.name.asc()).all()
+    teacher_map = {t.id: t for t in teachers}
+
+    # Regular teachers see ONLY their own leave record; Payroll Admin sees all institute faculty leaves
+    base_q = db.query(TeacherLeave).filter(TeacherLeave.institute_id == inst.id)
+    if not teacher.is_payroll_admin:
+        base_q = base_q.filter(TeacherLeave.teacher_id == teacher.id)
+    elif teacher_id is not None:
+        base_q = base_q.filter(TeacherLeave.teacher_id == teacher_id)
+
+    all_for_scope = base_q.order_by(TeacherLeave.start_date.desc(), TeacherLeave.id.desc()).all()
+    year_rows = [r for r in all_for_scope if int(r.leave_year or 0) == selected_year]
+
+    clean_status = (status or "").strip().lower()
+    filtered_rows = [
+        r for r in year_rows
+        if clean_status in ("", "all") or (r.status or "pending").lower() == clean_status
+    ]
+
+    # Per-teacher yearly summary (shows exactly when leave was taken and total days in that year)
+    scope_teachers = teachers if teacher.is_payroll_admin else [teacher]
+    yearly_by_tid: Dict[int, Dict[str, Any]] = {}
+    for t in scope_teachers:
+        yearly_by_tid[t.id] = {
+            "teacher_id": t.id,
+            "teacher_name": t.name,
+            "teacher_phone": t.phone,
+            "teacher_subject": t.subject or "",
+            "year": selected_year,
+            "approved_days": 0.0,
+            "approved_count": 0,
+            "pending_count": 0,
+            "rejected_count": 0,
+            "taken_dates": [],
+        }
+
+    for lv in year_rows:
+        entry = yearly_by_tid.get(lv.teacher_id)
+        if not entry:
+            continue
+        st = (lv.status or "pending").lower()
+        days_val = round(float(lv.leave_days or 1.0), 1)
+        if st == "approved":
+            entry["approved_count"] += 1
+            entry["approved_days"] = round(entry["approved_days"] + days_val, 1)
+            entry["taken_dates"].append(
+                {
+                    "id": lv.id,
+                    "start_date": lv.start_date,
+                    "end_date": lv.end_date,
+                    "leave_days": days_val,
+                    "leave_type": lv.leave_type or "Casual",
+                    "reason": lv.reason or "",
+                }
+            )
+        elif st == "pending":
+            entry["pending_count"] += 1
+        elif st == "rejected":
+            entry["rejected_count"] += 1
+
+    all_years = sorted({int(r.leave_year) for r in all_for_scope if r.leave_year} | {get_ist_now().year}, reverse=True)
+    own_stats = yearly_by_tid.get(teacher.id, {
+        "teacher_id": teacher.id,
+        "teacher_name": teacher.name,
+        "year": selected_year,
+        "approved_days": 0.0,
+        "approved_count": 0,
+        "pending_count": 0,
+        "rejected_count": 0,
+        "taken_dates": [],
+    })
+
+    return {
+        "year": selected_year,
+        "available_years": all_years,
+        "is_payroll_admin": bool(teacher.is_payroll_admin),
+        "summary": {
+            "total_requests": len(year_rows),
+            "pending_count": sum(1 for r in year_rows if (r.status or "").lower() == "pending"),
+            "approved_count": sum(1 for r in year_rows if (r.status or "").lower() == "approved"),
+            "approved_days": round(sum(float(r.leave_days or 0.0) for r in year_rows if (r.status or "").lower() == "approved"), 1),
+            "rejected_count": sum(1 for r in year_rows if (r.status or "").lower() == "rejected"),
+        },
+        "my_yearly_summary": own_stats,
+        "faculty_yearly_totals": list(yearly_by_tid.values()),
+        "leaves": [_serialize_teacher_leave(r, teacher_map.get(r.teacher_id)) for r in filtered_rows],
+    }
+
+
+@router.post("/api/institutes/{institute_code}/teacher-leaves")
+def apply_teacher_leave(
+    institute_code: str,
+    req: LeaveApplyCreate,
+    background_tasks: BackgroundTasks,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+
+    target_teacher = teacher
+    if req.teacher_id is not None and req.teacher_id != teacher.id:
+        if not teacher.is_payroll_admin:
+            raise HTTPException(status_code=403, detail="Only Payroll Admin can apply leave on behalf of another faculty member.")
+        found = db.query(Teacher).filter(Teacher.institute_id == inst.id, Teacher.id == req.teacher_id, Teacher.is_active == True).first()
+        if not found:
+            raise HTTPException(status_code=404, detail="Target faculty member not found.")
+        target_teacher = found
+
+    s_raw = _normalize_ymd(req.start_date)
+    e_raw = _normalize_ymd(req.end_date) if req.end_date and req.end_date.strip() else s_raw
+    try:
+        s_dt = datetime.strptime(s_raw, "%Y-%m-%d").date()
+        e_dt = datetime.strptime(e_raw, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Dates must be in YYYY-MM-DD format.") from exc
+    if e_dt < s_dt:
+        raise HTTPException(status_code=400, detail="End date cannot be earlier than start date.")
+
+    calc_days = float((e_dt - s_dt).days + 1)
+    if req.leave_days is not None and float(req.leave_days) > 0:
+        days_val = round(float(req.leave_days), 1)
+    else:
+        days_val = round(calc_days, 1)
+
+    clean_type = (req.leave_type or "Casual").strip()
+    if clean_type not in LEAVE_TYPES:
+        clean_type = "Casual"
+
+    lv = TeacherLeave(
+        institute_id=inst.id,
+        teacher_id=target_teacher.id,
+        start_date=s_raw,
+        end_date=e_raw,
+        leave_days=days_val,
+        leave_year=s_dt.year,
+        leave_type=clean_type,
+        reason=(req.reason or "").strip() or None,
+        status="pending",
+        created_at=get_ist_now(),
+    )
+    db.add(lv)
+    db.commit()
+    db.refresh(lv)
+    cache.invalidate_institute(inst.id, "teachers")
+
+    # Notify Payroll Admins on bound push device
+    admin_tokens = [
+        t.trusted_push_token
+        for t in db.query(Teacher).filter(
+            Teacher.institute_id == inst.id,
+            Teacher.is_payroll_admin == True,
+            Teacher.is_active == True,
+        ).all()
+        if t.trusted_push_token
+    ]
+    if admin_tokens:
+        date_span = s_raw if s_raw == e_raw else f"{s_raw} to {e_raw}"
+        background_tasks.add_task(
+            send_expo_push_batch,
+            [
+                {
+                    "to": tok,
+                    "title": f"Leave Applied • {target_teacher.name}",
+                    "body": f"{clean_type} leave ({days_val:g}d: {date_span}) awaits your approval.",
+                    "data": {"type": "FACULTY_LEAVE_APPLIED", "leave_id": lv.id, "institute_code": inst.code},
+                }
+                for tok in admin_tokens
+            ],
+        )
+
+    return {"status": "ok", "leave": _serialize_teacher_leave(lv, target_teacher)}
+
+
+@router.put("/api/institutes/{institute_code}/teacher-leaves/{leave_id}/decision")
+def decide_teacher_leave(
+    institute_code: str,
+    leave_id: int,
+    req: LeaveDecisionUpdate,
+    background_tasks: BackgroundTasks,
+    admin_teacher: Teacher = Depends(require_payroll_admin_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    lv = (
+        db.query(TeacherLeave)
+        .filter(TeacherLeave.institute_id == inst.id, TeacherLeave.id == leave_id)
+        .first()
+    )
+    if not lv:
+        raise HTTPException(status_code=404, detail="Leave application not found.")
+
+    clean_dec = (req.decision or "").strip().lower()
+    if clean_dec not in ("approved", "rejected"):
+        raise HTTPException(status_code=400, detail="Decision must be 'approved' or 'rejected'.")
+
+    lv.status = clean_dec
+    lv.admin_note = (req.admin_note or "").strip() or None
+    lv.reviewed_by_teacher_id = admin_teacher.id
+    lv.reviewed_by_name = admin_teacher.name
+    lv.reviewed_at = get_ist_now()
+    db.commit()
+    db.refresh(lv)
+    cache.invalidate_institute(inst.id, "teachers")
+
+    target_teacher = db.query(Teacher).filter(Teacher.id == lv.teacher_id).first()
+    if target_teacher and target_teacher.trusted_push_token:
+        date_span = lv.start_date if lv.start_date == lv.end_date else f"{lv.start_date} to {lv.end_date}"
+        background_tasks.add_task(
+            send_expo_push_notification,
+            target_teacher.trusted_push_token,
+            title=f"Leave {clean_dec.title()} • {inst.name}",
+            body=f"Your {lv.leave_type} leave ({date_span}) was {clean_dec} by {admin_teacher.name}.",
+            data={"type": "FACULTY_LEAVE_DECISION", "leave_id": lv.id, "status": clean_dec, "institute_code": inst.code},
+        )
+
+    return {"status": "ok", "leave": _serialize_teacher_leave(lv, target_teacher)}
+
+
+@router.delete("/api/institutes/{institute_code}/teacher-leaves/{leave_id}")
+def delete_teacher_leave(
+    institute_code: str,
+    leave_id: int,
+    teacher: Teacher = Depends(require_teacher_session),
+    db: Session = Depends(get_db),
+):
+    inst = _get_institute_or_404(db, institute_code)
+    lv = (
+        db.query(TeacherLeave)
+        .filter(TeacherLeave.institute_id == inst.id, TeacherLeave.id == leave_id)
+        .first()
+    )
+    if not lv:
+        raise HTTPException(status_code=404, detail="Leave application not found.")
+    if not teacher.is_payroll_admin:
+        if lv.teacher_id != teacher.id:
+            raise HTTPException(status_code=403, detail="Cannot delete another faculty member's leave request.")
+        if (lv.status or "").lower() != "pending":
+            raise HTTPException(status_code=403, detail="Only pending leave applications can be withdrawn by faculty.")
+    db.delete(lv)
+    db.commit()
+    cache.invalidate_institute(inst.id, "teachers")
+    return {"status": "ok"}
 
 

@@ -3,7 +3,7 @@ import threading
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from sqlalchemy import Column, Integer, Float, LargeBinary, String, Boolean, DateTime, ForeignKey, create_engine, UniqueConstraint, text, inspect
+from sqlalchemy import Column, Integer, Float, LargeBinary, String, Text, Boolean, DateTime, ForeignKey, create_engine, UniqueConstraint, text, inspect
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
@@ -119,6 +119,9 @@ class Teacher(Base):
     biometric_id = Column(String, index=True, nullable=True)
     is_active = Column(Boolean, default=True)
     is_payroll_admin = Column(Boolean, default=False)
+    can_access_billing = Column(Boolean, default=False)
+    can_access_enquiries = Column(Boolean, default=False)
+    can_access_expenses = Column(Boolean, default=False)
     payroll_pin_hash = Column(String, nullable=True)
     totp_secret = Column(String, nullable=True)
     bound_device_id = Column(String, nullable=True)
@@ -444,6 +447,26 @@ class BulkDataArchive(Base):
     created_at = Column(DateTime, default=get_ist_now)
 
 
+class TeacherLeave(Base):
+    __tablename__ = "teacher_leaves"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institute_id = Column(Integer, ForeignKey("institutes.id"), index=True, nullable=False)
+    teacher_id = Column(Integer, ForeignKey("teachers.id"), index=True, nullable=False)
+    start_date = Column(String, nullable=False)  # YYYY-MM-DD
+    end_date = Column(String, nullable=False)    # YYYY-MM-DD
+    leave_days = Column(Float, default=1.0)
+    leave_year = Column(Integer, index=True, nullable=False)
+    leave_type = Column(String, default="Casual")  # Casual, Sick, Earned, Emergency, Unpaid
+    reason = Column(Text, nullable=True)
+    status = Column(String, default="pending")     # pending, approved, rejected
+    admin_note = Column(Text, nullable=True)
+    reviewed_by_teacher_id = Column(Integer, nullable=True)
+    reviewed_by_name = Column(String, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=get_ist_now)
+
+
 def _run_init_db():
     Base.metadata.create_all(bind=engine)
 
@@ -472,6 +495,9 @@ def _run_init_db():
         ],
         "teachers": [
             ("is_payroll_admin", "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"),
+            ("can_access_billing", "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"),
+            ("can_access_enquiries", "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"),
+            ("can_access_expenses", "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"),
             ("payroll_pin_hash", "VARCHAR"),
             ("totp_secret", "VARCHAR"),
             ("bound_device_id", "VARCHAR"),

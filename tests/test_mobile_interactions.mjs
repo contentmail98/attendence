@@ -124,6 +124,14 @@ assert.ok(portalHtml.includes("portalHeaderLogoImg") && portalHtml.includes("app
 assert.ok(parentHtml.includes("renderParentHeaderAvatar") && parentHtml.includes("institute_logo_url"), "Parent web portal header displays dynamic uploaded logo");
 assert.equal(tfSrc.includes("formatCompactBytes(bulkSummary.stored_bytes)"), false, "Mobile bulk upload header KPI counter row removed");
 assert.equal(portalHtml.includes("id=\"bulkStatCount\""), false, "Web bulk upload header KPI counter row removed");
+assert.equal(tfSrc.includes("% saved)"), false, "Mobile bulk archive compression number line removed");
+assert.equal(portalHtml.includes("% saved)"), false, "Web bulk archive compression number line removed");
+
+// 9. Per-teacher module permissions (Billing/Enquiries/Expenses) & Leave Tracker + Admin approval
+assert.ok(appSrc.includes("teacherData?.can_access_billing") && appSrc.includes("teacherData?.can_access_expenses") && appSrc.includes("teacherData?.can_access_enquiries"), "Mobile app gates Billing/Expenses/Enquiries by admin-assigned permissions");
+assert.ok(appSrc.includes("ASSIGN MODULE ACCESS") && appSrc.includes("TeacherLeavesScreen") && appSrc.includes("Leave Applied:"), "Mobile app includes Admin module assignment toggles, Leave Applied badge, and Leave Tracker");
+assert.ok(tfSrc.includes("export function TeacherLeavesScreen") && tfSrc.includes("Approve Leave") && tfSrc.includes("Annual Leave Record"), "TeacherFinanceScreens exports TeacherLeavesScreen with Admin approval and annual record");
+assert.ok(portalHtml.includes("syncPortalModuleTabsVisibility") && portalHtml.includes("teacher_can_billing") && portalHtml.includes("fetchTeacherLeavesWeb"), "Web portal includes module tab visibility guard, faculty permission checkboxes, and Leave Tracker");
 
 // Parse every inline <script> tag in institute_portal.html and parent_app.html with Babel JS parser to catch syntax bugs
 for (const htmlSrc of [portalHtml, parentHtml]) {

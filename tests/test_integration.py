@@ -118,6 +118,9 @@ class _ASGIClient:
     def post(self, url, headers=None, json=None):
         return self.request("POST", url, headers=headers, json_body=json)
 
+    def put(self, url, headers=None, json=None):
+        return self.request("PUT", url, headers=headers, json_body=json)
+
     def delete(self, url, headers=None):
         return self.request("DELETE", url, headers=headers)
 
@@ -796,6 +799,130 @@ class AttendancePlatformIntegrationTests(unittest.TestCase):
             os.environ.pop("SUPABASE_STORAGE_BUCKET", None)
             storage._session = orig_session
             storage.reload_from_env()
+
+    def test_10_faculty_module_permissions_and_teacher_leave_lifecycle(self):
+        # 1. Default regular teacher is blocked (403) from Billing, Expenses, Enquiries, and Bulk Files
+        for path in (
+            "/api/institutes/intdemo/billing/plans",
+            "/api/institutes/intdemo/expenses",
+            "/api/institutes/intdemo/enquiries",
+            "/api/institutes/intdemo/bulk-files",
+        ):
+            r_blocked = self.client.get(path, headers={"X-Teacher-Token": self.regular_token})
+            self.assertEqual(r_blocked.status_code, 403, f"Expected 403 on {path} for unassigned teacher")
+
+        # 2. Payroll Admin assigns ONLY Enquiries permission to regular teacher
+        r_grant = self.client.put(
+            f"/api/institutes/intdemo/teachers/{self.regular_teacher.id}",
+            headers={"X-Teacher-Token": self.admin_token},
+            json={"can_access_enquiries": True},
+        )
+        self.assertEqual(r_grant.status_code, 200)
+        self.assertTrue(r_grant.json()["teacher"]["can_access_enquiries"])
+        self.assertFalse(r_grant.json()["teacher"]["can_access_billing"])
+        self.assertFalse(r_grant.json()["teacher"]["can_access_expenses"])
+
+        self.assertEqual(
+            self.client.get("/api/institutes/intdemo/enquiries", headers={"X-Teacher-Token": self.regular_token}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/institutes/intdemo/bulk-files", headers={"X-Teacher-Token": self.regular_token}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/institutes/intdemo/billing/plans", headers={"X-Teacher-Token": self.regular_token}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get("/api/institutes/intdemo/expenses", headers={"X-Teacher-Token": self.regular_token}).status_code,
+            403,
+        )
+
+        # Revoke Enquiries permission
+        r_rev = self.client.put(
+            f"/api/institutes/intdemo/teachers/{self.regular_teacher.id}",
+            headers={"X-Teacher-Token": self.admin_token},
+            json={"can_access_enquiries": False},
+        )
+        self.assertEqual(r_rev.status_code, 200)
+        self.assertEqual(
+            self.client.get("/api/institutes/intdemo/enquiries", headers={"X-Teacher-Token": self.regular_token}).status_code,
+            403,
+        )
+
+        # 3. Faculty Leave Applications -> Admin Approval -> Yearly Leave Record
+        r_apply1 = self.client.post(
+            "/api/institutes/intdemo/teacher-leaves",
+            headers={"X-Teacher-Token": self.regular_token},
+            json={"start_date": "2026-04-10", "end_date": "2026-04-12", "leave_type": "Casual", "reason": "Family trip"},
+        )
+        self.assertEqual(r_apply1.status_code, 200)
+        lv1 = r_apply1.json()["leave"]
+        self.assertEqual(lv1["status"], "pending")
+        self.assertEqual(lv1["leave_days"], 3.0)
+
+        r_apply2 = self.client.post(
+            "/api/institutes/intdemo/teacher-leaves",
+            headers={"X-Teacher-Token": self.regular_token},
+            json={"start_date": "2026-05-02", "end_date": "2026-05-02", "leave_type": "Sick", "reason": "Fever"},
+        )
+        self.assertEqual(r_apply2.status_code, 200)
+        lv2 = r_apply2.json()["leave"]
+
+        # Regular faculty cannot approve their own leave (403)
+        r_self_dec = self.client.put(
+            f"/api/institutes/intdemo/teacher-leaves/{lv1['id']}/decision",
+            headers={"X-Teacher-Token": self.regular_token},
+            json={"decision": "approved"},
+        )
+        self.assertEqual(r_self_dec.status_code, 403)
+
+        # Payroll Admin approves lv1 (3 days) & checks yearly summary and Leave Applied column in /teachers
+        r_ok = self.client.put(
+            f"/api/institutes/intdemo/teacher-leaves/{lv1['id']}/decision",
+            headers={"X-Teacher-Token": self.admin_token},
+            json={"decision": "approved", "admin_note": "Approved cleanly"},
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.json()["leave"]["status"], "approved")
+
+        # Teacher withdraws still-pending lv2, blocked from deleting approved lv1
+        self.assertEqual(
+            self.client.delete(
+                f"/api/institutes/intdemo/teacher-leaves/{lv2['id']}",
+                headers={"X-Teacher-Token": self.regular_token},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/institutes/intdemo/teacher-leaves/{lv1['id']}",
+                headers={"X-Teacher-Token": self.regular_token},
+            ).status_code,
+            403,
+        )
+
+        # Check yearly record (when taken + total in 2026) for teacher & admin
+        r_rec = self.client.get(
+            "/api/institutes/intdemo/teacher-leaves?year=2026",
+            headers={"X-Teacher-Token": self.regular_token},
+        )
+        self.assertEqual(r_rec.status_code, 200)
+        rec = r_rec.json()
+        self.assertEqual(rec["my_yearly_summary"]["approved_days"], 3.0)
+        self.assertEqual(rec["my_yearly_summary"]["approved_count"], 1)
+        self.assertEqual(len(rec["my_yearly_summary"]["taken_dates"]), 1)
+        self.assertEqual(rec["my_yearly_summary"]["taken_dates"][0]["start_date"], "2026-04-10")
+
+        r_dir = self.client.get(
+            "/api/institutes/intdemo/teachers",
+            headers={"X-Teacher-Token": self.admin_token},
+        )
+        self.assertEqual(r_dir.status_code, 200)
+        reg_row = next(t for t in r_dir.json() if t["id"] == self.regular_teacher.id)
+        self.assertEqual(reg_row["leave_summary"]["approved_days"], 3.0)
+        self.assertEqual(reg_row["leave_summary"]["pending_count"], 0)
 
 
 if __name__ == "__main__":
